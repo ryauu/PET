@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import re
 import sqlite3
+from collections.abc import Mapping
 
 from core import text_norm
 from mind import vitality
 from storage import queries
+
+EMOTION_PRIORITY: tuple[str, ...] = ("so_set", "doi", "tui", "buon", "binh_thuong")
 
 _CLAUSE_SPLIT_RE = re.compile(r"[,.;!?]+")
 _EDGE_PUNCT_RE = re.compile(r"^[\W_]+|[\W_]+$", flags=re.UNICODE)
@@ -368,9 +371,63 @@ def analyze_utterance(conn: sqlite3.Connection, text: str) -> tuple[float, float
     return neg_total, pos_total
 
 
-def pick_stress_reply(stress_level: float, index: int = 0) -> str:
-    """Pick an emotional reply for the current stress tier (buon / tui / doi)."""
-    tier = vitality.get_stress_tier(stress_level)
+def compute_emotion(
+    state: Mapping[str, object],
+    now: float | None = None,
+) -> tuple[str, list[str]]:
+    """Pure function mapping state fields to (primary_emotion, tags), without mutating state."""
+    stress_raw = state.get("stress", state.get("level", 0.0))
+    stress = float(stress_raw if stress_raw is not None else 0.0)
+    hurt = float(state.get("hurt", 0.0) or 0.0)
+    scar = float(state.get("scar", 0.0) or 0.0)
+    safe_streak = int(state.get("safe_streak", 0) or 0)
+    soothe_mult = float(state.get("soothe_mult", 1.0) or 1.0)
+    soothe_until_ts = float(state.get("soothe_until_ts", 0.0) or 0.0)
+    tired = bool(state.get("tired", False))
+
+    excess_hurt = hurt - scar
+    if scar >= vitality.EMOTION_SCAR_FEAR_THRESHOLD and (
+        stress >= vitality.EMOTION_FEAR_STRESS_THRESHOLD
+        or excess_hurt >= vitality.EMOTION_FEAR_EXCESS_HURT_THRESHOLD
+    ):
+        primary = "so_set"
+    elif stress >= vitality.STRESS_SULK_THRESHOLD:
+        primary = "doi"
+    elif stress >= vitality.STRESS_HURT_THRESHOLD:
+        primary = "tui"
+    elif stress >= vitality.STRESS_SAD_THRESHOLD:
+        primary = "buon"
+    else:
+        primary = "binh_thuong"
+
+    tags: list[str] = []
+    if tired:
+        tags.append("met")
+    if (
+        scar >= vitality.EMOTION_SCAR_TAG_THRESHOLD
+        and primary != "so_set"
+        and safe_streak < vitality.EMOTION_SAFE_STREAK_CALM
+    ):
+        tags.append("canh_giac")
+    if now is not None and float(now) < soothe_until_ts and soothe_mult > 1.0:
+        tags.append("dang_nguoi")
+    if (
+        primary == "binh_thuong"
+        and safe_streak >= vitality.EMOTION_SAFE_STREAK_CALM
+        and excess_hurt < vitality.HURT_CALM_LEVEL
+    ):
+        tags.append("yen_tam")
+
+    return primary, tags[: vitality.EMOTION_MAX_TAGS]
+
+
+def pick_stress_reply(
+    stress_level: float,
+    index: int = 0,
+    primary: str | None = None,
+) -> str:
+    """Pick an emotional reply for primary emotion (e.g. so_set) or stress tier."""
+    tier = primary if primary in vitality.STRESS_REPLIES else vitality.get_stress_tier(stress_level)
     if tier not in vitality.STRESS_REPLIES:
         tier = "buon"
     choices = vitality.STRESS_REPLIES[tier]

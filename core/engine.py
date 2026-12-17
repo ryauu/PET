@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from core import router, text_norm
-from mind import concepts, emotion, language, rules, vitality, will
+from mind import concepts, emotion, expressions, language, rules, vitality, will
 from storage import db
 
 CORRECTION_TTL_SECONDS = 60.0
@@ -103,6 +103,57 @@ class Engine:
     def get_stress_tier(self) -> str:
         """Return current stress tier ('normal', 'buon', 'tui', or 'doi')."""
         return vitality.get_stress_tier(self.get_stress())
+
+    def get_emotion_state(self) -> dict[str, object]:
+        """Return read-only snapshot of emotion inputs (zero DB writes)."""
+        now_wall = self.wall_clock()
+        stress_state = vitality.peek_stress_state(
+            self.conn,
+            now_wall,
+            local_tz=self.local_tz,
+        )
+        energy_level, tired = vitality.peek_study_energy(self.conn, now_wall)
+        return {
+            "stress": float(stress_state["level"]),
+            "hurt": float(stress_state["hurt"]),
+            "scar": float(stress_state["scar"]),
+            "safe_streak": int(stress_state["safe_streak"]),
+            "soothe_mult": float(stress_state["soothe_mult"]),
+            "soothe_until_ts": float(stress_state["soothe_until_ts"]),
+            "energy": energy_level,
+            "tired": tired,
+        }
+
+    def get_emotion(self) -> tuple[str, list[str]]:
+        """Return read-only (primary, tags) from current projected state (zero DB writes)."""
+        now_wall = self.wall_clock()
+        state = self.get_emotion_state()
+        return emotion.compute_emotion(state, now=now_wall)
+
+    def get_expression(self) -> dict[str, object]:
+        """Return read-only merged expression dict from EMOTION_EXPRESSIONS."""
+        primary, tags = self.get_emotion()
+        return expressions.get_expression(primary, tags)
+
+    def format_debug_status(self) -> str:
+        """Return formatted debug status bar text, or '' when debug is disabled."""
+        if not self.debug:
+            return ""
+        now_wall = self.wall_clock()
+        state = self.get_emotion_state()
+        primary, tags = emotion.compute_emotion(state, now=now_wall)
+        energy = float(state["energy"])
+        tired_suffix = " (đang mệt)" if bool(state["tired"]) else ""
+        stress = float(state["stress"])
+        hurt = float(state["hurt"])
+        scar = float(state["scar"])
+        tag_suffix = f" [{', '.join(tags)}]" if tags else ""
+        return (
+            f"Năng lượng: {energy:.1f}/100{tired_suffix} | "
+            f"Stress: {stress:.1f}/100 | "
+            f"Hurt: {hurt:.1f} | Scar: {scar:.1f} | "
+            f"Cảm xúc: {primary}{tag_suffix}"
+        )
 
     def handle(self, text: str) -> Reply:
         """Process one input line and return a Reply."""
@@ -287,6 +338,11 @@ class Engine:
                     local_tz=self.local_tz,
                 )
             stress_level = float(stress_state["level"])
+            energy_level, tired = vitality.peek_study_energy(self.conn, now_wall)
+            primary, _tags = emotion.compute_emotion(
+                {**stress_state, "stress": stress_level, "energy": energy_level, "tired": tired},
+                now=now_wall,
+            )
 
             reply_text, used_pairs, input_key = language.reply_for_input(self.conn, str(payload))
             if reply_text is not None:
@@ -294,7 +350,11 @@ class Engine:
                 return Reply(reply_text, kind="chat_reply")
 
             if neg_strength > pos_strength:
-                emo_reply = emotion.pick_stress_reply(stress_level, self._emotion_turn_idx)
+                emo_reply = emotion.pick_stress_reply(
+                    stress_level,
+                    self._emotion_turn_idx,
+                    primary=primary,
+                )
                 self._emotion_turn_idx += 1
                 self.last_turn_context = ([], self.clock(), emo_reply, input_key)
                 return Reply(emo_reply, kind="chat_reply")
@@ -310,15 +370,24 @@ class Engine:
                 return Reply(praise_reply, kind="chat_reply")
 
             now = self.clock()
-            stress_tier = vitality.get_stress_tier(stress_level)
-            if stress_tier == "doi":
+            if primary == "so_set":
+                fear_reply = emotion.pick_stress_reply(
+                    stress_level,
+                    self._emotion_turn_idx,
+                    primary="so_set",
+                )
+                self._emotion_turn_idx += 1
+                self.last_turn_context = ([], now, fear_reply, input_key)
+                return Reply(fear_reply, kind="chat_reply")
+
+            if primary == "doi":
                 sulk_reply = emotion.pick_sulk_idle_reply(self._emotion_turn_idx)
                 self._emotion_turn_idx += 1
                 self.last_turn_context = ([], now, sulk_reply, input_key)
                 return Reply(sulk_reply, kind="chat_reply")
 
             self.last_turn_context = ([], now, None, input_key)
-            if stress_tier != "tui" and not vitality.is_tired(self.conn, self.wall_clock()):
+            if primary != "tui" and not vitality.is_tired(self.conn, self.wall_clock()):
                 expired_keys = [
                     k for k, ts in self.asked_words.items() if (now - ts) >= ASK_WORD_COOLDOWN_SECONDS
                 ]

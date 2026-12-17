@@ -13,9 +13,10 @@
 - Câu vừa khen vừa chửi nhắm vào pet: ĐỀ XUẤT chửi thắng, khen trong cùng câu bị bỏ qua (CHƯA triển khai, chờ người dùng chốt).
 - Chửi không dấu mở rộng (vd `"do khon nan"`): ĐỂ BACKLOG, chưa làm ở `3b.2.3` (giữ nguyên quy tắc không dấu 3b.2 vì `"do"` không dấu đụng với `"do"` nghĩa `"vì"`).
 - Nợ kỹ thuật `storage/queries.py` (ĐỂ BACKLOG): xóa `_table_has_column` và nhánh tương thích bảng `< v9` (`upsert_concept`, `get_concept_by_norm_key`) khi các fixture test migrate cũ (`test_slice2`, `test_slice3b1`, `test_slice3b2`, `test_slice3b22`) chuyển sang chèn/truy vấn bằng SQL thuần đúng schema thời điểm đó.
+- **Thay đổi hành vi ở `3b.4` so với `3b.2` (chỉ khi `scar >= 40`):** thứ tự ưu tiên biểu cảm là `so_set > doi > tui > buon > binh_thuong`. Khi `primary == "so_set"` (`scar >= 40.0` và `stress >= 50.0` hoặc `hurt - scar >= 20.0`), pet luôn đáp bằng giọng sợ sệt (`STRESS_REPLIES["so_set"]`) ngay cả lúc `stress >= 80` hay chat trung tính — **không** dùng `SULK_IDLE_REPLIES`, **không** từ chối nói chuyện, và vẫn chặn `ask_word`. Nếu `scar < 40` và `stress >= 80` thì giữ nguyên hành vi `doi` như `3b.2`.
 
 ## Thứ tự slice còn lại
-Đã xong đến `3b.2.3` (khóa giữ dấu `norm_key`/`input_norm` + tra cứu 2 tầng, schema v9, 140/140 test). Còn lại: `3b.4` (hàm cảm xúc thuần + bảng biểu cảm dạng dữ liệu `EMOTION_EXPRESSIONS`, không vẽ) → `3b.5` (cảm xúc dương dựa trên sự kiện: vui, tò mò, hãnh diện, phấn khích; đổi schema) → `3b.3` (nhật ký, lưu loại sự kiện + thời điểm UTC kèm ngày địa phương, không lưu nội dung chat) → `slice 4` (thân xác desktop).
+Đã xong đến `3b.4` (hàm cảm xúc thuần `compute_emotion()` + bảng dữ liệu biểu cảm `EMOTION_EXPRESSIONS`, không vẽ, schema v9, 153/153 test). Còn lại: `3b.5` (cảm xúc dương dựa trên sự kiện: vui, tò mò, hãnh diện, phấn khích; đổi schema) → `3b.3` (nhật ký, lưu loại sự kiện + thời điểm UTC kèm ngày địa phương, không lưu nội dung chat) → `slice 4` (thân xác desktop).
 
 ## Quy ước làm việc với người dùng
 - Trước khi code mỗi slice: đọc code, chạy test, gửi PLAN và CHỜ người dùng duyệt. Không tự đổi hằng số khi chưa được duyệt.

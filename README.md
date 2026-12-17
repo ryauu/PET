@@ -2,7 +2,7 @@
 
 `my_pet` là pet desktop có bộ não tự học dựa trên SQLite.
 
-- **Trạng thái hiện tại:** `slice-3b.2.3` (140/140 test pass, schema v9)
+- **Trạng thái hiện tại:** `slice-3b.4` (153/153 test pass, schema v9)
 - **Chạy GUI:** `python main.py` (tùy chọn `--db <đường_dẫn>`, `--debug` / `--no-debug`)
 - **Chạy CLI:** `python cli.py` (tùy chọn `--db <đường_dẫn>`, `--debug` / `--no-debug`)
 - **Chạy kiểm thử:** `python -m unittest discover -s tests -v`

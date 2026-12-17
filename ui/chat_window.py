@@ -122,23 +122,9 @@ class ChatWindow:
     def _refresh_energy_label(self) -> None:
         if self._closed or self.energy_label is None:
             return
-        level = self.engine.get_study_energy()
-        tired_suffix = " (đang mệt)" if self.engine.is_tired() else ""
-        st = self.engine.get_stress_state()
-        stress = float(st["level"])
-        hurt = float(st["hurt"])
-        scar = float(st["scar"])
-        tier = self.engine.get_stress_tier()
-        tier_labels = {"buon": " (buồn)", "tui": " (tủi)", "doi": " (dỗi)"}
-        stress_suffix = tier_labels.get(tier, "")
+        status_text = self.engine.format_debug_status()
         try:
-            self.energy_label.configure(
-                text=(
-                    f"Năng lượng: {level:.1f}/100{tired_suffix} | "
-                    f"Stress: {stress:.1f}/100{stress_suffix} | "
-                    f"Hurt: {hurt:.1f} | Scar: {scar:.1f}"
-                )
-            )
+            self.energy_label.configure(text=status_text)
         except tk.TclError:
             pass
 

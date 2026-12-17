@@ -74,6 +74,13 @@ STRESS_SAD_THRESHOLD = 20.0
 STRESS_HURT_THRESHOLD = 50.0
 STRESS_SULK_THRESHOLD = 80.0
 
+EMOTION_MAX_TAGS = 2
+EMOTION_SCAR_FEAR_THRESHOLD = 40.0
+EMOTION_FEAR_STRESS_THRESHOLD = 50.0
+EMOTION_FEAR_EXCESS_HURT_THRESHOLD = 20.0
+EMOTION_SCAR_TAG_THRESHOLD = 20.0
+EMOTION_SAFE_STREAK_CALM = 3
+
 STRESS_REPLIES: dict[str, tuple[str, ...]] = {
     "buon": (
         "Con hơi buồn khi nghe vậy...",
@@ -89,6 +96,11 @@ STRESS_REPLIES: dict[str, tuple[str, ...]] = {
         "Con dỗi rồi, con không thèm nói chuyện nữa đâu!",
         "Bạn nói quá đáng lắm, con dỗi thật rồi đó.",
         "Thôi con dỗi rồi, lúc nào bạn dịu lại hãy nói với con.",
+    ),
+    "so_set": (
+        "Con... con sợ lắm, bạn đừng mắng con nữa được không ạ...",
+        "Con xin lỗi, con hơi run... bạn nói nhẹ với con thôi nha...",
+        "Con sợ làm bạn giận lắm, con sẽ ngồi ngoan mà...",
     ),
 }
 
@@ -210,6 +222,26 @@ def sync_study_energy(conn: sqlite3.Connection, now_ts: float) -> tuple[float, b
     return level, new_tired
 
 
+def _project_study_energy(row: sqlite3.Row | None, now_ts: float) -> tuple[float, bool]:
+    """Compute (level, tired) in memory without writing to DB."""
+    if row is None:
+        return ENERGY_INITIAL, False
+    level = float(row["level"])
+    tired = bool(row["tired"])
+    updated_ts = float(row["updated_ts"])
+    elapsed = float(now_ts) - updated_ts
+    if elapsed > 0:
+        new_level = min(ENERGY_MAX, max(ENERGY_MIN, level + elapsed * ENERGY_REGEN_PER_SEC))
+        return new_level, _apply_hysteresis(new_level, tired)
+    return level, _apply_hysteresis(level, tired)
+
+
+def peek_study_energy(conn: sqlite3.Connection, now_ts: float) -> tuple[float, bool]:
+    """Read-only projection of current study energy (level, tired) with zero DB writes."""
+    row = queries.get_study_energy_row(conn)
+    return _project_study_energy(row, now_ts)
+
+
 def get_study_energy(conn: sqlite3.Connection, now_ts: float) -> float:
     """Return current study energy in [0.0, 100.0] after passive time recovery."""
     level, _ = sync_study_energy(conn, now_ts)
@@ -300,6 +332,120 @@ def _state_dict(
     }
     data.update(extra)
     return data
+
+
+def _project_stress_state(
+    row: sqlite3.Row | None,
+    now_ts: float,
+    local_tz: datetime.tzinfo | None = None,
+) -> dict[str, object]:
+    """Compute synchronized stress/hurt/scar/soothe state purely in memory (zero DB writes)."""
+    now_val = float(now_ts)
+    if row is None:
+        return _state_dict(
+            STRESS_INITIAL,
+            now_val,
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            0.0,
+            0,
+            0.0,
+            "",
+        )
+
+    level = max(STRESS_MIN, min(STRESS_MAX, float(row["level"])))
+    updated_ts = float(row["updated_ts"])
+    hurt = float(row["hurt"])
+    scar = max(0.0, min(SCAR_MAX, float(row["scar"])))
+    scar_peak = max(scar, min(SCAR_MAX, float(row["scar_peak"])))
+    soothe_mult = float(row["soothe_mult"])
+    soothe_until_ts = float(row["soothe_until_ts"])
+    safe_streak = int(row["safe_streak"])
+    last_care_ts = float(row["last_care_ts"])
+    last_scar_day = str(row["last_scar_day"] or "")
+
+    hurt = max(hurt, scar)
+    elapsed = now_val - updated_ts
+
+    if elapsed < 0:
+        if soothe_until_ts > updated_ts and soothe_mult > 1.0:
+            soothe_until_ts = now_val + (soothe_until_ts - updated_ts)
+        else:
+            soothe_mult = 1.0
+            soothe_until_ts = 0.0
+        return _state_dict(
+            level,
+            now_val,
+            hurt,
+            scar,
+            scar_peak,
+            soothe_mult,
+            soothe_until_ts,
+            safe_streak,
+            last_care_ts,
+            last_scar_day,
+        )
+
+    today = _local_date(now_val, local_tz)
+    yesterday = today - datetime.timedelta(days=1)
+    if not last_scar_day:
+        last_scar_day = yesterday.isoformat()
+
+    if safe_streak > 0 and last_care_ts > 0.0 and (now_val - last_care_ts) > CARE_STREAK_EXPIRE_SEC:
+        safe_streak = 0
+
+    prev_day = datetime.date.fromisoformat(last_scar_day)
+    clean_days = max(0, (yesterday - prev_day).days)
+    if clean_days > 0:
+        scar_floor = compute_scar_floor(scar_peak)
+        scar = max(scar_floor, scar - clean_days * SCAR_HEAL_PER_DAY)
+        last_scar_day = yesterday.isoformat()
+
+    heal_cap = compute_heal_capacity(scar)
+    hurt = max(hurt, scar)
+
+    if elapsed > 0:
+        dt_min = elapsed / 60.0
+        hurt = scar + (hurt - scar) * math.exp(-HURT_DECAY_RATE * heal_cap * dt_min)
+        hurt = max(hurt, scar)
+
+        if soothe_until_ts > updated_ts and soothe_mult > 1.0:
+            soothe_end = min(now_val, soothe_until_ts)
+            dt_fast = max(0.0, soothe_end - updated_ts)
+            dt_normal = max(0.0, now_val - soothe_end)
+            decay = (dt_fast * soothe_mult + dt_normal) * STRESS_DECAY_PER_SEC
+        else:
+            decay = elapsed * STRESS_DECAY_PER_SEC
+        level = max(STRESS_MIN, min(STRESS_MAX, level - decay))
+
+    if soothe_until_ts <= now_val:
+        soothe_mult = 1.0
+        soothe_until_ts = 0.0
+
+    return _state_dict(
+        level,
+        now_val,
+        hurt,
+        scar,
+        scar_peak,
+        soothe_mult,
+        soothe_until_ts,
+        safe_streak,
+        last_care_ts,
+        last_scar_day,
+    )
+
+
+def peek_stress_state(
+    conn: sqlite3.Connection,
+    now_ts: float,
+    local_tz: datetime.tzinfo | None = None,
+) -> dict[str, object]:
+    """Read-only projection of synchronized stress state with zero DB writes."""
+    row = queries.get_stress_row(conn)
+    return _project_stress_state(row, now_ts, local_tz=local_tz)
 
 
 def sync_stress_state(

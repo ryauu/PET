@@ -1,6 +1,6 @@
 # Bảng hằng số cấu hình ProjectPet (`my_pet`)
 
-Tài liệu liệt kê toàn bộ các hằng số điều chỉnh và tham số mặc định có trong code tại thời điểm `slice-3b.2.3` (không thay đổi hằng số nào ở `slice-3b.2.3`; giữ nguyên bộ hằng số từ `slice-3b.2.2.1`).
+Tài liệu liệt kê toàn bộ các hằng số điều chỉnh và tham số mặc định có trong code tại thời điểm `slice-3b.4` (bổ sung bộ hằng số cảm xúc `EMOTION_*` và `STRESS_REPLIES["so_set"]`).
 
 ## 1. Chỉ số bẩm sinh, năng lượng học, cảm xúc và stress (`mind/vitality.py`)
 
@@ -57,7 +57,13 @@ Tài liệu liệt kê toàn bộ các hằng số điều chỉnh và tham số
 | `STRESS_SAD_THRESHOLD` | `20.0` | Mốc stress vào mức `buon` (`20 <= stress < 50`) |
 | `STRESS_HURT_THRESHOLD` | `50.0` | Mốc stress vào mức `tui` (`50 <= stress < 80`) |
 | `STRESS_SULK_THRESHOLD` | `80.0` | Mốc stress vào mức `doi` (`stress >= 80`) |
-| `STRESS_REPLIES` | 3 mẫu/mức (`buon`, `tui`, `doi`) | Câu phản hồi mặc định theo 3 mức stress |
+| `STRESS_REPLIES` | 3 mẫu/mức (`buon`, `tui`, `doi`, `so_set`) | Câu phản hồi mặc định theo 3 mức stress + trạng thái `so_set` |
+| `EMOTION_MAX_TAGS` | `2` | Số tag phụ tối đa gộp lên biểu cảm chính (`met`, `canh_giac`, `dang_nguoi`, `yen_tam`) |
+| `EMOTION_SCAR_FEAR_THRESHOLD` | `40.0` | Ngưỡng `scar` tối thiểu để có thể vào trạng thái `so_set` |
+| `EMOTION_FEAR_STRESS_THRESHOLD` | `50.0` | Ngưỡng `stress` kết hợp `scar` kích hoạt `so_set` |
+| `EMOTION_FEAR_EXCESS_HURT_THRESHOLD` | `20.0` | Ngưỡng `(hurt - scar)` kết hợp `scar` kích hoạt `so_set` |
+| `EMOTION_SCAR_TAG_THRESHOLD` | `20.0` | Ngưỡng `scar` gắn tag phụ `"canh_giac"` khi chưa đạt `safe_streak` |
+| `EMOTION_SAFE_STREAK_CALM` | `3` | Chuỗi khen liên tiếp cần để tắt `"canh_giac"` / bật `"yen_tam"` |
 | `HAPPY_REPLIES` | 3 mẫu câu vui | Câu phản hồi mặc định khi nhận lời khen rõ nghĩa (`ratio >= 0.6`) |
 | `LOW_RATIO_PRAISE_REPLIES` | 3 mẫu câu còn giận | Câu phản hồi khi nhận khen rõ nghĩa nhưng `ratio < 0.6` |
 | `SULK_IDLE_REPLIES` | 2 mẫu câu dỗi | Câu phản hồi khi đang `doi` nhận chat trung tính chưa dạy |
