@@ -1,0 +1,199 @@
+"""Minimal single-threaded Tkinter chat window for my_pet (no SQL)."""
+
+from __future__ import annotations
+
+import tkinter as tk
+from collections.abc import Callable
+from tkinter import scrolledtext
+
+from core.engine import CORRECTION_TTL_SECONDS, Engine
+
+
+class ChatWindow:
+    """Minimal Tkinter chat interface driven strictly by Engine.handle and Reply.kind."""
+
+    def __init__(
+        self,
+        engine: Engine,
+        on_close: Callable[[], None] | None = None,
+    ) -> None:
+        self.engine = engine
+        self.on_close = on_close
+        self._closed = False
+        self._timer_id: str | None = None
+
+        self.root = tk.Tk()
+        self.root.title("my_pet")
+        self.root.geometry("620x480")
+        self.root.minsize(460, 360)
+        self.root.protocol("WM_DELETE_WINDOW", self.close)
+
+        # Chat history area
+        self.history = scrolledtext.ScrolledText(
+            self.root,
+            wrap=tk.WORD,
+            state=tk.DISABLED,
+            font=("Segoe UI", 10),
+            padx=8,
+            pady=8,
+        )
+        self.history.pack(fill=tk.BOTH, expand=True, padx=8, pady=(8, 4))
+
+        # Contextual action bar (hidden unless reply.kind provides actions)
+        self.context_frame = tk.Frame(self.root)
+
+        # Inline teach/correct input bar (hidden until "Sai rồi" or "Dạy con" is clicked)
+        self.teach_frame = tk.Frame(self.root)
+        self.teach_label = tk.Label(self.teach_frame, text="Câu đúng:")
+        self.teach_label.pack(side=tk.LEFT, padx=(0, 6))
+        self.teach_entry = tk.Entry(self.teach_frame, font=("Segoe UI", 10))
+        self.teach_entry.pack(side=tk.LEFT, fill=tk.X, expand=True)
+        self.teach_entry.bind("<Return>", self._on_teach_submit)
+        self.teach_entry.bind("<Escape>", lambda _e: self._hide_teach_box())
+        tk.Button(
+            self.teach_frame,
+            text="Lưu",
+            command=self._on_teach_submit,
+            width=7,
+        ).pack(side=tk.LEFT, padx=(6, 0))
+        tk.Button(
+            self.teach_frame,
+            text="Hủy",
+            command=self._hide_teach_box,
+            width=6,
+        ).pack(side=tk.LEFT, padx=(4, 0))
+
+        # Main message input bar
+        self.input_frame = tk.Frame(self.root)
+        self.input_frame.pack(fill=tk.X, padx=8, pady=(4, 8))
+
+        self.entry = tk.Entry(self.input_frame, font=("Segoe UI", 10))
+        self.entry.pack(side=tk.LEFT, fill=tk.X, expand=True)
+        self.entry.bind("<Return>", self._on_send)
+
+        self.send_button = tk.Button(
+            self.input_frame,
+            text="Gửi",
+            command=self._on_send,
+            width=8,
+        )
+        self.send_button.pack(side=tk.LEFT, padx=(6, 0))
+
+        self._append_line("Con: Con chào bạn! Nhập tin nhắn hoặc 'thoát' để dừng.")
+        self.entry.focus_set()
+
+    def _append_line(self, line: str) -> None:
+        self.history.configure(state=tk.NORMAL)
+        self.history.insert(tk.END, line + "\n")
+        self.history.see(tk.END)
+        self.history.configure(state=tk.DISABLED)
+
+    def _cancel_timer(self) -> None:
+        if self._timer_id is not None:
+            try:
+                self.root.after_cancel(self._timer_id)
+            except tk.TclError:
+                pass
+            self._timer_id = None
+
+    def _hide_teach_box(self) -> None:
+        self.teach_entry.delete(0, tk.END)
+        self.teach_frame.pack_forget()
+
+    def _clear_context_actions(self) -> None:
+        self._cancel_timer()
+        self._hide_teach_box()
+        for child in self.context_frame.winfo_children():
+            child.destroy()
+        self.context_frame.pack_forget()
+
+    def _show_teach_box(self) -> None:
+        if not self.teach_frame.winfo_ismapped():
+            self.teach_frame.pack(fill=tk.X, padx=8, pady=(0, 4), before=self.input_frame)
+        self.teach_entry.delete(0, tk.END)
+        self.teach_entry.focus_set()
+
+    def _show_context_actions(self, reply_kind: str) -> None:
+        self._clear_context_actions()
+
+        if reply_kind == "chat_reply":
+            tk.Button(
+                self.context_frame,
+                text="Đúng",
+                command=lambda: self._dispatch("/dung"),
+            ).pack(side=tk.LEFT, padx=(0, 6))
+            tk.Button(
+                self.context_frame,
+                text="Sai rồi",
+                command=self._show_teach_box,
+            ).pack(side=tk.LEFT)
+        elif reply_kind == "chat_unknown":
+            tk.Button(
+                self.context_frame,
+                text="Dạy con",
+                command=self._show_teach_box,
+            ).pack(side=tk.LEFT)
+        elif reply_kind == "rule_reaction":
+            tk.Button(
+                self.context_frame,
+                text="Giữ luật",
+                command=lambda: self._dispatch("/giu"),
+            ).pack(side=tk.LEFT, padx=(0, 6))
+            tk.Button(
+                self.context_frame,
+                text="Chiều",
+                command=lambda: self._dispatch("/chieu"),
+            ).pack(side=tk.LEFT)
+        else:
+            return
+
+        self.context_frame.pack(fill=tk.X, padx=8, pady=(0, 4), before=self.input_frame)
+        delay_ms = int(CORRECTION_TTL_SECONDS * 1000)
+        self._timer_id = self.root.after(delay_ms, self._clear_context_actions)
+
+    def _dispatch(self, text: str) -> None:
+        cleaned = text.strip()
+        if not cleaned:
+            return
+
+        self._clear_context_actions()
+        self._append_line(f"Bạn: {cleaned}")
+
+        reply = self.engine.handle(cleaned)
+        if reply.text:
+            self._append_line(f"Con: {reply.text}")
+
+        if reply.exit:
+            self.close()
+            return
+
+        self._show_context_actions(reply.kind)
+
+    def _on_send(self, _event: tk.Event[tk.Misc] | None = None) -> None:
+        text = self.entry.get()
+        self.entry.delete(0, tk.END)
+        self._dispatch(text)
+
+    def _on_teach_submit(self, _event: tk.Event[tk.Misc] | None = None) -> None:
+        right_text = self.teach_entry.get().strip()
+        if not right_text:
+            return
+        self._dispatch(f"/sai {right_text}")
+        self.entry.focus_set()
+
+    def close(self) -> None:
+        """Close the window and invoke on_close callback once."""
+        if self._closed:
+            return
+        self._closed = True
+        self._cancel_timer()
+        if self.on_close is not None:
+            self.on_close()
+        try:
+            self.root.destroy()
+        except tk.TclError:
+            pass
+
+    def run(self) -> None:
+        """Enter the Tkinter main event loop."""
+        self.root.mainloop()

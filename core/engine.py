@@ -42,6 +42,7 @@ class Reply:
 
     text: str
     exit: bool = False
+    kind: str = "info"
 
 
 class Engine:
@@ -155,7 +156,7 @@ class Engine:
                 action,
                 self.clock(),
             )
-            return Reply(reply_text)
+            return Reply(reply_text, kind="rule_reaction")
 
         if kind in ("rule_keep", "rule_break"):
             if self.last_command_context is None:
@@ -207,9 +208,12 @@ class Engine:
             reply_text, used_pairs, input_key = language.reply_for_input(self.conn, str(payload))
             if reply_text is not None:
                 self.last_turn_context = (used_pairs, self.clock(), reply_text, input_key)
-                return Reply(reply_text)
+                return Reply(reply_text, kind="chat_reply")
             self.last_turn_context = ([], self.clock(), None, input_key)
-            return Reply("Con chưa biết trả lời câu này, dạy con bằng /sai <câu>")
+            return Reply(
+                "Con chưa biết trả lời câu này, dạy con bằng /sai <câu>",
+                kind="chat_unknown",
+            )
 
         if kind in ("correct_wrong", "correct_right"):
             if self.last_turn_context is None:
