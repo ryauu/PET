@@ -175,19 +175,20 @@ class TestSlice2(unittest.TestCase):
         )
 
     def test_l1_empty_db_chat_fallback(self) -> None:
-        """L1: Empty DB chat returns fallback hint and keeps phrase_memory at 0 rows."""
+        """L1: Empty DB chat returns unknown-input prompt and keeps phrase_memory at 0 rows."""
         reply = self.engine.handle("xin chào")
-        self.assertIn("mình chưa biết nói gì", reply.text)
+        self.assertEqual(reply.text, "Con chưa biết trả lời câu này, dạy con bằng /sai <câu>")
         self.assertEqual(queries.count_phrases(self.conn), 0)
-        self.assertIsNone(self.engine.last_turn_context)
+        self.assertIsNotNone(self.engine.last_turn_context)
+        self.assertIsNone(self.engine.last_turn_context[2])
 
     def test_l2_teach_phrase_then_chat(self) -> None:
-        """L2: Teaching 'mình đói rồi' allows chat to reply 'mình đói rồi'."""
+        """L2: Teaching 'mình đói rồi' allows language.generate() to produce 'mình đói rồi'."""
         teach_reply = self.engine.handle("dạy nói: mình đói rồi")
         self.assertIn("Đã học câu", teach_reply.text)
 
-        chat_reply = self.engine.handle("xin chào")
-        self.assertEqual(chat_reply.text, "mình đói rồi")
+        generated, _ = language.generate(self.conn)
+        self.assertEqual(generated, "mình đói rồi")
 
     def test_l3_long_context_wins(self) -> None:
         """L3: Longer matching context wins over shorter alternatives."""
@@ -195,8 +196,8 @@ class TestSlice2(unittest.TestCase):
         self.engine.handle("dạy nói: bạn thích mèo")
         self.engine.handle("dạy nói: mình thích cá")
 
-        chat_reply = self.engine.handle("hỏi thăm")
-        self.assertEqual(chat_reply.text, "mình thích cá")
+        generated, _ = language.generate(self.conn)
+        self.assertEqual(generated, "mình thích cá")
 
     def test_l4_accent_insensitive_context_preserves_accents_in_output(self) -> None:
         """L4: Context keys strip accents ('meo') while generated tokens keep Vietnamese accents."""
@@ -207,12 +208,13 @@ class TestSlice2(unittest.TestCase):
         row_2 = queries.get_phrase(self.conn, "<s> meo", "ngủ")
         self.assertIsNotNone(row_2)
 
-        chat_reply = self.engine.handle("nói gì đi")
-        self.assertEqual(chat_reply.text, "mèo ngủ")
+        generated, _ = language.generate(self.conn)
+        self.assertEqual(generated, "mèo ngủ")
 
     def test_s1_correct_wrong_switches_generated_sentence(self) -> None:
-        """S1: Teaching, generating, then '/sai mình no rồi' changes next chat output."""
-        self.engine.handle("dạy nói: mình đói rồi")
+        """S1: Linking 'xin chào' -> 'mình đói rồi', then '/sai mình no rồi' switches reply."""
+        self.engine.handle("xin chào")
+        self.engine.handle("/sai mình đói rồi")
         first = self.engine.handle("xin chào")
         self.assertEqual(first.text, "mình đói rồi")
 
@@ -223,6 +225,8 @@ class TestSlice2(unittest.TestCase):
     def test_s2_wrong_sentence_is_rejected_without_inhibiting_pairs(self) -> None:
         """S2: /sai adds the wrong sentence to reply_rejected for that input without incrementing inhibited."""
         self.engine.handle("dạy nói: mình đói rồi")
+        self.engine.handle("xin chào")
+        self.engine.handle("/sai mình đói rồi")
         first = self.engine.handle("xin chào")
         self.assertEqual(first.text, "mình đói rồi")
 
@@ -244,22 +248,26 @@ class TestSlice2(unittest.TestCase):
             self.assertEqual(row["inhibited"], 0)
 
     def test_s3_correct_right_reinforces_used_pairs(self) -> None:
-        """S3: '/dung' increments count by 1 for every pair used in the last reply."""
+        """S3: '/dung' increases reply_link score, and language.reinforce bumps phrase_memory pairs."""
         self.engine.handle("dạy nói: mình đói rồi")
-        reply = self.engine.handle("xin chào")
-        self.assertEqual(reply.text, "mình đói rồi")
-        used_pairs = self.engine.last_turn_context[0]
-
+        _, used_pairs = language.generate(self.conn)
         before_counts = {
             pair: queries.get_phrase(self.conn, pair[0], pair[1])["count"]
             for pair in used_pairs
         }
-
-        self.engine.handle("/dung")
-
+        language.reinforce(self.conn, used_pairs)
         for pair in used_pairs:
             after = queries.get_phrase(self.conn, pair[0], pair[1])["count"]
             self.assertEqual(after, before_counts[pair] + 1)
+
+        self.engine.handle("xin chào")
+        self.engine.handle("/sai mình đói rồi")
+        self.assertEqual(self.engine.handle("xin chào").text, "mình đói rồi")
+        self.engine.handle("/dung")
+        self.assertEqual(
+            queries.get_reply_link_score(self.conn, "xin chao", "mình đói rồi"),
+            2,
+        )
 
     def test_s4_correction_expires_after_60s_and_when_no_prior_turn(self) -> None:
         """S4: '/sai' expires after 60s and also refuses when no prior reply exists."""
@@ -332,9 +340,12 @@ class TestSlice2(unittest.TestCase):
         self.assertEqual(r3.text, "mèo là động vật (1), sinh vật (2)")
 
     def test_s6_correct_wrong_overrides_high_frequency_phrase(self) -> None:
-        """S6: /sai overrides a phrase taught 4 times."""
-        for _ in range(4):
-            self.engine.handle("dạy nói: mình đói rồi")
+        """S6: /sai overrides a reply reinforced 4 times."""
+        self.engine.handle("xin chào")
+        self.engine.handle("/sai mình đói rồi")
+        for _ in range(3):
+            self.engine.handle("xin chào")
+            self.engine.handle("/dung")
 
         first = self.engine.handle("xin chào")
         self.assertEqual(first.text, "mình đói rồi")
@@ -351,12 +362,17 @@ class TestSlice2(unittest.TestCase):
         for _ in range(2):
             self.engine.handle("dạy nói: mình đói rồi")
 
+        self.engine.handle("xin chào")
+        self.engine.handle("/sai mình đói rồi")
         first = self.engine.handle("xin chào")
         self.assertEqual(first.text, "mình đói rồi")
 
         self.engine.handle("/sai ơ kìa")
         self.assertEqual(self.engine.handle("xin chào").text, "ơ kìa")
-        self.assertEqual(self.engine.handle("alo").text, "mình đói rồi")
+        self.assertEqual(
+            self.engine.handle("alo").text,
+            "Con chưa biết trả lời câu này, dạy con bằng /sai <câu>",
+        )
 
         backtracked, _ = language.generate(self.conn, extra_rejected={"mình đói rồi"})
         self.assertEqual(backtracked, "mình vui lắm")

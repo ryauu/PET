@@ -9,9 +9,19 @@ _WHITESPACE_RE = re.compile(r"\s+")
 _TRAILING_PUNCT_RE = re.compile(r"[\s.!?…]+$")
 _LEADING_GREETING_RE = re.compile(r"^(?:(?:chào|này|ê)\s*[,!]\s*)+", re.IGNORECASE)
 _TEACH_SPLIT_RE = re.compile(r"\s+là\s+", re.IGNORECASE)
-_ASK_RE = re.compile(r"^(.+?)\s+là\s+(?:gì|con\s+gì|cái\s+gì|ai)$", re.IGNORECASE)
+_ASK_RE = re.compile(
+    r"^(.+?)\s+là\s+(?:(?:con\s+|cái\s+)?gì|ai|sao)(?:\s+(?:vậy|thế|nhỉ|ạ))*$",
+    re.IGNORECASE,
+)
+_ASK_KNOW_RE = re.compile(
+    r"^con\s+biết\s+(.+?)\s+(?:không|ko|k|hong|hông)$",
+    re.IGNORECASE,
+)
 _ASK_INSTANCES_RE = re.compile(r"^có\s+gì\s+là\s+(.+)$", re.IGNORECASE)
-_QUESTION_SUFFIX_KEYS = {"gi", "con gi", "cai gi", "ai"}
+_QUESTION_RHS_RE = re.compile(
+    r"^(?:(?:con\s+|cái\s+)?gì|ai|sao)(?:\s+(?:vậy|thế|nhỉ|ạ))*$",
+    re.IGNORECASE,
+)
 _EDGE_PUNCT_RE = re.compile(r"^[\W_]+|[\W_]+$", flags=re.UNICODE)
 _TRAILING_FILLERS = {"đi", "thôi", "nha", "nhé", "nào", "ạ"}
 
@@ -90,14 +100,14 @@ def parse_teach(s: str) -> tuple[str, str] | None:
     if not a or not b:
         return None
 
-    if make_key(b) in _QUESTION_SUFFIX_KEYS or make_key(a) == "co gi":
+    if _QUESTION_RHS_RE.match(b) or make_key(a) == "co gi":
         return None
 
     return a, b
 
 
 def parse_ask(s: str) -> str | None:
-    """Parse 'A là gì / là con gì / là cái gì / là ai' (with optional greeting) into A."""
+    """Parse 'A là gì / là con gì / là cái gì / là ai / là sao [vậy/thế]' into A."""
     text = strip_leading_greeting(_prepare_utterance(s))
     if not text:
         return None
@@ -110,6 +120,21 @@ def parse_ask(s: str) -> str | None:
     if not a or make_key(a) == "co gi":
         return None
     return a
+
+
+def parse_ask_know(s: str) -> str | None:
+    """Parse 'con biết A không/ko/k/hong/hông' (with optional greeting/fillers) into A."""
+    text = strip_leading_greeting(_prepare_utterance(s))
+    text = strip_trailing_fillers(text)
+    if not text:
+        return None
+
+    match = _ASK_KNOW_RE.match(text)
+    if not match:
+        return None
+
+    a = match.group(1).strip()
+    return a if a else None
 
 
 def parse_ask_instances(s: str) -> str | None:

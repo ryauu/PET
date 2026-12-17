@@ -598,3 +598,21 @@ def get_reply_rejected(conn: sqlite3.Connection, input_key: str) -> set[str]:
         (input_key,),
     ).fetchall()
     return {str(row["sentence"]) for row in rows}
+
+
+def get_active_reply_links(conn: sqlite3.Connection) -> list[tuple[str, str, int]]:
+    """Return all (input_key, sentence, score) links not rejected for their own input_key."""
+    rows = conn.execute(
+        """
+        SELECT rl.input_key, rl.sentence, rl.score
+        FROM reply_links rl
+        WHERE NOT EXISTS (
+            SELECT 1
+            FROM reply_rejected rr
+            WHERE rr.input_key = rl.input_key
+              AND rr.sentence = rl.sentence
+        )
+        ORDER BY rl.score DESC, rl.sentence ASC
+        """
+    ).fetchall()
+    return [(str(r["input_key"]), str(r["sentence"]), int(r["score"])) for r in rows]

@@ -33,12 +33,21 @@ def canonical_sentence(text: str) -> str:
     return " ".join(tokenize(text))
 
 
+_NEGATION_ALIASES = {"ko", "k", "hong", "hông"}
+FUZZY_OVERLAP_THRESHOLD = 0.6
+
+
 def make_input_key(text: str) -> str:
-    """Normalize input sentence into accent-free, punctuation-stripped key for reply tables."""
-    tokens = tokenize(text)
+    """Normalize input into accent-free key: strip trailing fillers and map ko/k/hong/hông -> khong."""
+    stripped = text_norm.strip_trailing_fillers(text)
+    tokens = tokenize(stripped)
     if tokens:
-        return " ".join(text_norm.make_key(tok) for tok in tokens)
-    return text_norm.make_key(text)
+        mapped = [
+            "khong" if tok in _NEGATION_ALIASES else text_norm.make_key(tok)
+            for tok in tokens
+        ]
+        return " ".join(mapped)
+    return text_norm.make_key(stripped)
 
 
 def _context_key(tokens: list[str]) -> str:
@@ -203,36 +212,50 @@ def correct(
 def reply_for_input(
     conn: sqlite3.Connection,
     input_text: str,
-    max_tokens: int = 15,
-    max_steps: int = 200,
 ) -> tuple[str | None, list[tuple[str, str]], str]:
-    """Choose best reply_link for input_text, or generate avoiding per-input rejections."""
+    """Find exact or fuzzy (>=0.6 word overlap, >=2 words) reply_link for input_text."""
     input_key = make_input_key(input_text)
-    if input_key:
-        linked = queries.get_best_reply_link(conn, input_key)
-        if linked is not None:
-            return linked, [], input_key
+    if not input_key:
+        return None, [], input_key
 
-    per_input_rejected = queries.get_reply_rejected(conn, input_key) if input_key else set()
-    generated, used_pairs = generate(
-        conn,
-        max_tokens=max_tokens,
-        max_steps=max_steps,
-        extra_rejected=per_input_rejected,
-    )
-    return generated, used_pairs, input_key
+    linked = queries.get_best_reply_link(conn, input_key)
+    if linked is not None:
+        return linked, [], input_key
+
+    in_tokens = input_key.split()
+    if len(in_tokens) >= 2:
+        in_words = set(in_tokens)
+        input_rejected = queries.get_reply_rejected(conn, input_key)
+        candidates: list[tuple[float, int, str]] = []
+
+        for cand_key, sentence, score in queries.get_active_reply_links(conn):
+            if sentence in input_rejected:
+                continue
+            cand_words = set(cand_key.split())
+            if not cand_words:
+                continue
+            sim = len(in_words & cand_words) / len(in_words | cand_words)
+            if sim >= FUZZY_OVERLAP_THRESHOLD:
+                candidates.append((-sim, -score, sentence))
+
+        if candidates:
+            _, _, best_sentence = min(candidates)
+            return best_sentence, [], input_key
+
+    return None, [], input_key
 
 
 def correct_for_input(
     conn: sqlite3.Connection,
     input_key: str,
-    wrong_text: str,
+    wrong_text: str | None,
     right_text: str,
 ) -> str:
-    """Reject wrong_text only for input_key and link right_text to input_key."""
+    """Reject wrong_text (if any) only for input_key and link right_text to input_key."""
     right_clean = text_norm.clean_display(right_text)
     if input_key:
-        queries.add_reply_rejected(conn, input_key, wrong_text)
+        if wrong_text:
+            queries.add_reply_rejected(conn, input_key, wrong_text)
         if right_clean:
             queries.remove_reply_rejected(conn, input_key, right_clean)
             queries.bump_reply_link(conn, input_key, right_clean, delta=1)

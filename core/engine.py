@@ -35,7 +35,7 @@ class Engine:
         self.conn = conn
         self.clock = clock
         self.backup_dir = backup_dir
-        self.last_turn_context: tuple[list[tuple[str, str]], float, str, str] | None = None
+        self.last_turn_context: tuple[list[tuple[str, str]], float, str | None, str] | None = None
         self.current_situation: str | None = None
         self.last_command_context: tuple[int, str, str, str, float] | None = None
 
@@ -61,11 +61,19 @@ class Engine:
                 return Reply(f"Không thể nhớ: {exc}")
             return Reply(f"Đã nhớ: {result['a_display']} là {result['b_display']}")
 
+        if kind == "ask_know":
+            target_a = str(payload)
+            items = concepts.ask_what_is(self.conn, target_a)
+            if not items:
+                return Reply(f"Con chưa biết {target_a}, dạy con đi")
+            formatted = ", ".join(f"{name} ({depth})" for name, depth in items)
+            return Reply(f"Dạ biết, {target_a} là {formatted}")
+
         if kind == "ask_meaning":
             target_a = str(payload)
             items = concepts.ask_what_is(self.conn, target_a)
             if not items:
-                return Reply(f"Mình chưa biết {target_a}.")
+                return Reply(f"Con chưa biết {target_a}, dạy con đi")
             formatted = ", ".join(f"{name} ({depth})" for name, depth in items)
             return Reply(f"{target_a} là {formatted}")
 
@@ -177,12 +185,12 @@ class Engine:
             return Reply("\n".join(lines))
 
         if kind == "chat":
-            generated, used_pairs, input_key = language.reply_for_input(self.conn, str(payload))
-            if generated is not None:
-                self.last_turn_context = (used_pairs, self.clock(), generated, input_key)
-                return Reply(generated)
-            self.last_turn_context = None
-            return Reply("…(mình chưa biết nói gì, bạn dạy mình bằng: dạy nói: <câu>)")
+            reply_text, used_pairs, input_key = language.reply_for_input(self.conn, str(payload))
+            if reply_text is not None:
+                self.last_turn_context = (used_pairs, self.clock(), reply_text, input_key)
+                return Reply(reply_text)
+            self.last_turn_context = ([], self.clock(), None, input_key)
+            return Reply("Con chưa biết trả lời câu này, dạy con bằng /sai <câu>")
 
         if kind in ("correct_wrong", "correct_right"):
             if self.last_turn_context is None:
@@ -199,6 +207,8 @@ class Engine:
                 language.correct_for_input(self.conn, input_key, spoken_text, right_text)
                 return Reply("Đã sửa! Mình sẽ không nói câu kia nữa.")
 
+            if spoken_text is None:
+                return Reply("Mình không nhớ vừa nói gì.")
             language.reinforce_for_input(self.conn, input_key, spoken_text, used_pairs)
             return Reply("Cảm ơn bạn! Mình đã ghi nhớ câu này.")
 

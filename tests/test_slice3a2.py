@@ -85,7 +85,10 @@ class TestSlice3a2(unittest.TestCase):
         forget_reply = self.engine.handle("/quen meo")
         self.assertIn("Đã quên", forget_reply.text)
 
-        self.assertEqual(self.engine.handle("mèo là gì?").text, "Mình chưa biết mèo.")
+        self.assertEqual(
+            self.engine.handle("mèo là gì?").text,
+            "Con chưa biết mèo, dạy con đi",
+        )
         self.assertEqual(
             self.engine.handle("động vật là gì?").text,
             "động vật là sinh vật (1)",
@@ -93,10 +96,8 @@ class TestSlice3a2(unittest.TestCase):
 
     def test_input_conditioned_sai_and_isolation(self) -> None:
         """4&5: 'chào con' -> /sai dạ chào ba -> 'chào con' replies 'dạ chào ba', 'haha' unaffected."""
-        self.engine.handle("dạy nói: mình đói rồi")
-
         r1 = self.engine.handle("chào con")
-        self.assertEqual(r1.text, "mình đói rồi")
+        self.assertEqual(r1.text, "Con chưa biết trả lời câu này, dạy con bằng /sai <câu>")
 
         sai_reply = self.engine.handle("/sai dạ chào ba")
         self.assertEqual(sai_reply.text, "Đã sửa! Mình sẽ không nói câu kia nữa.")
@@ -105,7 +106,10 @@ class TestSlice3a2(unittest.TestCase):
         self.assertEqual(r2.text, "dạ chào ba")
 
         r_other = self.engine.handle("haha")
-        self.assertEqual(r_other.text, "mình đói rồi")
+        self.assertEqual(
+            r_other.text,
+            "Con chưa biết trả lời câu này, dạy con bằng /sai <câu>",
+        )
 
     def test_dung_increases_reply_link_score_and_highest_wins(self) -> None:
         """4: /dung increases score in reply_links for (input_key, spoken_text); highest score wins."""
@@ -140,10 +144,10 @@ class TestSlice3a2(unittest.TestCase):
         self.assertTrue(queries.is_reply_rejected(self.conn, "chao con", "chào ba ạ"))
 
     def test_per_input_reply_rejected_filters_generate_fallback(self) -> None:
-        """4: If no reply_link matches, generate() excludes sentences rejected for that input."""
-        self.engine.handle("dạy nói: mình đói rồi")
-        self.engine.handle("dạy nói: mình đói rồi")
-        self.engine.handle("dạy nói: mình vui lắm")
+        """4: Per-input reply_rejected blocks a sentence for one input without blocking others."""
+        queries.bump_reply_link(self.conn, "alo", "mình đói rồi", delta=2)
+        queries.bump_reply_link(self.conn, "alo", "mình vui lắm", delta=1)
+        queries.bump_reply_link(self.conn, "haha", "mình đói rồi", delta=2)
 
         queries.add_reply_rejected(self.conn, "alo", "mình đói rồi")
         self.assertEqual(self.engine.handle("alo").text, "mình vui lắm")

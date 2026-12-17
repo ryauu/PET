@@ -79,7 +79,12 @@ def classify(text: str) -> tuple[str, object]:
     if _TEACH_RULE_RE.match(no_trailing):
         return ("teach_rule", cleaned)
 
-    # 5. ask_meaning: "A là gì?"
+    # 5. ask_know: "con biết A không/ko"
+    know_subject = text_norm.parse_ask_know(cleaned)
+    if know_subject is not None:
+        return ("ask_know", know_subject)
+
+    # 6. ask_meaning: "A là gì / là sao ...?"
     ask_subject = text_norm.parse_ask(cleaned)
     if ask_subject is not None:
         return ("ask_meaning", ask_subject)
