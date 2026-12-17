@@ -9,6 +9,7 @@ from core import text_norm
 _CORRECT_WRONG_RE = re.compile(r"^/sai\s+(.+)$", re.IGNORECASE)
 _SET_SITUATION_RE = re.compile(r"^/tinhhuong\s+(.+)$", re.IGNORECASE)
 _COMMAND_PET_RE = re.compile(r"^/bao\s+(.+)$", re.IGNORECASE)
+_FORGET_CONCEPT_RE = re.compile(r"^/quen\s+(.+)$", re.IGNORECASE)
 _TEACH_PHRASE_RE = re.compile(r"^dạy\s+nói\s*:\s*(.+)$", re.IGNORECASE)
 _TEACH_RULE_RE = re.compile(r"^nếu\s+.+?\s+thì\s+.+$", re.IGNORECASE)
 _TRAILING_PUNCT_RE = re.compile(r"[\s.!?…]+$")
@@ -61,6 +62,12 @@ def classify(text: str) -> tuple[str, object]:
     if lowered == "/luat":
         return ("list_rules", "")
 
+    forget_match = _FORGET_CONCEPT_RE.match(cleaned)
+    if forget_match:
+        payload = forget_match.group(1).strip()
+        if payload:
+            return ("forget_concept", payload)
+
     # 3. teach_phrase: "dạy nói: <câu>"
     phrase_match = _TEACH_PHRASE_RE.match(cleaned)
     if phrase_match:
@@ -82,13 +89,14 @@ def classify(text: str) -> tuple[str, object]:
     if ask_target is not None:
         return ("ask_instances", ask_target)
 
-    # 7. teach_meaning: "A là B" (skip causal phrases starting with vì/do/tại)
-    teach_pair = text_norm.parse_teach(cleaned)
-    if teach_pair is not None:
-        rhs_tokens = text_norm.normalize_text(teach_pair[1]).split()
-        first_word = _EDGE_PUNCT_RE.sub("", rhs_tokens[0]) if rhs_tokens else ""
-        if first_word not in _CAUSAL_HEAD_WORDS:
-            return ("teach_meaning", teach_pair)
+    # 7. teach_meaning: "A là B" (never learn questions ending with '?' or causal vì/do/tại)
+    if not cleaned.endswith("?"):
+        teach_pair = text_norm.parse_teach(cleaned)
+        if teach_pair is not None:
+            rhs_tokens = text_norm.normalize_text(teach_pair[1]).split()
+            first_word = _EDGE_PUNCT_RE.sub("", rhs_tokens[0]) if rhs_tokens else ""
+            if first_word not in _CAUSAL_HEAD_WORDS:
+                return ("teach_meaning", teach_pair)
 
     # 8. chat: fallback
     return ("chat", cleaned)

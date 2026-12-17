@@ -33,6 +33,14 @@ def canonical_sentence(text: str) -> str:
     return " ".join(tokenize(text))
 
 
+def make_input_key(text: str) -> str:
+    """Normalize input sentence into accent-free, punctuation-stripped key for reply tables."""
+    tokens = tokenize(text)
+    if tokens:
+        return " ".join(text_norm.make_key(tok) for tok in tokens)
+    return text_norm.make_key(text)
+
+
 def _context_key(tokens: list[str]) -> str:
     """Convert a context window of tokens into an accent-free key joined by single spaces."""
     return " ".join(text_norm.make_key(tok) for tok in tokens)
@@ -72,17 +80,20 @@ def generate(
     conn: sqlite3.Connection,
     max_tokens: int = 15,
     max_steps: int = 200,
+    extra_rejected: set[str] | None = None,
 ) -> tuple[str | None, list[tuple[str, str]]]:
     """Generate a sentence using 3->2->1 backoff with DFS backtracking.
 
     Candidates are ordered per context length by highest (count - 2 * inhibited) > 0,
     then higher count, then lexicographically by next_token. Complete sentences
-    present in phrase_rejected are skipped by backtracking to alternative paths.
+    present in phrase_rejected (or extra_rejected) are skipped by backtracking.
     """
     if max_tokens <= 0 or max_steps <= 0:
         return None, []
 
     rejected = queries.get_rejected_phrases(conn)
+    if extra_rejected:
+        rejected = rejected | extra_rejected
     cand_cache: dict[str, list[tuple[str, int, int]]] = {}
     steps = 0
 
@@ -187,3 +198,56 @@ def correct(
     """Reject wrong_text as a full sentence and learn right_text with weight=2."""
     reject_sentence(conn, wrong_text)
     return learn_sentence(conn, right_text, weight=2)
+
+
+def reply_for_input(
+    conn: sqlite3.Connection,
+    input_text: str,
+    max_tokens: int = 15,
+    max_steps: int = 200,
+) -> tuple[str | None, list[tuple[str, str]], str]:
+    """Choose best reply_link for input_text, or generate avoiding per-input rejections."""
+    input_key = make_input_key(input_text)
+    if input_key:
+        linked = queries.get_best_reply_link(conn, input_key)
+        if linked is not None:
+            return linked, [], input_key
+
+    per_input_rejected = queries.get_reply_rejected(conn, input_key) if input_key else set()
+    generated, used_pairs = generate(
+        conn,
+        max_tokens=max_tokens,
+        max_steps=max_steps,
+        extra_rejected=per_input_rejected,
+    )
+    return generated, used_pairs, input_key
+
+
+def correct_for_input(
+    conn: sqlite3.Connection,
+    input_key: str,
+    wrong_text: str,
+    right_text: str,
+) -> str:
+    """Reject wrong_text only for input_key and link right_text to input_key."""
+    right_clean = text_norm.clean_display(right_text)
+    if input_key:
+        queries.add_reply_rejected(conn, input_key, wrong_text)
+        if right_clean:
+            queries.remove_reply_rejected(conn, input_key, right_clean)
+            queries.bump_reply_link(conn, input_key, right_clean, delta=1)
+    return right_clean
+
+
+def reinforce_for_input(
+    conn: sqlite3.Connection,
+    input_key: str,
+    spoken_text: str,
+    used_pairs: list[tuple[str, str]],
+) -> None:
+    """Increase score of (input_key, spoken_text) and reinforce used n-gram pairs."""
+    if input_key and spoken_text:
+        queries.remove_reply_rejected(conn, input_key, spoken_text)
+        queries.bump_reply_link(conn, input_key, spoken_text, delta=1)
+    if used_pairs:
+        reinforce(conn, used_pairs)

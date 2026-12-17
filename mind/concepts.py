@@ -67,3 +67,16 @@ def ask_instances(
         return []
 
     return queries.find_descendants(conn, concept_id, relation="is_a", max_depth=max_depth)
+
+
+def forget(conn: sqlite3.Connection, a_text: str) -> int:
+    """Delete outgoing is_a links learned for concept a_text (accent-insensitive)."""
+    key = text_norm.make_key(a_text)
+    if not key:
+        return 0
+
+    concept_id = queries.get_concept_id(conn, key)
+    if concept_id is None:
+        return 0
+
+    return queries.delete_links_from_concept(conn, concept_id, relation="is_a")

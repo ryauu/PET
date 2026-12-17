@@ -35,7 +35,7 @@ class Engine:
         self.conn = conn
         self.clock = clock
         self.backup_dir = backup_dir
-        self.last_turn_context: tuple[list[tuple[str, str]], float, str] | None = None
+        self.last_turn_context: tuple[list[tuple[str, str]], float, str, str] | None = None
         self.current_situation: str | None = None
         self.last_command_context: tuple[int, str, str, str, float] | None = None
 
@@ -76,6 +76,13 @@ class Engine:
                 return Reply(f"Mình chưa biết thứ gì là {target_b}.")
             formatted = ", ".join(f"{name} ({depth})" for name, depth in items)
             return Reply(f"Những thứ là {target_b}: {formatted}")
+
+        if kind == "forget_concept":
+            target_a = str(payload)
+            removed = concepts.forget(self.conn, target_a)
+            if removed == 0:
+                return Reply(f"Mình chưa có ghi nhớ nào để quên về {target_a}.")
+            return Reply(f"Đã quên các liên kết của {target_a}.")
 
         if kind == "teach_phrase":
             phrase_text = str(payload)
@@ -165,9 +172,9 @@ class Engine:
             return Reply("\n".join(lines))
 
         if kind == "chat":
-            generated, used_pairs = language.generate(self.conn)
+            generated, used_pairs, input_key = language.reply_for_input(self.conn, str(payload))
             if generated is not None:
-                self.last_turn_context = (used_pairs, self.clock(), generated)
+                self.last_turn_context = (used_pairs, self.clock(), generated, input_key)
                 return Reply(generated)
             self.last_turn_context = None
             return Reply("…(mình chưa biết nói gì, bạn dạy mình bằng: dạy nói: <câu>)")
@@ -176,7 +183,7 @@ class Engine:
             if self.last_turn_context is None:
                 return Reply("Mình không nhớ vừa nói gì.")
 
-            used_pairs, spoken_at, spoken_text = self.last_turn_context
+            used_pairs, spoken_at, spoken_text, input_key = self.last_turn_context
             if (self.clock() - spoken_at) > CORRECTION_TTL_SECONDS:
                 self.last_turn_context = None
                 return Reply("Mình không nhớ vừa nói gì.")
@@ -184,10 +191,10 @@ class Engine:
             self.last_turn_context = None
             if kind == "correct_wrong":
                 right_text = str(payload)
-                language.correct(self.conn, spoken_text, right_text)
+                language.correct_for_input(self.conn, input_key, spoken_text, right_text)
                 return Reply("Đã sửa! Mình sẽ không nói câu kia nữa.")
 
-            language.reinforce(self.conn, used_pairs)
+            language.reinforce_for_input(self.conn, input_key, spoken_text, used_pairs)
             return Reply("Cảm ơn bạn! Mình đã ghi nhớ câu này.")
 
         return Reply("Mình chưa hiểu câu này.")

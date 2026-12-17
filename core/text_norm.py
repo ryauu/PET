@@ -1,4 +1,4 @@
-"""Vietnamese-aware text normalization and Slice 1 utterance parsers."""
+"""Vietnamese-aware text normalization and utterance parsers."""
 
 from __future__ import annotations
 
@@ -7,9 +7,11 @@ import unicodedata
 
 _WHITESPACE_RE = re.compile(r"\s+")
 _TRAILING_PUNCT_RE = re.compile(r"[\s.!?…]+$")
+_LEADING_GREETING_RE = re.compile(r"^(?:(?:chào|này|ê)\s*[,!]\s*)+", re.IGNORECASE)
 _TEACH_SPLIT_RE = re.compile(r"\s+là\s+", re.IGNORECASE)
-_ASK_RE = re.compile(r"^(.+?)\s+là\s+gì$", re.IGNORECASE)
+_ASK_RE = re.compile(r"^(.+?)\s+là\s+(?:gì|con\s+gì|cái\s+gì|ai)$", re.IGNORECASE)
 _ASK_INSTANCES_RE = re.compile(r"^có\s+gì\s+là\s+(.+)$", re.IGNORECASE)
+_QUESTION_SUFFIX_KEYS = {"gi", "con gi", "cai gi", "ai"}
 
 
 def clean_display(s: str) -> str:
@@ -36,6 +38,11 @@ def make_key(s: str) -> str:
     return strip_accents(normalize_text(s))
 
 
+def strip_leading_greeting(s: str) -> str:
+    """Strip leading greetings like 'chào,', 'này,', 'ê,' from an utterance."""
+    return _LEADING_GREETING_RE.sub("", s).strip()
+
+
 def _prepare_utterance(s: str) -> str:
     """Normalize whitespace and strip trailing sentence punctuation."""
     cleaned = clean_display(s)
@@ -44,7 +51,11 @@ def _prepare_utterance(s: str) -> str:
 
 def parse_teach(s: str) -> tuple[str, str] | None:
     """Parse 'A là B' into (A, B), splitting at the first ' là '."""
-    text = _prepare_utterance(s)
+    cleaned = clean_display(s)
+    if not cleaned or cleaned.endswith("?"):
+        return None
+
+    text = _TRAILING_PUNCT_RE.sub("", cleaned).strip()
     if not text:
         return None
 
@@ -57,15 +68,15 @@ def parse_teach(s: str) -> tuple[str, str] | None:
     if not a or not b:
         return None
 
-    if make_key(b) == "gi" or make_key(a) == "co gi":
+    if make_key(b) in _QUESTION_SUFFIX_KEYS or make_key(a) == "co gi":
         return None
 
     return a, b
 
 
 def parse_ask(s: str) -> str | None:
-    """Parse 'A là gì' / 'A là gì?' into A."""
-    text = _prepare_utterance(s)
+    """Parse 'A là gì / là con gì / là cái gì / là ai' (with optional greeting) into A."""
+    text = strip_leading_greeting(_prepare_utterance(s))
     if not text:
         return None
 
@@ -81,7 +92,7 @@ def parse_ask(s: str) -> str | None:
 
 def parse_ask_instances(s: str) -> str | None:
     """Parse 'có gì là B' / 'có gì là B?' into B."""
-    text = _prepare_utterance(s)
+    text = strip_leading_greeting(_prepare_utterance(s))
     if not text:
         return None
 

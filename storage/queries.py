@@ -468,3 +468,123 @@ def log_outcome(
             """,
             (situation, action, outcome, valence),
         )
+
+
+def delete_links_from_concept(
+    conn: sqlite3.Connection,
+    src_id: int,
+    relation: str = "is_a",
+) -> int:
+    """Delete outgoing links from src_id for relation and return deleted row count."""
+    with conn:
+        cursor = conn.execute(
+            "DELETE FROM concept_links WHERE src_id = ? AND relation = ?",
+            (src_id, relation),
+        )
+    return int(cursor.rowcount)
+
+
+def bump_reply_link(
+    conn: sqlite3.Connection,
+    input_key: str,
+    sentence: str,
+    delta: int = 1,
+) -> None:
+    """Insert or increment score of a (input_key, sentence) reply link."""
+    with conn:
+        conn.execute(
+            """
+            INSERT INTO reply_links (input_key, sentence, score, updated_at)
+            VALUES (?, ?, ?, datetime('now'))
+            ON CONFLICT(input_key, sentence) DO UPDATE SET
+                score = reply_links.score + excluded.score,
+                updated_at = datetime('now')
+            """,
+            (input_key, sentence, delta),
+        )
+
+
+def get_best_reply_link(conn: sqlite3.Connection, input_key: str) -> str | None:
+    """Return highest-scoring non-rejected reply sentence for input_key, or None."""
+    row = conn.execute(
+        """
+        SELECT rl.sentence
+        FROM reply_links rl
+        WHERE rl.input_key = ?
+          AND NOT EXISTS (
+              SELECT 1
+              FROM reply_rejected rr
+              WHERE rr.input_key = rl.input_key
+                AND rr.sentence = rl.sentence
+          )
+        ORDER BY rl.score DESC, rl.sentence ASC
+        LIMIT 1
+        """,
+        (input_key,),
+    ).fetchone()
+    if row is None:
+        return None
+    return str(row["sentence"])
+
+
+def get_reply_link_score(
+    conn: sqlite3.Connection,
+    input_key: str,
+    sentence: str,
+) -> int | None:
+    """Return score of (input_key, sentence) in reply_links, or None."""
+    row = conn.execute(
+        "SELECT score FROM reply_links WHERE input_key = ? AND sentence = ?",
+        (input_key, sentence),
+    ).fetchone()
+    if row is None:
+        return None
+    return int(row["score"])
+
+
+def add_reply_rejected(
+    conn: sqlite3.Connection,
+    input_key: str,
+    sentence: str,
+) -> None:
+    """Mark sentence as rejected for input_key."""
+    with conn:
+        conn.execute(
+            "INSERT OR IGNORE INTO reply_rejected (input_key, sentence) VALUES (?, ?)",
+            (input_key, sentence),
+        )
+
+
+def remove_reply_rejected(
+    conn: sqlite3.Connection,
+    input_key: str,
+    sentence: str,
+) -> None:
+    """Unmark sentence from reply_rejected for input_key."""
+    with conn:
+        conn.execute(
+            "DELETE FROM reply_rejected WHERE input_key = ? AND sentence = ?",
+            (input_key, sentence),
+        )
+
+
+def is_reply_rejected(
+    conn: sqlite3.Connection,
+    input_key: str,
+    sentence: str,
+) -> bool:
+    """Return True if sentence is rejected for input_key."""
+    row = conn.execute(
+        "SELECT 1 FROM reply_rejected WHERE input_key = ? AND sentence = ?",
+        (input_key, sentence),
+    ).fetchone()
+    return row is not None
+
+
+def get_reply_rejected(conn: sqlite3.Connection, input_key: str) -> set[str]:
+    """Return all sentences rejected for input_key."""
+    rows = conn.execute(
+        "SELECT sentence FROM reply_rejected WHERE input_key = ?",
+        (input_key,),
+    ).fetchall()
+    return {str(row["sentence"]) for row in rows}
