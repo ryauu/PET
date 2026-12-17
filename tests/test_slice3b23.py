@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import sqlite3
 import tempfile
+import unicodedata
 import unittest
 from pathlib import Path
 
@@ -74,27 +75,34 @@ class TestSlice3b23(unittest.TestCase):
         self.assertIsNotNone(row)
         return float(row["level"])
 
-    def test_1_both_ngu_and_ngủ_may_ngu_the_accented_and_accentless_increase(self) -> None:
-        """Cond 3: With both 'ngu' (-1) and 'ngủ' (0), 'mày ngu thế' and 'may ngu the' raise stress."""
+    def test_1a_both_ngu_and_ngủ_accented_may_ngu_the_increases_stress(self) -> None:
+        """Cond 3: With both 'ngu' (-1) and 'ngủ' (0) in DB, 'mày ngu thế' raises stress."""
         self.engine.handle("ngu là xúc phạm")
         self.engine.handle("ngủ là trạng thái")
 
         self.engine.handle("mày ngu thế")
-        after_acc = self._current_stress()
-        self.assertGreater(after_acc, 0.0)
+        self.assertGreater(self._current_stress(), 0.0)
+
+    def test_1b_both_ngu_and_ngủ_accentless_may_ngu_the_increases_stress(self) -> None:
+        """Cond 3 + Rule 2a: With both 'ngu' (-1) and 'ngủ' (0) in DB, 'may ngu the' raises stress."""
+        self.engine.handle("ngu là xúc phạm")
+        self.engine.handle("ngủ là trạng thái")
 
         self.engine.handle("may ngu the")
-        after_no_acc = self._current_stress()
-        self.assertGreater(after_no_acc, after_acc)
+        self.assertGreater(self._current_stress(), 0.0)
 
     def test_2_ngủ_accented_never_falls_back_even_when_only_ngu_exists(self) -> None:
-        """Cond 3 + Rule 2c: 'mày ngủ đi' and 'mày ngủ thế' never trigger 'ngu' even if only 'ngu' exists."""
+        """Cond 3 + Rule 2c: 'mày ngủ đi' and 'mày ngủ thế' never trigger 'ngu'."""
+        # Case A: DB has ONLY 'ngu' (-1); accented 'mày ngủ thế' must not fallback (Rule 2c)
         self.engine.handle("ngu là xúc phạm")
         self.engine.handle("mày ngủ thế")
         self.assertEqual(self._current_stress(), 0.0)
 
+        # Case B: DB now has BOTH 'ngu' (-1) and 'ngủ' (0); assert each input separately
         self.engine.handle("ngủ là trạng thái")
         self.engine.handle("mày ngủ đi")
+        self.assertEqual(self._current_stress(), 0.0)
+
         self.engine.handle("mày ngủ thế")
         self.assertEqual(self._current_stress(), 0.0)
 
@@ -121,6 +129,16 @@ class TestSlice3b23(unittest.TestCase):
         self.assertEqual(concepts.forget(self.conn, "te"), 0)
         # Exact accented norm_key still works
         self.assertEqual(concepts.ask_what_is(self.conn, "tệ"), [("xúc phạm", 1)])
+
+    def test_4b_engine_handle_meo_fallback_and_quen_meo(self) -> None:
+        """Cond 3 + Rule 2b: Engine handles 'Meo là gì' and '/quen meo' when only 'mèo' exists."""
+        self.engine.handle("mèo là động vật")
+        ask_reply = self.engine.handle("Meo là gì")
+        self.assertEqual(ask_reply.text, "Meo là động vật ạ.")
+
+        self.engine.handle("/quen meo")
+        after_forget = self.engine.handle("mèo là gì?")
+        self.assertEqual(after_forget.text, "Con chưa biết mèo, dạy con đi")
 
     def test_5_do_khon_nan_accentless_keeps_3b2_behavior(self) -> None:
         """Cond 3 (item 1): 'đồ khốn nạn' hurts, accentless 'do khon nan' stays neutral (3b.2 rule unchanged)."""
@@ -265,6 +283,32 @@ class TestSlice3b23(unittest.TestCase):
             self.assertEqual(queries.count_concepts(v8_conn), before_concepts)
         finally:
             v8_conn.close()
+
+    def test_10_unicode_nfd_end_to_end(self) -> None:
+        """NFD inputs normalize to NFC cleanly for teaching, emotion 2a lookup, and reply_links."""
+        # (a) Teach 'ngủ' in NFD -> norm_key persisted as NFC
+        ngu_nfd = unicodedata.normalize("NFD", "ngủ")
+        ngu_nfc = unicodedata.normalize("NFC", "ngủ")
+        self.engine.handle(f"{ngu_nfd} là trạng thái")
+        row = queries.get_concept_by_norm_key(self.conn, ngu_nfc)
+        self.assertIsNotNone(row)
+        self.assertEqual(row["norm_key"], ngu_nfc)
+
+        # (b) With both 'ngu' (-1) and 'ngủ' (0), NFD 'mày ngủ thế' matches 'ngủ' via 2a (stress == 0)
+        self.engine.handle("ngu là xúc phạm")
+        nfd_utterance = unicodedata.normalize("NFD", "mày ngủ thế")
+        self.engine.handle(nfd_utterance)
+        self.assertEqual(self._current_stress(), 0.0)
+
+        # (c) reply_links taught in NFC, queried in NFD -> exact 2a match
+        self.engine.handle(unicodedata.normalize("NFC", "chào bạn"))
+        self.engine.handle("/sai dạ chào ạ")
+        r_nfd = self.engine.handle(unicodedata.normalize("NFD", "chào bạn"))
+        self.assertEqual(r_nfd.text, "dạ chào ạ")
+
+    def test_11_fresh_db_schema_version_is_9(self) -> None:
+        """Fresh DB initialized by init_schema has schema version literally equal to 9."""
+        self.assertEqual(db.get_schema_version(self.conn), 9)
 
 
 if __name__ == "__main__":

@@ -12,6 +12,7 @@
 - Hurt không phai đều: phai theo tỉ lệ về sàn = scar (vết sẹo). Sẹo có SÀN lành (scar_floor = 25% đỉnh sẹo), lành chậm bằng chăm sóc (khen đều, cách nhau >= 120s, khi phần đau trên sàn thấp) và rất chậm theo ngày. Chửi khi đang có chuỗi khen thì giật mình: tăng sẹo nhẹ, reset chuỗi. Sẹo làm pet nhạy cảm hơn (eff_sensitivity) và giảm khả năng tự lành. Hằng số xem `CONSTANTS.md` (đã triển khai ở 3b.2.2).
 - Câu vừa khen vừa chửi nhắm vào pet: ĐỀ XUẤT chửi thắng, khen trong cùng câu bị bỏ qua (CHƯA triển khai, chờ người dùng chốt).
 - Chửi không dấu mở rộng (vd `"do khon nan"`): ĐỂ BACKLOG, chưa làm ở `3b.2.3` (giữ nguyên quy tắc không dấu 3b.2 vì `"do"` không dấu đụng với `"do"` nghĩa `"vì"`).
+- Nợ kỹ thuật `storage/queries.py` (ĐỂ BACKLOG): xóa `_table_has_column` và nhánh tương thích bảng `< v9` (`upsert_concept`, `get_concept_by_norm_key`) khi các fixture test migrate cũ (`test_slice2`, `test_slice3b1`, `test_slice3b2`, `test_slice3b22`) chuyển sang chèn/truy vấn bằng SQL thuần đúng schema thời điểm đó.
 
 ## Thứ tự slice còn lại
 Đã xong đến `3b.2.3` (khóa giữ dấu `norm_key`/`input_norm` + tra cứu 2 tầng, schema v9, 140/140 test). Còn lại: `3b.4` (hàm cảm xúc thuần + bảng biểu cảm dạng dữ liệu `EMOTION_EXPRESSIONS`, không vẽ) → `3b.5` (cảm xúc dương dựa trên sự kiện: vui, tò mò, hãnh diện, phấn khích; đổi schema) → `3b.3` (nhật ký, lưu loại sự kiện + thời điểm UTC kèm ngày địa phương, không lưu nội dung chat) → `slice 4` (thân xác desktop).
