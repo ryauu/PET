@@ -12,6 +12,8 @@ _TEACH_SPLIT_RE = re.compile(r"\s+là\s+", re.IGNORECASE)
 _ASK_RE = re.compile(r"^(.+?)\s+là\s+(?:gì|con\s+gì|cái\s+gì|ai)$", re.IGNORECASE)
 _ASK_INSTANCES_RE = re.compile(r"^có\s+gì\s+là\s+(.+)$", re.IGNORECASE)
 _QUESTION_SUFFIX_KEYS = {"gi", "con gi", "cai gi", "ai"}
+_EDGE_PUNCT_RE = re.compile(r"^[\W_]+|[\W_]+$", flags=re.UNICODE)
+_TRAILING_FILLERS = {"đi", "thôi", "nha", "nhé", "nào", "ạ"}
 
 
 def clean_display(s: str) -> str:
@@ -41,6 +43,26 @@ def make_key(s: str) -> str:
 def strip_leading_greeting(s: str) -> str:
     """Strip leading greetings like 'chào,', 'này,', 'ê,' from an utterance."""
     return _LEADING_GREETING_RE.sub("", s).strip()
+
+
+def strip_trailing_fillers(s: str) -> str:
+    """Strip trailing Vietnamese filler words (đi, thôi, nha, nhé, nào, ạ) without emptying."""
+    cleaned = _TRAILING_PUNCT_RE.sub("", clean_display(s)).strip()
+    if not cleaned:
+        return ""
+
+    tokens = cleaned.split()
+    while len(tokens) > 1:
+        tail = _EDGE_PUNCT_RE.sub("", tokens[-1]).lower()
+        if tail in _TRAILING_FILLERS:
+            tokens.pop()
+        else:
+            break
+
+    tokens[-1] = _TRAILING_PUNCT_RE.sub("", tokens[-1]).rstrip(",")
+    if not tokens[-1]:
+        return cleaned
+    return " ".join(tokens)
 
 
 def _prepare_utterance(s: str) -> str:

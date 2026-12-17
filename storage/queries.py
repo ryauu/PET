@@ -339,13 +339,16 @@ def upsert_rule(
     conn: sqlite3.Connection,
     if_text: str,
     then_text: str,
-    because_text: str,
-    severity: float,
+    because_text: str | None,
+    severity: float | None,
     if_key: str,
     then_key: str,
     initial_internalized: float = 0.2,
 ) -> sqlite3.Row:
-    """Insert a new learned rule or update reason/severity on conflict without resetting counters."""
+    """Insert a new learned rule or preserve existing reason/severity when omitted on re-teach."""
+    insert_reason = because_text if because_text else ""
+    insert_severity = 1.0 if severity is None else severity
+    update_reason = because_text if because_text else None
     with conn:
         conn.execute(
             """
@@ -354,13 +357,20 @@ def upsert_rule(
             )
             VALUES (?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(if_key, then_key) DO UPDATE SET
-                because_text = CASE
-                    WHEN excluded.because_text <> '' THEN excluded.because_text
-                    ELSE learned_rules.because_text
-                END,
-                severity = excluded.severity
+                because_text = COALESCE(?, learned_rules.because_text),
+                severity = COALESCE(?, learned_rules.severity)
             """,
-            (if_text, then_text, because_text, initial_internalized, severity, if_key, then_key),
+            (
+                if_text,
+                then_text,
+                insert_reason,
+                initial_internalized,
+                insert_severity,
+                if_key,
+                then_key,
+                update_reason,
+                severity,
+            ),
         )
         row = conn.execute(
             "SELECT * FROM learned_rules WHERE if_key = ? AND then_key = ?",

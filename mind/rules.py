@@ -47,13 +47,13 @@ def _has_exact_word(text: str, target_word: str) -> bool:
     return False
 
 
-def parse_rule(text: str) -> tuple[str, str, str, float] | None:
-    """Parse 'nếu A thì B [vì C] [[nhẹ|vừa|nặng]]' into (A, B, C, severity)."""
+def parse_rule(text: str) -> tuple[str, str, str | None, float | None] | None:
+    """Parse 'nếu A thì B [vì C] [[nhẹ|vừa|nặng]]' into (A, B, C|None, severity|None)."""
     cleaned = text_norm.clean_display(text)
     if not cleaned:
         return None
 
-    severity = 1.0
+    severity: float | None = None
     sev_match = _SEVERITY_TAG_RE.search(cleaned)
     if sev_match:
         sev_key = text_norm.make_key(sev_match.group(1))
@@ -74,7 +74,7 @@ def parse_rule(text: str) -> tuple[str, str, str, float] | None:
 
     because_parts = _BECAUSE_SPLIT_RE.split(rest, maxsplit=1)
     then_text = because_parts[0].strip()
-    because_text = because_parts[1].strip() if len(because_parts) == 2 else ""
+    because_text: str | None = because_parts[1].strip() if len(because_parts) == 2 else None
 
     if not then_text:
         return None

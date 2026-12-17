@@ -38,8 +38,11 @@ def format_response(action: str, rule: sqlite3.Row, command_text: str) -> str:
 
     if action == "ask_why":
         if because_text:
-            return f"Tại sao {command_text} được khi {if_text} phải {then_text} vì {because_text}?"
-        return f"Tại sao {command_text} được khi {if_text} phải {then_text}?"
+            return (
+                f"Sao lại {command_text}? Đang {if_text} mà, bạn dặn {then_text} "
+                f"(vì {because_text}). Có chuyện gì à?"
+            )
+        return f"Sao lại {command_text}? Đang {if_text} mà, bạn dặn {then_text}. Có chuyện gì à?"
 
     if action == "refuse":
         if because_text:

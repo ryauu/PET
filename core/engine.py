@@ -105,13 +105,18 @@ class Engine:
             return Reply(f"Đã đặt tình huống: {self.current_situation}")
 
         if kind == "command_pet":
-            cmd = str(payload)
+            cmd = text_norm.strip_trailing_fillers(str(payload))
             rule = (
                 rules.find_strongest_rule(self.conn, self.current_situation)
                 if self.current_situation
                 else None
             )
-            if rule is None or text_norm.make_key(cmd) == str(rule["then_key"]):
+            rule_then_key = (
+                text_norm.make_key(text_norm.strip_trailing_fillers(str(rule["then_text"])))
+                if rule is not None
+                else None
+            )
+            if rule is None or text_norm.make_key(cmd) == rule_then_key:
                 self.last_command_context = None
                 return Reply(f"Vâng, mình sẽ {cmd}.")
 
