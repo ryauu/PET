@@ -10,6 +10,8 @@ _CORRECT_WRONG_RE = re.compile(r"^/sai\s+(.+)$", re.IGNORECASE)
 _TEACH_PHRASE_RE = re.compile(r"^dạy\s+nói\s*:\s*(.+)$", re.IGNORECASE)
 _TEACH_RULE_RE = re.compile(r"^nếu\s+.+?\s+thì\s+.+$", re.IGNORECASE)
 _TRAILING_PUNCT_RE = re.compile(r"[\s.!?…]+$")
+_EDGE_PUNCT_RE = re.compile(r"^[\W_]+|[\W_]+$", flags=re.UNICODE)
+_CAUSAL_HEAD_WORDS = {"vì", "do", "tại"}
 
 
 def classify(text: str) -> tuple[str, object]:
@@ -59,10 +61,13 @@ def classify(text: str) -> tuple[str, object]:
     if ask_target is not None:
         return ("ask_instances", ask_target)
 
-    # 8. teach_meaning: "A là B"
+    # 8. teach_meaning: "A là B" (skip causal phrases starting with vì/do/tại)
     teach_pair = text_norm.parse_teach(cleaned)
     if teach_pair is not None:
-        return ("teach_meaning", teach_pair)
+        rhs_tokens = text_norm.normalize_text(teach_pair[1]).split()
+        first_word = _EDGE_PUNCT_RE.sub("", rhs_tokens[0]) if rhs_tokens else ""
+        if first_word not in _CAUSAL_HEAD_WORDS:
+            return ("teach_meaning", teach_pair)
 
     # 9. chat: fallback
     return ("chat", cleaned)

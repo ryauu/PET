@@ -46,8 +46,8 @@ class TestSlice2(unittest.TestCase):
         self.tmpdir.cleanup()
 
     def test_m1_fresh_db_migrates_to_v2_and_enforces_unique(self) -> None:
-        """M1: Fresh DB has version=2 and rejects duplicate (context_key, next_token)."""
-        self.assertEqual(db.get_schema_version(self.conn), 2)
+        """M1: Fresh DB migrates to latest version (3) and enforces phrase_memory uniqueness."""
+        self.assertEqual(db.get_schema_version(self.conn), 3)
         self.assertFalse(self.backup_dir.exists())
 
         with self.conn:
@@ -74,8 +74,8 @@ class TestSlice2(unittest.TestCase):
             concepts.teach(v1_conn, "động vật", "sinh vật")
 
             new_ver = db.init_schema(v1_conn, backup_dir=v1_backup_dir)
-            self.assertEqual(new_ver, 2)
-            self.assertEqual(db.get_schema_version(v1_conn), 2)
+            self.assertEqual(new_ver, 3)
+            self.assertEqual(db.get_schema_version(v1_conn), 3)
             self.assertEqual(
                 concepts.ask_what_is(v1_conn, "mèo"),
                 [("động vật", 1), ("sinh vật", 2)],
@@ -96,6 +96,36 @@ class TestSlice2(unittest.TestCase):
                 bak_conn.close()
         finally:
             v1_conn.close()
+
+    def test_m3_v2_db_migrates_to_v3_with_backup(self) -> None:
+        """M3: Existing v2 DB backs up at v2 before applying 003_phrase_rejected.sql."""
+        v2_path = self.tmp_path / "old_v2.db"
+        v2_backup_dir = self.tmp_path / "v2_backups"
+        v2_conn = db.connect(v2_path)
+        try:
+            v2_conn.executescript(db.SCHEMA_PATH.read_text(encoding="utf-8"))
+            mig2 = db.MIGRATIONS_DIR / "002_phrase_unique.sql"
+            v2_conn.executescript(mig2.read_text(encoding="utf-8"))
+            self.assertEqual(db.get_schema_version(v2_conn), 2)
+
+            queries.bump_phrase(v2_conn, "<s>", "mình", delta=1)
+            new_ver = db.init_schema(v2_conn, backup_dir=v2_backup_dir)
+            self.assertEqual(new_ver, 3)
+            self.assertEqual(db.get_schema_version(v2_conn), 3)
+            self.assertFalse(queries.is_phrase_rejected(v2_conn, "mình đói rồi"))
+
+            backups = list(v2_backup_dir.glob("old_v2.db.bak-v2-*"))
+            self.assertEqual(len(backups), 1)
+
+            bak_conn = sqlite3.connect(str(backups[0]))
+            try:
+                bak_conn.row_factory = sqlite3.Row
+                self.assertEqual(db.get_schema_version(bak_conn), 2)
+                self.assertGreater(queries.count_phrases(bak_conn), 0)
+            finally:
+                bak_conn.close()
+        finally:
+            v2_conn.close()
 
     def test_r1_router_classifies_all_9_kinds(self) -> None:
         """R1: Router classifies >=15 samples accurately across all 9 categories."""
@@ -118,6 +148,9 @@ class TestSlice2(unittest.TestCase):
             ("/sai   ", "chat"),
             ("dạy nói:", "chat"),
             ("xin chào", "chat"),
+            ("hôm nay mệt là vì deadline", "chat"),
+            ("nghỉ học là do mưa", "chat"),
+            ("chậm tiến độ là tại lỗi mạng", "chat"),
         ]
         self.assertGreaterEqual(len(cases), 15)
         seen_kinds = set()
@@ -187,13 +220,14 @@ class TestSlice2(unittest.TestCase):
         second = self.engine.handle("xin chào")
         self.assertEqual(second.text, "mình no rồi")
 
-    def test_s2_wrong_pairs_are_inhibited_not_deleted(self) -> None:
-        """S2: Penalized pairs remain in phrase_memory with inhibited = 1."""
+    def test_s2_wrong_sentence_is_rejected_without_inhibiting_pairs(self) -> None:
+        """S2: /sai adds the wrong sentence to phrase_rejected without incrementing inhibited; re-teaching clears it."""
         self.engine.handle("dạy nói: mình đói rồi")
         first = self.engine.handle("xin chào")
         self.assertEqual(first.text, "mình đói rồi")
 
         self.engine.handle("/sai mình no rồi")
+        self.assertTrue(queries.is_phrase_rejected(self.conn, "mình đói rồi"))
 
         for ctx_key, next_tok in [
             ("<s>", "mình"),
@@ -203,7 +237,10 @@ class TestSlice2(unittest.TestCase):
         ]:
             row = queries.get_phrase(self.conn, ctx_key, next_tok)
             self.assertIsNotNone(row, f"Row ({ctx_key!r}, {next_tok!r}) was deleted!")
-            self.assertEqual(row["inhibited"], 1)
+            self.assertEqual(row["inhibited"], 0)
+
+        self.engine.handle("dạy nói: mình đói rồi")
+        self.assertFalse(queries.is_phrase_rejected(self.conn, "mình đói rồi"))
 
     def test_s3_correct_right_reinforces_used_pairs(self) -> None:
         """S3: '/dung' increments count by 1 for every pair used in the last reply."""
@@ -268,13 +305,13 @@ class TestSlice2(unittest.TestCase):
         bak_reply = self.engine.handle("sao lưu")
         self.assertIn("Đã sao lưu tại:", bak_reply.text)
 
-        backups = list(self.backup_dir.glob("test_slice2.db.bak-v2-*"))
+        backups = list(self.backup_dir.glob("test_slice2.db.bak-v3-*"))
         self.assertEqual(len(backups), 1)
 
         bak_conn = sqlite3.connect(str(backups[0]))
         try:
             bak_conn.row_factory = sqlite3.Row
-            self.assertEqual(db.get_schema_version(bak_conn), 2)
+            self.assertEqual(db.get_schema_version(bak_conn), 3)
             self.assertGreater(queries.count_phrases(bak_conn), 0)
         finally:
             bak_conn.close()
@@ -292,6 +329,53 @@ class TestSlice2(unittest.TestCase):
 
         r3 = self.engine.handle("mèo là gì?")
         self.assertEqual(r3.text, "mèo là động vật (1), sinh vật (2)")
+
+    def test_s6_correct_wrong_overrides_high_frequency_phrase(self) -> None:
+        """S6: /sai overrides a phrase taught 4 times."""
+        for _ in range(4):
+            self.engine.handle("dạy nói: mình đói rồi")
+
+        first = self.engine.handle("xin chào")
+        self.assertEqual(first.text, "mình đói rồi")
+
+        self.engine.handle("/sai mình no rồi")
+        second = self.engine.handle("xin chào")
+        self.assertEqual(second.text, "mình no rồi")
+
+    def test_s7_correct_wrong_does_not_penalize_shared_prefix(self) -> None:
+        """S7: /sai only rejects the exact wrong sentence, not shared prefixes like 'mình'."""
+        self.engine.handle("dạy nói: mình vui lắm")
+        for _ in range(2):
+            self.engine.handle("dạy nói: bạn ngủ đi")
+        for _ in range(2):
+            self.engine.handle("dạy nói: mình đói rồi")
+
+        first = self.engine.handle("xin chào")
+        self.assertEqual(first.text, "mình đói rồi")
+
+        self.engine.handle("/sai ơ kìa")
+        second = self.engine.handle("xin chào")
+        self.assertEqual(second.text, "mình vui lắm")
+
+    def test_l5_backtracks_to_shorter_context_and_respects_step_limit(self) -> None:
+        """L5: generate() backtracks to shorter contexts and terminates under step limit."""
+        # 'a b c' -> 'a b' has single 2-gram continuation 'c', rejected;
+        # shorter context 'b' also knows 'd' (from 'x b d').
+        language.learn_sentence(self.conn, "a b c", weight=2)
+        language.learn_sentence(self.conn, "x b d", weight=1)
+        language.reject_sentence(self.conn, "a b c")
+
+        text, _ = language.generate(self.conn, max_tokens=10, max_steps=200)
+        self.assertEqual(text, "a b d")
+
+        # Step limit stops cleanly on cyclic phrase transitions even if everything is rejected
+        queries.bump_phrase(self.conn, "a", "b", delta=5)
+        queries.bump_phrase(self.conn, "b", "a", delta=5)
+        queries.add_rejected_phrase(self.conn, "a b d")
+        queries.add_rejected_phrase(self.conn, "x b d")
+        bounded_text, bounded_pairs = language.generate(self.conn, max_tokens=6, max_steps=10)
+        self.assertIsInstance(bounded_pairs, list)
+        self.assertTrue(bounded_text is None or isinstance(bounded_text, str))
 
 
 if __name__ == "__main__":

@@ -35,7 +35,7 @@ class Engine:
         self.conn = conn
         self.clock = clock
         self.backup_dir = backup_dir
-        self.last_turn_context: tuple[list[tuple[str, str]], float] | None = None
+        self.last_turn_context: tuple[list[tuple[str, str]], float, str] | None = None
 
     def handle(self, text: str) -> Reply:
         """Process one input line and return a Reply."""
@@ -86,7 +86,7 @@ class Engine:
         if kind == "chat":
             generated, used_pairs = language.generate(self.conn)
             if generated is not None:
-                self.last_turn_context = (used_pairs, self.clock())
+                self.last_turn_context = (used_pairs, self.clock(), generated)
                 return Reply(generated)
             self.last_turn_context = None
             return Reply("…(mình chưa biết nói gì, bạn dạy mình bằng: dạy nói: <câu>)")
@@ -95,7 +95,7 @@ class Engine:
             if self.last_turn_context is None:
                 return Reply("Mình không nhớ vừa nói gì.")
 
-            used_pairs, spoken_at = self.last_turn_context
+            used_pairs, spoken_at, spoken_text = self.last_turn_context
             if (self.clock() - spoken_at) > CORRECTION_TTL_SECONDS:
                 self.last_turn_context = None
                 return Reply("Mình không nhớ vừa nói gì.")
@@ -103,7 +103,7 @@ class Engine:
             self.last_turn_context = None
             if kind == "correct_wrong":
                 right_text = str(payload)
-                language.correct(self.conn, used_pairs, right_text)
+                language.correct(self.conn, spoken_text, right_text)
                 return Reply(f"Đã sửa! Lần sau mình sẽ nói: {right_text}")
 
             language.reinforce(self.conn, used_pairs)

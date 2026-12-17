@@ -1,4 +1,4 @@
-"""N-gram phrase learning, backoff generation, and reinforcement/inhibition (no SQL)."""
+"""N-gram phrase learning, backtracking generation, and rejection/reinforcement (no SQL)."""
 
 from __future__ import annotations
 
@@ -28,6 +28,11 @@ def tokenize(text: str) -> list[str]:
     return tokens
 
 
+def canonical_sentence(text: str) -> str:
+    """Return tokenized canonical sentence string used for phrase_rejected."""
+    return " ".join(tokenize(text))
+
+
 def _context_key(tokens: list[str]) -> str:
     """Convert a context window of tokens into an accent-free key joined by single spaces."""
     return " ".join(text_norm.make_key(tok) for tok in tokens)
@@ -38,10 +43,15 @@ def learn_sentence(
     text: str,
     weight: int = 1,
 ) -> list[tuple[str, str]]:
-    """Learn context windows of length 1..3 for each token in text (including EOS)."""
+    """Learn context windows of length 1..3 for each token in text (including EOS).
+
+    Re-learning a sentence removes it from phrase_rejected if present.
+    """
     tokens = tokenize(text)
     if not tokens:
         return []
+
+    queries.remove_rejected_phrase(conn, " ".join(tokens))
 
     history: list[str] = [BOS]
     recorded: list[tuple[str, str]] = []
@@ -61,51 +71,100 @@ def learn_sentence(
 def generate(
     conn: sqlite3.Connection,
     max_tokens: int = 15,
+    max_steps: int = 200,
 ) -> tuple[str | None, list[tuple[str, str]]]:
-    """Generate a sentence using 3->2->1 backoff over phrase_memory.
+    """Generate a sentence using 3->2->1 backoff with DFS backtracking.
 
-    Candidate score is (count - 2 * inhibited), requiring score > 0.
-    Tie-breaks by higher count, then lexicographically by next_token.
+    Candidates are ordered per context length by highest (count - 2 * inhibited) > 0,
+    then higher count, then lexicographically by next_token. Complete sentences
+    present in phrase_rejected are skipped by backtracking to alternative paths.
     """
-    if max_tokens <= 0:
+    if max_tokens <= 0 or max_steps <= 0:
         return None, []
 
-    history: list[str] = [BOS]
-    output_tokens: list[str] = []
-    used_pairs: list[tuple[str, str]] = []
+    rejected = queries.get_rejected_phrases(conn)
+    cand_cache: dict[str, list[tuple[str, int, int]]] = {}
+    steps = 0
 
-    while len(output_tokens) < max_tokens:
-        chosen_pair: tuple[str, str] | None = None
+    def _get_candidates(ctx_key: str) -> list[tuple[str, int, int]]:
+        if ctx_key not in cand_cache:
+            cand_cache[ctx_key] = queries.get_phrase_candidates(conn, ctx_key)
+        return cand_cache[ctx_key]
+
+    def _ordered_choices(history: list[str]) -> list[tuple[str, str]]:
+        choices: list[tuple[str, str]] = []
+        seen_tokens: set[str] = set()
         max_ctx = min(3, len(history))
 
         for ctx_len in range(max_ctx, 0, -1):
             ctx_key = _context_key(history[-ctx_len:])
-            candidates = queries.get_phrase_candidates(conn, ctx_key)
             scored = [
                 (count - 2 * inhibited, count, next_tok)
-                for next_tok, count, inhibited in candidates
+                for next_tok, count, inhibited in _get_candidates(ctx_key)
                 if (count - 2 * inhibited) > 0
             ]
-            if scored:
-                _, _, best_tok = min(scored, key=lambda item: (-item[0], -item[1], item[2]))
-                chosen_pair = (ctx_key, best_tok)
-                break
+            scored.sort(key=lambda item: (-item[0], -item[1], item[2]))
+            for _, _, next_tok in scored:
+                if next_tok not in seen_tokens:
+                    seen_tokens.add(next_tok)
+                    choices.append((ctx_key, next_tok))
+        return choices
 
-        if chosen_pair is None:
-            break
+    def _dfs(
+        history: list[str],
+        output_tokens: list[str],
+        used_pairs: list[tuple[str, str]],
+    ) -> tuple[str, list[tuple[str, str]]] | None:
+        nonlocal steps
 
-        used_pairs.append(chosen_pair)
-        _, chosen_tok = chosen_pair
-        if chosen_tok == EOS:
-            break
+        if len(output_tokens) >= max_tokens:
+            sentence = " ".join(output_tokens)
+            return (sentence, used_pairs) if sentence not in rejected else None
 
-        output_tokens.append(chosen_tok)
-        history.append(chosen_tok)
+        if steps >= max_steps:
+            return None
+        steps += 1
 
-    if not output_tokens:
+        choices = _ordered_choices(history)
+        if not choices:
+            if output_tokens:
+                sentence = " ".join(output_tokens)
+                return (sentence, used_pairs) if sentence not in rejected else None
+            return None
+
+        for ctx_key, next_tok in choices:
+            if steps >= max_steps:
+                return None
+
+            if next_tok == EOS:
+                if not output_tokens:
+                    continue
+                sentence = " ".join(output_tokens)
+                if sentence not in rejected:
+                    return sentence, [*used_pairs, (ctx_key, EOS)]
+                continue
+
+            result = _dfs(
+                [*history, next_tok],
+                [*output_tokens, next_tok],
+                [*used_pairs, (ctx_key, next_tok)],
+            )
+            if result is not None:
+                return result
+
+        return None
+
+    found = _dfs([BOS], [], [])
+    if found is None:
         return None, []
+    return found
 
-    return " ".join(output_tokens), used_pairs
+
+def reject_sentence(conn: sqlite3.Connection, text: str) -> None:
+    """Add tokenized sentence to phrase_rejected without modifying phrase_memory."""
+    sentence = canonical_sentence(text)
+    if sentence:
+        queries.add_rejected_phrase(conn, sentence)
 
 
 def penalize(conn: sqlite3.Connection, used_pairs: list[tuple[str, str]]) -> None:
@@ -122,9 +181,9 @@ def reinforce(conn: sqlite3.Connection, used_pairs: list[tuple[str, str]]) -> No
 
 def correct(
     conn: sqlite3.Connection,
-    used_pairs: list[tuple[str, str]],
+    wrong_text: str,
     right_text: str,
 ) -> list[tuple[str, str]]:
-    """Penalize used_pairs from the wrong reply and learn right_text with weight=2."""
-    penalize(conn, used_pairs)
+    """Reject wrong_text as a full sentence and learn right_text with weight=2."""
+    reject_sentence(conn, wrong_text)
     return learn_sentence(conn, right_text, weight=2)

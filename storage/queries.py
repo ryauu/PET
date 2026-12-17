@@ -300,3 +300,36 @@ def get_phrase(
         """,
         (context_key, next_token),
     ).fetchone()
+
+
+def add_rejected_phrase(conn: sqlite3.Connection, sentence: str) -> None:
+    """Record a tokenized sentence in phrase_rejected."""
+    with conn:
+        conn.execute(
+            "INSERT OR IGNORE INTO phrase_rejected (sentence) VALUES (?)",
+            (sentence,),
+        )
+
+
+def remove_rejected_phrase(conn: sqlite3.Connection, sentence: str) -> None:
+    """Remove a tokenized sentence from phrase_rejected if present."""
+    with conn:
+        conn.execute(
+            "DELETE FROM phrase_rejected WHERE sentence = ?",
+            (sentence,),
+        )
+
+
+def is_phrase_rejected(conn: sqlite3.Connection, sentence: str) -> bool:
+    """Return True if sentence is currently in phrase_rejected."""
+    row = conn.execute(
+        "SELECT 1 FROM phrase_rejected WHERE sentence = ?",
+        (sentence,),
+    ).fetchone()
+    return row is not None
+
+
+def get_rejected_phrases(conn: sqlite3.Connection) -> set[str]:
+    """Return all rejected tokenized sentences."""
+    rows = conn.execute("SELECT sentence FROM phrase_rejected").fetchall()
+    return {str(row["sentence"]) for row in rows}
