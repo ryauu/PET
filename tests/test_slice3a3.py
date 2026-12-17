@@ -37,7 +37,7 @@ class TestSlice3a3(unittest.TestCase):
         self.assertEqual(r1.text, "Con chưa biết trả lời câu này, dạy con bằng /sai <câu>")
 
         sai_reply = self.engine.handle("/sai dạ chào ba")
-        self.assertEqual(sai_reply.text, "Đã sửa! Mình sẽ không nói câu kia nữa.")
+        self.assertEqual(sai_reply.text, "Dạ, con nhớ rồi.")
 
         self.assertEqual(self.engine.handle("chào con").text, "dạ chào ba")
         self.assertEqual(
@@ -114,7 +114,7 @@ class TestSlice3a3(unittest.TestCase):
         ):
             self.assertEqual(
                 self.engine.handle(q).text,
-                "Dạ biết, mèo là động vật (1)",
+                "Dạ biết, mèo là động vật ạ.",
                 f"Failed know question: {q!r}",
             )
 
@@ -125,7 +125,7 @@ class TestSlice3a3(unittest.TestCase):
         ):
             self.assertEqual(
                 self.engine.handle(q).text,
-                "mèo là động vật (1)",
+                "Mèo là động vật ạ.",
                 f"Failed extended ask_meaning: {q!r}",
             )
 

@@ -34,6 +34,7 @@ def canonical_sentence(text: str) -> str:
 
 
 _NEGATION_ALIASES = {"ko", "k", "hong", "hông"}
+_NEGATION_KEYS = {"khong", "chua", "chang"}
 FUZZY_OVERLAP_THRESHOLD = 0.6
 
 
@@ -225,6 +226,7 @@ def reply_for_input(
     in_tokens = input_key.split()
     if len(in_tokens) >= 2:
         in_words = set(in_tokens)
+        in_negs = in_words & _NEGATION_KEYS
         input_rejected = queries.get_reply_rejected(conn, input_key)
         candidates: list[tuple[float, int, str]] = []
 
@@ -233,6 +235,8 @@ def reply_for_input(
                 continue
             cand_words = set(cand_key.split())
             if not cand_words:
+                continue
+            if (cand_words & _NEGATION_KEYS) != in_negs:
                 continue
             sim = len(in_words & cand_words) / len(in_words | cand_words)
             if sim >= FUZZY_OVERLAP_THRESHOLD:

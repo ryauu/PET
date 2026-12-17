@@ -39,7 +39,7 @@ class TestSlice3a1(unittest.TestCase):
         self.engine.handle("/tinhhuong tối muộn")
 
         obey_reply = self.engine.handle("/bao đi ngủ nhé")
-        self.assertEqual(obey_reply.text, "Vâng, mình sẽ đi ngủ.")
+        self.assertEqual(obey_reply.text, "Vâng, con sẽ đi ngủ.")
         self.assertIsNone(self.engine.last_command_context)
 
         conflict_reply = self.engine.handle("/bao chơi game thôi nào ạ")

@@ -74,7 +74,7 @@ class TestSlice3a2(unittest.TestCase):
             "ê, con mèo là gì?",
         ):
             reply = self.engine.handle(q)
-            self.assertEqual(reply.text, "con mèo là động vật (1)", f"Failed for {q!r}")
+            self.assertEqual(reply.text, "Con mèo là động vật ạ.", f"Failed for {q!r}")
 
     def test_quen_command_deletes_links_accent_insensitive(self) -> None:
         """3: /quen A deletes learned 'A là ...' links (accent-insensitive)."""
@@ -91,7 +91,7 @@ class TestSlice3a2(unittest.TestCase):
         )
         self.assertEqual(
             self.engine.handle("động vật là gì?").text,
-            "động vật là sinh vật (1)",
+            "Động vật là sinh vật ạ.",
         )
 
     def test_input_conditioned_sai_and_isolation(self) -> None:
@@ -100,7 +100,7 @@ class TestSlice3a2(unittest.TestCase):
         self.assertEqual(r1.text, "Con chưa biết trả lời câu này, dạy con bằng /sai <câu>")
 
         sai_reply = self.engine.handle("/sai dạ chào ba")
-        self.assertEqual(sai_reply.text, "Đã sửa! Mình sẽ không nói câu kia nữa.")
+        self.assertEqual(sai_reply.text, "Dạ, con nhớ rồi.")
 
         r2 = self.engine.handle("chào con")
         self.assertEqual(r2.text, "dạ chào ba")

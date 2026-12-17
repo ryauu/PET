@@ -283,10 +283,12 @@ class TestSlice3a(unittest.TestCase):
         self.assertEqual(out_cnt, 3)
 
         # Updated /sai reply text
-        self.engine.handle("dạy nói: mình đói rồi")
         self.engine.handle("xin chào")
-        sai_reply = self.engine.handle("/sai mình no rồi")
-        self.assertEqual(sai_reply.text, "Đã sửa! Mình sẽ không nói câu kia nữa.")
+        sai_after_unknown = self.engine.handle("/sai mình đói rồi")
+        self.assertEqual(sai_after_unknown.text, "Dạ, con nhớ rồi.")
+        self.engine.handle("xin chào")
+        sai_after_known = self.engine.handle("/sai mình no rồi")
+        self.assertEqual(sai_after_known.text, "Đã sửa! Con sẽ không nói câu kia nữa.")
 
 
 if __name__ == "__main__":

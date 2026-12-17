@@ -273,7 +273,7 @@ class TestSlice2(unittest.TestCase):
         """S4: '/sai' expires after 60s and also refuses when no prior reply exists."""
         # No prior spoken turn
         no_turn_reply = self.engine.handle("/sai câu mới")
-        self.assertEqual(no_turn_reply.text, "Mình không nhớ vừa nói gì.")
+        self.assertEqual(no_turn_reply.text, "Con không nhớ vừa nói gì.")
         self.assertEqual(queries.count_phrases(self.conn), 0)
 
         # Speak a turn, then advance fake clock by 61 seconds
@@ -288,7 +288,7 @@ class TestSlice2(unittest.TestCase):
 
         self.clock.advance(61.0)
         expired_reply = self.engine.handle("/sai mình no rồi")
-        self.assertEqual(expired_reply.text, "Mình không nhớ vừa nói gì.")
+        self.assertEqual(expired_reply.text, "Con không nhớ vừa nói gì.")
 
         snapshot_after = [
             tuple(r)
@@ -337,7 +337,7 @@ class TestSlice2(unittest.TestCase):
         self.assertEqual(r2.text, "Đã nhớ: động vật là sinh vật")
 
         r3 = self.engine.handle("mèo là gì?")
-        self.assertEqual(r3.text, "mèo là động vật (1), sinh vật (2)")
+        self.assertEqual(r3.text, "Mèo là động vật, mà động vật là sinh vật ạ.")
 
     def test_s6_correct_wrong_overrides_high_frequency_phrase(self) -> None:
         """S6: /sai overrides a reply reinforced 4 times."""

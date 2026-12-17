@@ -8,6 +8,7 @@ import unicodedata
 _WHITESPACE_RE = re.compile(r"\s+")
 _TRAILING_PUNCT_RE = re.compile(r"[\s.!?…]+$")
 _LEADING_GREETING_RE = re.compile(r"^(?:(?:chào|này|ê)\s*[,!]\s*)+", re.IGNORECASE)
+_LEADING_FILLER_RE = re.compile(r"^(?:vậy|thế|còn|ờ|à|ừ)(?:\s*[,!]?\s+)", re.IGNORECASE)
 _TEACH_SPLIT_RE = re.compile(r"\s+là\s+", re.IGNORECASE)
 _ASK_RE = re.compile(
     r"^(.+?)\s+là\s+(?:(?:con\s+|cái\s+)?gì|ai|sao)(?:\s+(?:vậy|thế|nhỉ|ạ))*$",
@@ -53,6 +54,18 @@ def make_key(s: str) -> str:
 def strip_leading_greeting(s: str) -> str:
     """Strip leading greetings like 'chào,', 'này,', 'ê,' from an utterance."""
     return _LEADING_GREETING_RE.sub("", s).strip()
+
+
+def strip_question_prefix(s: str) -> str:
+    """Strip leading greetings and question fillers (vậy, thế, còn, ờ, à, ừ) without emptying."""
+    current = s.strip()
+    while current:
+        updated = _LEADING_GREETING_RE.sub("", current).strip()
+        updated = _LEADING_FILLER_RE.sub("", updated).strip()
+        if not updated or updated == current:
+            break
+        current = updated
+    return current
 
 
 def strip_trailing_fillers(s: str) -> str:
@@ -108,7 +121,7 @@ def parse_teach(s: str) -> tuple[str, str] | None:
 
 def parse_ask(s: str) -> str | None:
     """Parse 'A là gì / là con gì / là cái gì / là ai / là sao [vậy/thế]' into A."""
-    text = strip_leading_greeting(_prepare_utterance(s))
+    text = strip_question_prefix(_prepare_utterance(s))
     if not text:
         return None
 
@@ -124,7 +137,7 @@ def parse_ask(s: str) -> str | None:
 
 def parse_ask_know(s: str) -> str | None:
     """Parse 'con biết A không/ko/k/hong/hông' (with optional greeting/fillers) into A."""
-    text = strip_leading_greeting(_prepare_utterance(s))
+    text = strip_question_prefix(_prepare_utterance(s))
     text = strip_trailing_fillers(text)
     if not text:
         return None
@@ -139,7 +152,7 @@ def parse_ask_know(s: str) -> str | None:
 
 def parse_ask_instances(s: str) -> str | None:
     """Parse 'có gì là B' / 'có gì là B?' into B."""
-    text = strip_leading_greeting(_prepare_utterance(s))
+    text = strip_question_prefix(_prepare_utterance(s))
     if not text:
         return None
 

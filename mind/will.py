@@ -48,22 +48,22 @@ def format_response(action: str, rule: sqlite3.Row, command_text: str) -> str:
         if because_text:
             return (
                 f"Không! Khi {if_text} thì phải {then_text} vì {because_text}, "
-                f"mình không {command_text} đâu."
+                f"con không {command_text} đâu."
             )
-        return f"Không! Khi {if_text} thì phải {then_text}, mình không {command_text} đâu."
+        return f"Không! Khi {if_text} thì phải {then_text}, con không {command_text} đâu."
 
     if action == "negotiate":
         if because_text:
             return (
-                f"Mình hơi ngại {command_text} vì khi {if_text} nên {then_text} "
+                f"Con hơi ngại {command_text} vì khi {if_text} nên {then_text} "
                 f"(vì {because_text}). Hay thôi nhé?"
             )
-        return f"Mình hơi ngại {command_text} vì khi {if_text} nên {then_text}. Hay thôi nhé?"
+        return f"Con hơi ngại {command_text} vì khi {if_text} nên {then_text}. Hay thôi nhé?"
 
     # obey
     if because_text:
-        return f"Ừ thôi, mình sẽ {command_text} (dù nhớ là {then_text} vì {because_text})."
-    return f"Ừ thôi, mình sẽ {command_text}."
+        return f"Ừ thôi, con sẽ {command_text} (dù nhớ là {then_text} vì {because_text})."
+    return f"Ừ thôi, con sẽ {command_text}."
 
 
 def evaluate(rule: sqlite3.Row, command_text: str) -> tuple[str, float, str]:

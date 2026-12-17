@@ -15,6 +15,27 @@ from storage import db
 CORRECTION_TTL_SECONDS = 60.0
 
 
+def _format_knowledge_chain(
+    subject: str,
+    items: list[tuple[str, int]],
+    prefix: str = "",
+) -> str:
+    """Format ancestor chain naturally without numeric depth labels."""
+    by_depth: dict[int, list[str]] = {}
+    for name, depth in items:
+        by_depth.setdefault(depth, []).append(name)
+
+    ordered_depths = sorted(by_depth.keys())
+    head = f"{prefix}{subject}" if prefix else (subject[0].upper() + subject[1:])
+    clauses = [f"{head} là {', '.join(by_depth[ordered_depths[0]])}"]
+
+    for prev_depth, cur_depth in zip(ordered_depths, ordered_depths[1:]):
+        prev_anchor = by_depth[prev_depth][0]
+        clauses.append(f"mà {prev_anchor} là {', '.join(by_depth[cur_depth])}")
+
+    return f"{', '.join(clauses)} ạ."
+
+
 @dataclass
 class Reply:
     """Response returned by Engine.handle."""
@@ -66,30 +87,28 @@ class Engine:
             items = concepts.ask_what_is(self.conn, target_a)
             if not items:
                 return Reply(f"Con chưa biết {target_a}, dạy con đi")
-            formatted = ", ".join(f"{name} ({depth})" for name, depth in items)
-            return Reply(f"Dạ biết, {target_a} là {formatted}")
+            return Reply(_format_knowledge_chain(target_a, items, prefix="Dạ biết, "))
 
         if kind == "ask_meaning":
             target_a = str(payload)
             items = concepts.ask_what_is(self.conn, target_a)
             if not items:
                 return Reply(f"Con chưa biết {target_a}, dạy con đi")
-            formatted = ", ".join(f"{name} ({depth})" for name, depth in items)
-            return Reply(f"{target_a} là {formatted}")
+            return Reply(_format_knowledge_chain(target_a, items))
 
         if kind == "ask_instances":
             target_b = str(payload)
             items = concepts.ask_instances(self.conn, target_b)
             if not items:
-                return Reply(f"Mình chưa biết thứ gì là {target_b}.")
-            formatted = ", ".join(f"{name} ({depth})" for name, depth in items)
-            return Reply(f"Những thứ là {target_b}: {formatted}")
+                return Reply(f"Con chưa biết thứ gì là {target_b}.")
+            formatted = ", ".join(name for name, _ in items)
+            return Reply(f"Những thứ là {target_b}: {formatted} ạ.")
 
         if kind == "forget_concept":
             target_a = str(payload)
             removed = concepts.forget(self.conn, target_a)
             if removed == 0:
-                return Reply(f"Mình chưa có ghi nhớ nào để quên về {target_a}.")
+                return Reply(f"Con chưa có ghi nhớ nào để quên về {target_a}.")
             return Reply(f"Đã quên các liên kết của {target_a}.")
 
         if kind == "teach_phrase":
@@ -126,7 +145,7 @@ class Engine:
             )
             if rule is None or text_norm.make_key(cmd) == rule_then_key:
                 self.last_command_context = None
-                return Reply(f"Vâng, mình sẽ {cmd}.")
+                return Reply(f"Vâng, con sẽ {cmd}.")
 
             action, _, reply_text = will.evaluate(rule, cmd)
             self.last_command_context = (
@@ -170,7 +189,7 @@ class Engine:
         if kind == "list_rules":
             all_rules = rules.list_rules(self.conn)
             if not all_rules:
-                return Reply("Mình chưa học luật nào.")
+                return Reply("Con chưa học luật nào.")
             lines = []
             for idx, r in enumerate(all_rules, start=1):
                 sev = rules.severity_label(float(r["severity"]))
@@ -194,22 +213,24 @@ class Engine:
 
         if kind in ("correct_wrong", "correct_right"):
             if self.last_turn_context is None:
-                return Reply("Mình không nhớ vừa nói gì.")
+                return Reply("Con không nhớ vừa nói gì.")
 
             used_pairs, spoken_at, spoken_text, input_key = self.last_turn_context
             if (self.clock() - spoken_at) > CORRECTION_TTL_SECONDS:
                 self.last_turn_context = None
-                return Reply("Mình không nhớ vừa nói gì.")
+                return Reply("Con không nhớ vừa nói gì.")
 
             self.last_turn_context = None
             if kind == "correct_wrong":
                 right_text = str(payload)
                 language.correct_for_input(self.conn, input_key, spoken_text, right_text)
-                return Reply("Đã sửa! Mình sẽ không nói câu kia nữa.")
+                if spoken_text is None:
+                    return Reply("Dạ, con nhớ rồi.")
+                return Reply("Đã sửa! Con sẽ không nói câu kia nữa.")
 
             if spoken_text is None:
-                return Reply("Mình không nhớ vừa nói gì.")
+                return Reply("Con không nhớ vừa nói gì.")
             language.reinforce_for_input(self.conn, input_key, spoken_text, used_pairs)
-            return Reply("Cảm ơn bạn! Mình đã ghi nhớ câu này.")
+            return Reply("Cảm ơn bạn! Con đã ghi nhớ câu này.")
 
-        return Reply("Mình chưa hiểu câu này.")
+        return Reply("Con chưa hiểu câu này.")
