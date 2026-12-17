@@ -314,7 +314,7 @@ class TestSlice3b1(unittest.TestCase):
                 backup_dir=v5_backup,
                 wall_clock=self.wall_clock,
             )
-            self.assertEqual(new_ver, 7)
+            self.assertEqual(new_ver, 8)
             self.assertEqual(len(list(v5_backup.glob("old_v5.db.bak-v5-*"))), 1)
 
             # Preserved existing data

@@ -769,3 +769,77 @@ def update_stress(
             """,
             (level, updated_ts),
         )
+
+
+def update_stress_state(
+    conn: sqlite3.Connection,
+    level: float,
+    updated_ts: float,
+    hurt: float,
+    scar: float,
+    scar_peak: float,
+    soothe_mult: float,
+    soothe_until_ts: float,
+    safe_streak: int,
+    last_care_ts: float,
+    last_scar_day: str,
+) -> None:
+    """Persist all pet_stress state fields for id=1."""
+    with conn:
+        conn.execute(
+            """
+            UPDATE pet_stress
+            SET level = ?,
+                updated_ts = ?,
+                hurt = ?,
+                scar = ?,
+                scar_peak = ?,
+                soothe_mult = ?,
+                soothe_until_ts = ?,
+                safe_streak = ?,
+                last_care_ts = ?,
+                last_scar_day = ?
+            WHERE id = 1
+            """,
+            (
+                level,
+                updated_ts,
+                hurt,
+                scar,
+                scar_peak,
+                soothe_mult,
+                soothe_until_ts,
+                safe_streak,
+                last_care_ts,
+                last_scar_day,
+            ),
+        )
+
+
+def prune_old_praise_timestamps(conn: sqlite3.Connection, cutoff_ts: float) -> None:
+    """Delete praise timestamps strictly at or before cutoff_ts without removing future timestamps."""
+    with conn:
+        conn.execute("DELETE FROM praise_timestamps WHERE ts <= ?", (cutoff_ts,))
+
+
+def add_praise_timestamp(conn: sqlite3.Connection, ts: float) -> None:
+    """Record a clear praise timestamp in praise_timestamps."""
+    with conn:
+        conn.execute("INSERT INTO praise_timestamps (ts) VALUES (?)", (ts,))
+
+
+def count_praise_timestamps_in_window(
+    conn: sqlite3.Connection,
+    start_exclusive: float,
+    end_inclusive: float,
+) -> int:
+    """Count praise timestamps with start_exclusive < ts <= end_inclusive."""
+    row = conn.execute(
+        """
+        SELECT COUNT(*) AS cnt
+        FROM praise_timestamps
+        WHERE ts > ? AND ts <= ?
+        """,
+        (start_exclusive, end_inclusive),
+    ).fetchone()
+    return int(row["cnt"])

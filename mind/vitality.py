@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import datetime
+import math
 import random
 import sqlite3
 import time
@@ -42,6 +44,33 @@ STRESS_SENSITIVITY_BASE = 50.0
 STRESS_DECAY_PER_MINUTE = 2.0
 STRESS_DECAY_PER_SEC = STRESS_DECAY_PER_MINUTE / 60.0
 
+PRAISE_INSTANT_MAX = 5.0
+PRAISE_SOOTHE_GAIN = 2.0
+PRAISE_SOOTHE_MAX_SEC = 600.0
+PRAISE_BASE_STRENGTH = 20.0
+PRAISE_REPEAT_DECAY = 0.5
+PRAISE_REPEAT_WINDOW_SEC = 600.0
+PRAISE_RELIEF_CAP = 100.0
+PRAISE_HIGH_RATIO_THRESHOLD = 0.6
+
+HURT_DECAY_RATE = 0.25
+SCAR_MAX = 80.0
+SCAR_FLOOR_RATIO = 0.25
+HURT_SCAR_THRESHOLD = 60.0
+SCAR_GAIN = 5.0
+SCAR_STARTLE_GAIN = 1.5
+
+CARE_MIN_GAP_SEC = 120.0
+CARE_HEAL_BASE = 0.4
+CARE_STREAK_SCALE = 5.0
+HURT_CALM_LEVEL = 20.0
+CARE_STREAK_EXPIRE_SEC = 21600.0
+SCAR_HEAL_PER_DAY = 1.0
+
+SCAR_SENSITIVITY_DIV = 100.0
+SENSITIVITY_CAP = 150.0
+HEAL_CAPACITY_FLOOR = 0.1
+
 STRESS_SAD_THRESHOLD = 20.0
 STRESS_HURT_THRESHOLD = 50.0
 STRESS_SULK_THRESHOLD = 80.0
@@ -76,6 +105,12 @@ AMBIGUOUS_PRAISE_PARTICLE_KEYS = frozenset({"qua", "that", "ghe", "the", "vay", 
 SULK_IDLE_REPLIES: tuple[str, ...] = (
     "Con đang dỗi, chưa muốn nói chuyện đâu...",
     "Con vẫn đang dỗi đó, bạn đừng hỏi con lúc này nha.",
+)
+
+LOW_RATIO_PRAISE_REPLIES: tuple[str, ...] = (
+    "Ừm... con nghe rồi, nhưng con vẫn còn hơi giận đó.",
+    "Con cảm ơn, nhưng để con nguôi thêm chút nữa nha.",
+    "Bạn khen vậy con cũng đỡ một chút, nhưng vẫn còn tủi.",
 )
 
 
@@ -200,6 +235,33 @@ def spend_study_energy(conn: sqlite3.Connection, now_ts: float) -> tuple[float, 
     return new_level, new_tired, cost
 
 
+def _resolve_tz(local_tz: datetime.tzinfo | None) -> datetime.tzinfo:
+    if local_tz is not None:
+        return local_tz
+    tz = datetime.datetime.now().astimezone().tzinfo
+    return tz if tz is not None else datetime.timezone.utc
+
+
+def _local_date(ts: float, local_tz: datetime.tzinfo | None) -> datetime.date:
+    return datetime.datetime.fromtimestamp(float(ts), tz=_resolve_tz(local_tz)).date()
+
+
+def compute_eff_sensitivity(sensitivity: float, scar: float) -> float:
+    """Compute scar-amplified sensitivity capped at SENSITIVITY_CAP."""
+    eff = float(sensitivity) * (1.0 + float(scar) / SCAR_SENSITIVITY_DIV)
+    return min(SENSITIVITY_CAP, eff)
+
+
+def compute_heal_capacity(scar: float) -> float:
+    """Compute healing capacity in [HEAL_CAPACITY_FLOOR, 1.0]."""
+    return max(HEAL_CAPACITY_FLOOR, 1.0 - float(scar) / SCAR_MAX)
+
+
+def compute_scar_floor(scar_peak: float) -> float:
+    """Compute minimum scar floor from historical scar_peak."""
+    return min(SCAR_MAX, float(scar_peak) * SCAR_FLOOR_RATIO)
+
+
 def ensure_stress_initialized(
     conn: sqlite3.Connection,
     now_ts: float | None = None,
@@ -210,30 +272,168 @@ def ensure_stress_initialized(
         queries.init_stress_if_missing(conn, level=STRESS_INITIAL, updated_ts=ts)
 
 
-def sync_stress(conn: sqlite3.Connection, now_ts: float) -> float:
-    """Recompute and persist stress after time decay and return current level in 0..100."""
+def _state_dict(
+    level: float,
+    updated_ts: float,
+    hurt: float,
+    scar: float,
+    scar_peak: float,
+    soothe_mult: float,
+    soothe_until_ts: float,
+    safe_streak: int,
+    last_care_ts: float,
+    last_scar_day: str,
+    **extra: object,
+) -> dict[str, object]:
+    data: dict[str, object] = {
+        "level": level,
+        "updated_ts": updated_ts,
+        "hurt": hurt,
+        "scar": scar,
+        "scar_peak": scar_peak,
+        "scar_floor": compute_scar_floor(scar_peak),
+        "soothe_mult": soothe_mult,
+        "soothe_until_ts": soothe_until_ts,
+        "safe_streak": safe_streak,
+        "last_care_ts": last_care_ts,
+        "last_scar_day": last_scar_day,
+        "heal_capacity": compute_heal_capacity(scar),
+    }
+    data.update(extra)
+    return data
+
+
+def sync_stress_state(
+    conn: sqlite3.Connection,
+    now_ts: float,
+    local_tz: datetime.tzinfo | None = None,
+) -> dict[str, object]:
+    """Synchronize stress, hurt decay, soothe window, and daily scar healing with wall time."""
     now_val = float(now_ts)
     ensure_stress_initialized(conn, now_ts=now_val)
     row = queries.get_stress_row(conn)
-    level = float(row["level"])
+
+    level = max(STRESS_MIN, min(STRESS_MAX, float(row["level"])))
     updated_ts = float(row["updated_ts"])
+    hurt = float(row["hurt"])
+    scar = max(0.0, min(SCAR_MAX, float(row["scar"])))
+    scar_peak = max(scar, min(SCAR_MAX, float(row["scar_peak"])))
+    soothe_mult = float(row["soothe_mult"])
+    soothe_until_ts = float(row["soothe_until_ts"])
+    safe_streak = int(row["safe_streak"])
+    last_care_ts = float(row["last_care_ts"])
+    last_scar_day = str(row["last_scar_day"] or "")
+
+    # Luôn đảm bảo bất biến hurt >= scar trước khi đồng bộ/phai.
+    hurt = max(hurt, scar)
     elapsed = now_val - updated_ts
 
     if elapsed < 0:
-        queries.update_stress(conn, level=level, updated_ts=now_val)
-        return level
+        queries.update_stress_state(
+            conn,
+            level=level,
+            updated_ts=now_val,
+            hurt=hurt,
+            scar=scar,
+            scar_peak=scar_peak,
+            soothe_mult=soothe_mult,
+            soothe_until_ts=soothe_until_ts,
+            safe_streak=safe_streak,
+            last_care_ts=last_care_ts,
+            last_scar_day=last_scar_day,
+        )
+        return _state_dict(
+            level,
+            now_val,
+            hurt,
+            scar,
+            scar_peak,
+            soothe_mult,
+            soothe_until_ts,
+            safe_streak,
+            last_care_ts,
+            last_scar_day,
+        )
+
+    today = _local_date(now_val, local_tz)
+    yesterday = today - datetime.timedelta(days=1)
+    if not last_scar_day:
+        last_scar_day = yesterday.isoformat()
+
+    if safe_streak > 0 and last_care_ts > 0.0 and (now_val - last_care_ts) > CARE_STREAK_EXPIRE_SEC:
+        safe_streak = 0
+
+    prev_day = datetime.date.fromisoformat(last_scar_day)
+    clean_days = max(0, (yesterday - prev_day).days)
+    if clean_days > 0:
+        scar_floor = compute_scar_floor(scar_peak)
+        scar = max(scar_floor, scar - clean_days * SCAR_HEAL_PER_DAY)
+        last_scar_day = yesterday.isoformat()
+
+    heal_cap = compute_heal_capacity(scar)
+    hurt = max(hurt, scar)
 
     if elapsed > 0:
-        new_level = max(STRESS_MIN, min(STRESS_MAX, level - elapsed * STRESS_DECAY_PER_SEC))
-        queries.update_stress(conn, level=new_level, updated_ts=now_val)
-        return new_level
+        dt_min = elapsed / 60.0
+        hurt = scar + (hurt - scar) * math.exp(-HURT_DECAY_RATE * heal_cap * dt_min)
+        hurt = max(hurt, scar)
 
-    return level
+        if soothe_until_ts > updated_ts and soothe_mult > 1.0:
+            soothe_end = min(now_val, soothe_until_ts)
+            dt_fast = max(0.0, soothe_end - updated_ts)
+            dt_normal = max(0.0, now_val - soothe_end)
+            decay = (dt_fast * soothe_mult + dt_normal) * STRESS_DECAY_PER_SEC
+        else:
+            decay = elapsed * STRESS_DECAY_PER_SEC
+        level = max(STRESS_MIN, min(STRESS_MAX, level - decay))
+
+    if soothe_until_ts <= now_val:
+        soothe_mult = 1.0
+        soothe_until_ts = 0.0
+
+    queries.update_stress_state(
+        conn,
+        level=level,
+        updated_ts=now_val,
+        hurt=hurt,
+        scar=scar,
+        scar_peak=scar_peak,
+        soothe_mult=soothe_mult,
+        soothe_until_ts=soothe_until_ts,
+        safe_streak=safe_streak,
+        last_care_ts=last_care_ts,
+        last_scar_day=last_scar_day,
+    )
+    return _state_dict(
+        level,
+        now_val,
+        hurt,
+        scar,
+        scar_peak,
+        soothe_mult,
+        soothe_until_ts,
+        safe_streak,
+        last_care_ts,
+        last_scar_day,
+    )
 
 
-def get_stress(conn: sqlite3.Connection, now_ts: float) -> float:
+def sync_stress(
+    conn: sqlite3.Connection,
+    now_ts: float,
+    local_tz: datetime.tzinfo | None = None,
+) -> float:
+    """Recompute and persist stress after time decay and return current level in 0..100."""
+    return float(sync_stress_state(conn, now_ts, local_tz=local_tz)["level"])
+
+
+def get_stress(
+    conn: sqlite3.Connection,
+    now_ts: float,
+    local_tz: datetime.tzinfo | None = None,
+) -> float:
     """Return current pet stress in [0.0, 100.0] after passive time decay."""
-    return sync_stress(conn, now_ts)
+    return sync_stress(conn, now_ts, local_tz=local_tz)
 
 
 def get_stress_tier(level: float) -> str:
@@ -247,18 +447,185 @@ def get_stress_tier(level: float) -> str:
     return "normal"
 
 
+def apply_insult_event(
+    conn: sqlite3.Connection,
+    now_ts: float,
+    negative_strength: float,
+    local_tz: datetime.tzinfo | None = None,
+) -> dict[str, object]:
+    """Apply an insult event: increase stress & hurt, handle threshold/startle scar, and mark day."""
+    now_val = float(now_ts)
+    state = sync_stress_state(conn, now_val, local_tz=local_tz)
+
+    level = float(state["level"])
+    hurt = float(state["hurt"])
+    scar = float(state["scar"])
+    scar_peak = float(state["scar_peak"])
+    soothe_mult = float(state["soothe_mult"])
+    soothe_until_ts = float(state["soothe_until_ts"])
+    safe_streak = int(state["safe_streak"])
+    last_care_ts = float(state["last_care_ts"])
+
+    sensitivity = get_traits(conn)["sensitivity"]
+    eff_sens = compute_eff_sensitivity(sensitivity, scar)
+    delta = float(negative_strength) * STRESS_BASE_INCREASE * (eff_sens / STRESS_SENSITIVITY_BASE)
+
+    old_hurt = hurt
+    level = min(STRESS_MAX, level + delta)
+    hurt = old_hurt + delta  # Không kẹp hurt ở 100
+
+    # (1) Vượt ngưỡng từ dưới HURT_SCAR_THRESHOLD lên >= HURT_SCAR_THRESHOLD
+    if old_hurt < HURT_SCAR_THRESHOLD and hurt >= HURT_SCAR_THRESHOLD:
+        scar = min(SCAR_MAX, scar + SCAR_GAIN * (eff_sens / STRESS_SENSITIVITY_BASE))
+        scar_peak = max(scar_peak, scar)
+        hurt = max(hurt, scar)
+
+    # (2) Giật mình khi đang có safe_streak > 0
+    if safe_streak > 0:
+        scar = min(SCAR_MAX, scar + SCAR_STARTLE_GAIN * (eff_sens / STRESS_SENSITIVITY_BASE))
+        safe_streak = 0
+        scar_peak = max(scar_peak, scar)
+        hurt = max(hurt, scar)
+
+    last_scar_day = _local_date(now_val, local_tz).isoformat()
+    hurt = max(hurt, scar)
+
+    queries.update_stress_state(
+        conn,
+        level=level,
+        updated_ts=now_val,
+        hurt=hurt,
+        scar=scar,
+        scar_peak=scar_peak,
+        soothe_mult=soothe_mult,
+        soothe_until_ts=soothe_until_ts,
+        safe_streak=safe_streak,
+        last_care_ts=last_care_ts,
+        last_scar_day=last_scar_day,
+    )
+    return _state_dict(
+        level,
+        now_val,
+        hurt,
+        scar,
+        scar_peak,
+        soothe_mult,
+        soothe_until_ts,
+        safe_streak,
+        last_care_ts,
+        last_scar_day,
+        eff_sensitivity=eff_sens,
+        delta=delta,
+    )
+
+
+def apply_praise_event(
+    conn: sqlite3.Connection,
+    now_ts: float,
+    positive_strength: float,
+    local_tz: datetime.tzinfo | None = None,
+) -> dict[str, object]:
+    """Apply clear praise: repeat decay, ratio, instant drop, soothe window, and care healing."""
+    now_val = float(now_ts)
+    state = sync_stress_state(conn, now_val, local_tz=local_tz)
+
+    level = float(state["level"])
+    hurt = float(state["hurt"])
+    scar = float(state["scar"])
+    scar_peak = float(state["scar_peak"])
+    soothe_mult = float(state["soothe_mult"])
+    soothe_until_ts = float(state["soothe_until_ts"])
+    safe_streak = int(state["safe_streak"])
+    last_care_ts = float(state["last_care_ts"])
+    last_scar_day = str(state["last_scar_day"])
+
+    cutoff = now_val - PRAISE_REPEAT_WINDOW_SEC
+    # Chỉ xóa các mốc cũ hơn cửa sổ lặp; giữ nguyên mốc tương lai nếu đồng hồ lùi.
+    queries.prune_old_praise_timestamps(conn, cutoff)
+    queries.add_praise_timestamp(conn, now_val)
+    n = queries.count_praise_timestamps_in_window(conn, cutoff, now_val)
+
+    heal_cap = compute_heal_capacity(scar)
+    praise_strength = (
+        float(positive_strength)
+        * PRAISE_BASE_STRENGTH
+        * (PRAISE_REPEAT_DECAY ** max(0, n - 1))
+        * (PRAISE_RELIEF_CAP / 100.0)
+        * heal_cap
+    )
+    denom = hurt + praise_strength
+    ratio = 1.0 if denom <= 0.0 else (praise_strength / denom)
+
+    instant_drop = ratio * PRAISE_INSTANT_MAX * heal_cap
+    level = max(STRESS_MIN, level - instant_drop)
+
+    new_mult = 1.0 + ratio * PRAISE_SOOTHE_GAIN * heal_cap
+    new_until = now_val + ratio * PRAISE_SOOTHE_MAX_SEC
+    if soothe_until_ts <= now_val or new_mult > soothe_mult or (
+        new_mult == soothe_mult and new_until > soothe_until_ts
+    ):
+        soothe_mult = new_mult
+        soothe_until_ts = new_until
+
+    # Chăm sóc chữa sẹo: mỗi lần khen chất lượng cách >= CARE_MIN_GAP_SEC.
+    if last_care_ts == 0.0 or (now_val - last_care_ts) >= CARE_MIN_GAP_SEC:
+        # Dùng giá trị safe_streak SAU KHI TĂNG của lần khen hiện tại để tính lượng chữa sẹo.
+        safe_streak += 1
+        last_care_ts = now_val
+        # Ngưỡng chữa sẹo dựa trên phần đau vượt trên sàn sẹo (hurt - scar < HURT_CALM_LEVEL).
+        if (hurt - scar) < HURT_CALM_LEVEL:
+            scar_floor = compute_scar_floor(scar_peak)
+            scar = max(
+                scar_floor,
+                scar - CARE_HEAL_BASE * (1.0 + safe_streak / CARE_STREAK_SCALE),
+            )
+
+    # Khen không bao giờ kéo hurt xuống dưới scar.
+    hurt = max(hurt, scar)
+
+    queries.update_stress_state(
+        conn,
+        level=level,
+        updated_ts=now_val,
+        hurt=hurt,
+        scar=scar,
+        scar_peak=scar_peak,
+        soothe_mult=soothe_mult,
+        soothe_until_ts=soothe_until_ts,
+        safe_streak=safe_streak,
+        last_care_ts=last_care_ts,
+        last_scar_day=last_scar_day,
+    )
+    return _state_dict(
+        level,
+        now_val,
+        hurt,
+        scar,
+        scar_peak,
+        soothe_mult,
+        soothe_until_ts,
+        safe_streak,
+        last_care_ts,
+        last_scar_day,
+        ratio=ratio,
+        praise_strength=praise_strength,
+        repeat_count=n,
+        instant_drop=instant_drop,
+    )
+
+
 def apply_stress_event(
     conn: sqlite3.Connection,
     now_ts: float,
     negative_strength: float,
     positive_strength: float,
+    local_tz: datetime.tzinfo | None = None,
 ) -> float:
-    """Apply negative (scaled by sensitivity) and positive emotional impact to stress."""
-    now_val = float(now_ts)
-    current = sync_stress(conn, now_val)
-    sensitivity = get_traits(conn)["sensitivity"]
-    inc = float(negative_strength) * STRESS_BASE_INCREASE * (sensitivity / STRESS_SENSITIVITY_BASE)
-    dec = float(positive_strength) * STRESS_BASE_DECREASE
-    new_level = max(STRESS_MIN, min(STRESS_MAX, current + inc - dec))
-    queries.update_stress(conn, level=new_level, updated_ts=now_val)
-    return new_level
+    """Apply negative/positive emotional impact via Slice 3b.2.2 rules and return new stress level."""
+    if float(negative_strength) > 0.0:
+        res = apply_insult_event(conn, now_ts, negative_strength, local_tz=local_tz)
+        return float(res["level"])
+    if float(positive_strength) > 0.0:
+        res = apply_praise_event(conn, now_ts, positive_strength, local_tz=local_tz)
+        return float(res["level"])
+    return sync_stress(conn, now_ts, local_tz=local_tz)

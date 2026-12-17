@@ -26,11 +26,18 @@ def handle_line(conn, line: str) -> tuple[str, bool]:
 def _format_debug_status(engine: Engine) -> str:
     level = engine.get_study_energy()
     tired_suffix = " (đang mệt)" if engine.is_tired() else ""
-    stress = engine.get_stress()
+    st = engine.get_stress_state()
+    stress = float(st["level"])
+    hurt = float(st["hurt"])
+    scar = float(st["scar"])
     tier = engine.get_stress_tier()
     tier_labels = {"buon": " (buồn)", "tui": " (tủi)", "doi": " (dỗi)"}
     stress_suffix = tier_labels.get(tier, "")
-    return f"[năng lượng: {level:.1f}/100{tired_suffix} | stress: {stress:.1f}/100{stress_suffix}]"
+    return (
+        f"[năng lượng: {level:.1f}/100{tired_suffix} | "
+        f"stress: {stress:.1f}/100{stress_suffix} | "
+        f"hurt: {hurt:.1f} | scar: {scar:.1f}]"
+    )
 
 
 def main(argv: list[str] | None = None) -> None:

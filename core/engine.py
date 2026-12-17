@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import datetime
 import sqlite3
 import time
 from collections.abc import Callable
@@ -57,12 +58,14 @@ class Engine:
         backup_dir: Path | str | None = None,
         debug: bool = True,
         wall_clock: Callable[[], float] = time.time,
+        local_tz: datetime.tzinfo | None = None,
     ) -> None:
         self.conn = conn
         self.clock = clock
         self.backup_dir = backup_dir
         self.debug = debug
         self.wall_clock = wall_clock
+        self.local_tz = local_tz
         self.last_turn_context: tuple[list[tuple[str, str]], float, str | None, str] | None = None
         self.current_situation: str | None = None
         self.last_command_context: tuple[int, str, str, str, float] | None = None
@@ -83,7 +86,19 @@ class Engine:
 
     def get_stress(self) -> float:
         """Return current pet stress in [0.0, 100.0] after passive time decay."""
-        return vitality.get_stress(self.conn, self.wall_clock())
+        return vitality.get_stress(self.conn, self.wall_clock(), local_tz=self.local_tz)
+
+    def get_hurt(self) -> float:
+        """Return current pet hurt level after passive decay."""
+        return float(vitality.sync_stress_state(self.conn, self.wall_clock(), local_tz=self.local_tz)["hurt"])
+
+    def get_scar(self) -> float:
+        """Return current pet scar level."""
+        return float(vitality.sync_stress_state(self.conn, self.wall_clock(), local_tz=self.local_tz)["scar"])
+
+    def get_stress_state(self) -> dict[str, object]:
+        """Return full synchronized stress/hurt/scar/soothe state."""
+        return vitality.sync_stress_state(self.conn, self.wall_clock(), local_tz=self.local_tz)
 
     def get_stress_tier(self) -> str:
         """Return current stress tier ('normal', 'buon', 'tui', or 'doi')."""
@@ -249,15 +264,29 @@ class Engine:
         if kind == "chat":
             neg_strength, pos_strength = emotion.analyze_utterance(self.conn, str(payload))
             now_wall = self.wall_clock()
-            if neg_strength > 0.0 or pos_strength > 0.0:
-                stress_level = vitality.apply_stress_event(
+            praise_res: dict[str, object] | None = None
+            if neg_strength > 0.0:
+                stress_state = vitality.apply_insult_event(
                     self.conn,
                     now_wall,
                     neg_strength,
-                    pos_strength,
+                    local_tz=self.local_tz,
                 )
+            elif pos_strength > 0.0:
+                praise_res = vitality.apply_praise_event(
+                    self.conn,
+                    now_wall,
+                    pos_strength,
+                    local_tz=self.local_tz,
+                )
+                stress_state = praise_res
             else:
-                stress_level = vitality.get_stress(self.conn, now_wall)
+                stress_state = vitality.sync_stress_state(
+                    self.conn,
+                    now_wall,
+                    local_tz=self.local_tz,
+                )
+            stress_level = float(stress_state["level"])
 
             reply_text, used_pairs, input_key = language.reply_for_input(self.conn, str(payload))
             if reply_text is not None:
@@ -271,10 +300,14 @@ class Engine:
                 return Reply(emo_reply, kind="chat_reply")
 
             if pos_strength > neg_strength:
-                happy_reply = emotion.pick_happy_reply(self._emotion_turn_idx)
+                ratio = float(praise_res["ratio"]) if praise_res is not None else 1.0
+                if ratio >= vitality.PRAISE_HIGH_RATIO_THRESHOLD:
+                    praise_reply = emotion.pick_happy_reply(self._emotion_turn_idx)
+                else:
+                    praise_reply = emotion.pick_low_ratio_praise_reply(self._emotion_turn_idx)
                 self._emotion_turn_idx += 1
-                self.last_turn_context = ([], self.clock(), happy_reply, input_key)
-                return Reply(happy_reply, kind="chat_reply")
+                self.last_turn_context = ([], self.clock(), praise_reply, input_key)
+                return Reply(praise_reply, kind="chat_reply")
 
             now = self.clock()
             stress_tier = vitality.get_stress_tier(stress_level)

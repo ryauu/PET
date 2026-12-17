@@ -46,8 +46,8 @@ class TestSlice2(unittest.TestCase):
         self.tmpdir.cleanup()
 
     def test_m1_fresh_db_migrates_to_v2_and_enforces_unique(self) -> None:
-        """M1: Fresh DB migrates to latest version (7) and enforces phrase_memory uniqueness."""
-        self.assertEqual(db.get_schema_version(self.conn), 7)
+        """M1: Fresh DB migrates to latest version (8) and enforces phrase_memory uniqueness."""
+        self.assertEqual(db.get_schema_version(self.conn), 8)
         self.assertFalse(self.backup_dir.exists())
 
         with self.conn:
@@ -74,8 +74,8 @@ class TestSlice2(unittest.TestCase):
             concepts.teach(v1_conn, "động vật", "sinh vật")
 
             new_ver = db.init_schema(v1_conn, backup_dir=v1_backup_dir)
-            self.assertEqual(new_ver, 7)
-            self.assertEqual(db.get_schema_version(v1_conn), 7)
+            self.assertEqual(new_ver, 8)
+            self.assertEqual(db.get_schema_version(v1_conn), 8)
             self.assertEqual(
                 concepts.ask_what_is(v1_conn, "mèo"),
                 [("động vật", 1), ("sinh vật", 2)],
@@ -110,8 +110,8 @@ class TestSlice2(unittest.TestCase):
 
             queries.bump_phrase(v2_conn, "<s>", "mình", delta=1)
             new_ver = db.init_schema(v2_conn, backup_dir=v2_backup_dir)
-            self.assertEqual(new_ver, 7)
-            self.assertEqual(db.get_schema_version(v2_conn), 7)
+            self.assertEqual(new_ver, 8)
+            self.assertEqual(db.get_schema_version(v2_conn), 8)
             self.assertFalse(queries.is_phrase_rejected(v2_conn, "mình đói rồi"))
 
             backups = list(v2_backup_dir.glob("old_v2.db.bak-v2-*"))
@@ -314,13 +314,13 @@ class TestSlice2(unittest.TestCase):
         bak_reply = self.engine.handle("sao lưu")
         self.assertIn("Đã sao lưu tại:", bak_reply.text)
 
-        backups = list(self.backup_dir.glob("test_slice2.db.bak-v7-*"))
+        backups = list(self.backup_dir.glob("test_slice2.db.bak-v8-*"))
         self.assertEqual(len(backups), 1)
 
         bak_conn = sqlite3.connect(str(backups[0]))
         try:
             bak_conn.row_factory = sqlite3.Row
-            self.assertEqual(db.get_schema_version(bak_conn), 7)
+            self.assertEqual(db.get_schema_version(bak_conn), 8)
             self.assertGreater(queries.count_phrases(bak_conn), 0)
         finally:
             bak_conn.close()

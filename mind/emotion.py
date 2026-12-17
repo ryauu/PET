@@ -362,3 +362,9 @@ def pick_sulk_idle_reply(index: int = 0) -> str:
     """Pick a reply when pet is sulking (stress >= 80) on neutral unlinked chat."""
     choices = vitality.SULK_IDLE_REPLIES
     return choices[index % len(choices)]
+
+
+def pick_low_ratio_praise_reply(index: int = 0) -> str:
+    """Pick a guarded reply when praise ratio is below PRAISE_HIGH_RATIO_THRESHOLD."""
+    choices = vitality.LOW_RATIO_PRAISE_REPLIES
+    return choices[index % len(choices)]

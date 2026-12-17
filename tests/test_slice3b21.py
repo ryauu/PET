@@ -120,9 +120,9 @@ class TestSlice3b21(unittest.TestCase):
         self.assertEqual(self.engine.asked_words, {})
 
     def test_stress_base_increase_is_15_and_schema_stays_v7(self) -> None:
-        """STRESS_BASE_INCREASE is 15.0 and Slice 3b.2.1 introduces no schema migration."""
+        """STRESS_BASE_INCREASE is 15.0 and schema is at least v7."""
         self.assertAlmostEqual(vitality.STRESS_BASE_INCREASE, 15.0, places=4)
-        self.assertEqual(db.get_schema_version(self.conn), 7)
+        self.assertGreaterEqual(db.get_schema_version(self.conn), 7)
 
         with self.conn:
             self.conn.execute("UPDATE pet_traits SET sensitivity = 80.0 WHERE id = 1")

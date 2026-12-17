@@ -1,6 +1,6 @@
 # Bảng hằng số cấu hình ProjectPet (`my_pet`)
 
-Tài liệu liệt kê toàn bộ các hằng số điều chỉnh và tham số mặc định có trong code tại thời điểm commit `0a00bda` (`slice-3b.2.1`).
+Tài liệu liệt kê toàn bộ các hằng số điều chỉnh và tham số mặc định có trong code tại thời điểm `slice-3b.2.2`.
 
 ## 1. Chỉ số bẩm sinh, năng lượng học, cảm xúc và stress (`mind/vitality.py`)
 
@@ -32,11 +32,35 @@ Tài liệu liệt kê toàn bộ các hằng số điều chỉnh và tham số
 | `STRESS_SENSITIVITY_BASE` | `50.0` | Mẫu số chuẩn hóa chỉ số `sensitivity` |
 | `STRESS_DECAY_PER_MINUTE` | `2.0` | Tốc độ tự giảm stress mỗi phút |
 | `STRESS_DECAY_PER_SEC` | `2.0 / 60.0` | Tốc độ tự giảm stress mỗi giây |
+| `PRAISE_INSTANT_MAX` | `5.0` | Giảm stress tức thì tối đa khi khen (`ratio * 5.0 * heal_capacity`) |
+| `PRAISE_SOOTHE_GAIN` | `2.0` | Hệ số cộng thêm cho tốc độ hồi dịu (`1 + ratio * 2.0 * heal_capacity`) |
+| `PRAISE_SOOTHE_MAX_SEC` | `600.0` | Thời lượng hiệu ứng dịu tối đa (giây, nhân `ratio`) |
+| `PRAISE_BASE_STRENGTH` | `20.0` | Sức khen gốc mỗi lần khen rõ nghĩa |
+| `PRAISE_REPEAT_DECAY` | `0.5` | Hệ số suy giảm khi khen lặp (`0.5 ** (n - 1)`) |
+| `PRAISE_REPEAT_WINDOW_SEC` | `600.0` | Cửa sổ đếm số lần khen lặp (giây) |
+| `PRAISE_RELIEF_CAP` | `100.0` | Trần phần trăm sức khen (`PRAISE_RELIEF_CAP / 100.0`) |
+| `PRAISE_HIGH_RATIO_THRESHOLD` | `0.6` | Ngưỡng `ratio >= 0.6` để đáp vui thay vì còn giận |
+| `HURT_DECAY_RATE` | `0.25` | Tốc độ phai `hurt` về sàn `scar` mỗi phút |
+| `SCAR_MAX` | `80.0` | Trần tối đa của sẹo (`scar`) |
+| `SCAR_FLOOR_RATIO` | `0.25` | Tỉ lệ sàn sẹo (`scar_floor = scar_peak * 0.25`) |
+| `HURT_SCAR_THRESHOLD` | `60.0` | Ngưỡng `hurt` khi bị chửi vượt lên sẽ cộng `SCAR_GAIN` |
+| `SCAR_GAIN` | `5.0` | Mức tăng sẹo gốc khi vượt ngưỡng `60` |
+| `SCAR_STARTLE_GAIN` | `1.5` | Mức tăng sẹo gốc khi bị chửi lúc `safe_streak > 0` |
+| `CARE_MIN_GAP_SEC` | `120.0` | Khoảng cách tối thiểu giữa 2 lần khen chất lượng |
+| `CARE_HEAL_BASE` | `0.4` | Lượng chữa sẹo cơ bản mỗi lần khen chất lượng |
+| `CARE_STREAK_SCALE` | `5.0` | Mẫu số nhân chuỗi chăm sóc `1 + safe_streak / 5.0` |
+| `HURT_CALM_LEVEL` | `20.0` | Ngưỡng `(hurt - scar) < 20` để được chữa sẹo |
+| `CARE_STREAK_EXPIRE_SEC` | `21600.0` | Hạn chuỗi chăm sóc (6 giờ không khen chất lượng) |
+| `SCAR_HEAL_PER_DAY` | `1.0` | Lượng lành sẹo phụ mỗi ngày địa phương trọn vẹn không bị chửi |
+| `SCAR_SENSITIVITY_DIV` | `100.0` | Mẫu số tăng nhạy cảm theo sẹo `1 + scar / 100` |
+| `SENSITIVITY_CAP` | `150.0` | Trần `eff_sensitivity` |
+| `HEAL_CAPACITY_FLOOR` | `0.1` | Sàn `heal_capacity = max(0.1, 1 - scar / SCAR_MAX)` |
 | `STRESS_SAD_THRESHOLD` | `20.0` | Mốc stress vào mức `buon` (`20 <= stress < 50`) |
 | `STRESS_HURT_THRESHOLD` | `50.0` | Mốc stress vào mức `tui` (`50 <= stress < 80`) |
 | `STRESS_SULK_THRESHOLD` | `80.0` | Mốc stress vào mức `doi` (`stress >= 80`) |
 | `STRESS_REPLIES` | 3 mẫu/mức (`buon`, `tui`, `doi`) | Câu phản hồi mặc định theo 3 mức stress |
-| `HAPPY_REPLIES` | 3 mẫu câu vui | Câu phản hồi mặc định khi nhận lời khen rõ nghĩa |
+| `HAPPY_REPLIES` | 3 mẫu câu vui | Câu phản hồi mặc định khi nhận lời khen rõ nghĩa (`ratio >= 0.6`) |
+| `LOW_RATIO_PRAISE_REPLIES` | 3 mẫu câu còn giận | Câu phản hồi khi nhận khen rõ nghĩa nhưng `ratio < 0.6` |
 | `SULK_IDLE_REPLIES` | 2 mẫu câu dỗi | Câu phản hồi khi đang `doi` nhận chat trung tính chưa dạy |
 | `AMBIGUOUS_PRAISE_PARTICLES` | `{"quá", "thật", "ghê", "thế", "vậy", "dữ"}` | Trợ từ sau từ khen khiến lời khen bị coi là mơ hồ/trung lập |
 | `AMBIGUOUS_PRAISE_PARTICLE_KEYS` | `{"qua", "that", "ghe", "the", "vay", "du"}` | Bản không dấu của `AMBIGUOUS_PRAISE_PARTICLES` |
