@@ -17,7 +17,14 @@ def main(argv: list[str] | None = None) -> None:
         default=None,
         help="Đường dẫn tới file SQLite DB (mặc định đọc từ config.json)",
     )
+    parser.add_argument(
+        "--debug",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="Bật/tắt chế độ hiển thị số liệu debug (mặc định đọc từ config.json)",
+    )
     args = parser.parse_args(argv)
+    debug = db.get_debug_flag() if args.debug is None else args.debug
 
     conn = db.connect(args.db)
     closed = False
@@ -30,7 +37,7 @@ def main(argv: list[str] | None = None) -> None:
 
     try:
         db.init_schema(conn)
-        engine = Engine(conn)
+        engine = Engine(conn, debug=debug)
         window = ChatWindow(engine, on_close=_close_db)
         window.run()
     finally:

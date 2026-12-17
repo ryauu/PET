@@ -17,11 +17,22 @@ BACKUPS_DIR = Path(__file__).resolve().parent / "backups"
 _MIGRATION_FILE_RE = re.compile(r"^(\d{3})_.*\.sql$")
 
 
-def get_db_path(config_path: Path | str | None = None) -> Path:
-    """Resolve the database path from config.json relative to the my_pet directory."""
+def load_config(config_path: Path | str | None = None) -> dict:
+    """Load configuration dictionary from config.json."""
     cfg_file = Path(config_path) if config_path is not None else CONFIG_PATH
     with cfg_file.open("r", encoding="utf-8") as fh:
-        config = json.load(fh)
+        return json.load(fh)
+
+
+def get_debug_flag(config_path: Path | str | None = None) -> bool:
+    """Return the debug flag from config.json (defaults to True)."""
+    config = load_config(config_path)
+    return bool(config.get("debug", True))
+
+
+def get_db_path(config_path: Path | str | None = None) -> Path:
+    """Resolve the database path from config.json relative to the my_pet directory."""
+    config = load_config(config_path)
 
     raw_path = config.get("db_path", "storage/mind.db")
     db_path = Path(raw_path)

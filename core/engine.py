@@ -55,10 +55,12 @@ class Engine:
         conn: sqlite3.Connection,
         clock: Callable[[], float] = time.monotonic,
         backup_dir: Path | str | None = None,
+        debug: bool = True,
     ) -> None:
         self.conn = conn
         self.clock = clock
         self.backup_dir = backup_dir
+        self.debug = debug
         self.last_turn_context: tuple[list[tuple[str, str]], float, str | None, str] | None = None
         self.current_situation: str | None = None
         self.last_command_context: tuple[int, str, str, str, float] | None = None
@@ -173,6 +175,8 @@ class Engine:
             self.last_command_context = None
             if kind == "rule_keep":
                 updated = rules.record_keep(self.conn, rule_id, situation, cmd)
+                if not self.debug:
+                    return Reply("Dạ, con nhớ giữ luật này ạ.")
                 strength = will.compute_strength(updated)
                 return Reply(
                     "Đã ghi nhận giữ luật "
@@ -182,6 +186,8 @@ class Engine:
                 )
 
             updated, penalty = rules.record_break(self.conn, rule_id, situation, cmd)
+            if not self.debug:
+                return Reply("Dạ, lần này con nghe theo ạ.")
             strength = will.compute_strength(updated)
             return Reply(
                 "Đã ghi nhận chiều theo lệnh "

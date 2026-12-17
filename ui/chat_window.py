@@ -2,11 +2,27 @@
 
 from __future__ import annotations
 
+import datetime
+import sys
 import tkinter as tk
+import traceback
 from collections.abc import Callable
+from pathlib import Path
 from tkinter import scrolledtext
 
 from core.engine import CORRECTION_TTL_SECONDS, Engine, Reply
+
+DEFAULT_ERROR_LOG = Path(__file__).resolve().parent.parent / "storage" / "error.log"
+
+
+def log_error_traceback(tb_text: str, log_path: Path = DEFAULT_ERROR_LOG) -> None:
+    """Append a timestamped traceback to storage/error.log in UTF-8."""
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    timestamp = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    with log_path.open("a", encoding="utf-8") as fh:
+        fh.write(f"[{timestamp}]\n{tb_text}")
+        if not tb_text.endswith("\n"):
+            fh.write("\n")
 
 
 class ChatWindow:
@@ -16,12 +32,16 @@ class ChatWindow:
         self,
         engine: Engine,
         on_close: Callable[[], None] | None = None,
+        error_log_path: Path | str | None = None,
     ) -> None:
         self.engine = engine
         self.on_close = on_close
+        self.error_log_path = (
+            Path(error_log_path) if error_log_path is not None else DEFAULT_ERROR_LOG
+        )
         self._closed = False
         self._timer_id: str | None = None
-        self._teach_mode: str = "sai"
+        self._teach_mode: str = "sai_wrong"
         self._teach_word: str | None = None
 
         self.root = tk.Tk()
@@ -51,7 +71,7 @@ class ChatWindow:
         self.teach_entry = tk.Entry(self.teach_frame, font=("Segoe UI", 10))
         self.teach_entry.pack(side=tk.LEFT, fill=tk.X, expand=True)
         self.teach_entry.bind("<Return>", self._on_teach_submit)
-        self.teach_entry.bind("<Escape>", lambda _e: self._hide_teach_box())
+        self.teach_entry.bind("<Escape>", lambda _e: self._cancel_teach_box())
         tk.Button(
             self.teach_frame,
             text="Lưu",
@@ -61,7 +81,7 @@ class ChatWindow:
         tk.Button(
             self.teach_frame,
             text="Hủy",
-            command=self._hide_teach_box,
+            command=self._cancel_teach_box,
             width=6,
         ).pack(side=tk.LEFT, padx=(4, 0))
 
@@ -99,10 +119,22 @@ class ChatWindow:
             self._timer_id = None
 
     def _hide_teach_box(self) -> None:
-        self._teach_mode = "sai"
+        self._teach_mode = "sai_wrong"
         self._teach_word = None
         self.teach_entry.delete(0, tk.END)
         self.teach_frame.pack_forget()
+
+    def _cancel_teach_box(self) -> None:
+        self._hide_teach_box()
+        self._restore_focus()
+
+    def _restore_focus(self) -> None:
+        if self._closed:
+            return
+        if self.teach_frame.winfo_ismapped():
+            self.teach_entry.focus_set()
+        else:
+            self.entry.focus_set()
 
     def _clear_context_actions(self) -> None:
         self._cancel_timer()
@@ -114,7 +146,7 @@ class ChatWindow:
     def _show_teach_box(
         self,
         label_text: str = "Câu đúng:",
-        mode: str = "sai",
+        mode: str = "sai_wrong",
         word: str | None = None,
     ) -> None:
         self._teach_mode = mode
@@ -132,18 +164,18 @@ class ChatWindow:
             tk.Button(
                 self.context_frame,
                 text="Đúng",
-                command=lambda: self._dispatch("/dung"),
+                command=lambda: self._dispatch("/dung", display_text="[Đúng]"),
             ).pack(side=tk.LEFT, padx=(0, 6))
             tk.Button(
                 self.context_frame,
                 text="Sai rồi",
-                command=lambda: self._show_teach_box("Câu đúng:", mode="sai"),
+                command=lambda: self._show_teach_box("Câu đúng:", mode="sai_wrong"),
             ).pack(side=tk.LEFT)
         elif reply.kind == "chat_unknown":
             tk.Button(
                 self.context_frame,
                 text="Dạy con",
-                command=lambda: self._show_teach_box("Dạy con:", mode="sai"),
+                command=lambda: self._show_teach_box("Dạy con:", mode="teach_reply"),
             ).pack(side=tk.LEFT)
         elif reply.kind == "ask_word" and reply.data:
             word = reply.data
@@ -156,12 +188,12 @@ class ChatWindow:
             tk.Button(
                 self.context_frame,
                 text="Giữ luật",
-                command=lambda: self._dispatch("/giu"),
+                command=lambda: self._dispatch("/giu", display_text="[Giữ luật]"),
             ).pack(side=tk.LEFT, padx=(0, 6))
             tk.Button(
                 self.context_frame,
                 text="Chiều",
-                command=lambda: self._dispatch("/chieu"),
+                command=lambda: self._dispatch("/chieu", display_text="[Chiều]"),
             ).pack(side=tk.LEFT)
         else:
             return
@@ -173,13 +205,27 @@ class ChatWindow:
     def _dispatch(self, command: str, display_text: str | None = None) -> None:
         cleaned = command.strip()
         if not cleaned:
+            self._restore_focus()
             return
 
         shown = display_text.strip() if display_text is not None else cleaned
         self._clear_context_actions()
         self._append_line(f"Bạn: {shown}")
 
-        reply = self.engine.handle(cleaned)
+        try:
+            reply = self.engine.handle(cleaned)
+        except Exception:
+            tb_text = traceback.format_exc()
+            sys.stderr.write(tb_text)
+            sys.stderr.flush()
+            try:
+                log_error_traceback(tb_text, self.error_log_path)
+            except OSError:
+                pass
+            self._append_line("Con: (lỗi nội bộ, xem log)")
+            self._restore_focus()
+            return
+
         if reply.text:
             self._append_line(f"Con: {reply.text}")
 
@@ -188,6 +234,7 @@ class ChatWindow:
             return
 
         self._show_context_actions(reply)
+        self._restore_focus()
 
     def _on_send(self, _event: tk.Event[tk.Misc] | None = None) -> None:
         text = self.entry.get()
@@ -198,12 +245,14 @@ class ChatWindow:
         content = self.teach_entry.get().strip()
         if not content:
             return
-        if self._teach_mode == "word" and self._teach_word:
-            word = self._teach_word
+        mode = self._teach_mode
+        word = self._teach_word
+        if mode == "word" and word:
             self._dispatch(f"{word} là {content}", display_text=f"[Dạy con] {word} là {content}")
+        elif mode == "teach_reply":
+            self._dispatch(f"/sai {content}", display_text=f"[Dạy con] {content}")
         else:
-            self._dispatch(f"/sai {content}")
-        self.entry.focus_set()
+            self._dispatch(f"/sai {content}", display_text=f"[Sai rồi] {content}")
 
     def close(self) -> None:
         """Close the window and invoke on_close callback once."""

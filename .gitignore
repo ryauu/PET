@@ -5,3 +5,4 @@ storage/backups/
 *.db-shm
 __pycache__/
 *.py[cod]
+storage/error.log
