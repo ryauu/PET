@@ -23,6 +23,16 @@ def handle_line(conn, line: str) -> tuple[str, bool]:
     return reply.text, reply.exit
 
 
+def _format_debug_status(engine: Engine) -> str:
+    level = engine.get_study_energy()
+    tired_suffix = " (đang mệt)" if engine.is_tired() else ""
+    stress = engine.get_stress()
+    tier = engine.get_stress_tier()
+    tier_labels = {"buon": " (buồn)", "tui": " (tủi)", "doi": " (dỗi)"}
+    stress_suffix = tier_labels.get(tier, "")
+    return f"[năng lượng: {level:.1f}/100{tired_suffix} | stress: {stress:.1f}/100{stress_suffix}]"
+
+
 def main(argv: list[str] | None = None) -> None:
     """Run the interactive REPL."""
     _configure_utf8_stdio()
@@ -47,9 +57,7 @@ def main(argv: list[str] | None = None) -> None:
         engine = Engine(conn, debug=debug)
         print("my_pet sẵn sàng. Nhập 'thoát' để dừng.")
         if engine.debug:
-            level = engine.get_study_energy()
-            tired_suffix = " (đang mệt)" if engine.is_tired() else ""
-            print(f"[năng lượng: {level:.1f}/100{tired_suffix}]")
+            print(_format_debug_status(engine))
         while True:
             try:
                 line = input("> ")
@@ -61,9 +69,7 @@ def main(argv: list[str] | None = None) -> None:
             if reply.text:
                 print(reply.text)
             if engine.debug and not reply.exit:
-                level = engine.get_study_energy()
-                tired_suffix = " (đang mệt)" if engine.is_tired() else ""
-                print(f"[năng lượng: {level:.1f}/100{tired_suffix}]")
+                print(_format_debug_status(engine))
             if reply.exit:
                 break
     finally:

@@ -188,5 +188,7 @@ def init_schema(
 
         now_ts = time.time() if wall_clock is None else float(wall_clock())
         vitality.ensure_initialized(conn, now_ts=now_ts, rng=rng)
+        if resolved_version >= 7:
+            vitality.ensure_stress_initialized(conn, now_ts=now_ts)
 
     return resolved_version

@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from core import router, text_norm
-from mind import concepts, language, rules, vitality, will
+from mind import concepts, emotion, language, rules, vitality, will
 from storage import db
 
 CORRECTION_TTL_SECONDS = 60.0
@@ -67,6 +67,7 @@ class Engine:
         self.current_situation: str | None = None
         self.last_command_context: tuple[int, str, str, str, float] | None = None
         self.asked_words: dict[str, float] = {}
+        self._emotion_turn_idx: int = 0
 
     def get_study_energy(self) -> float:
         """Return current study energy in [0.0, 100.0] after time-based recovery."""
@@ -79,6 +80,14 @@ class Engine:
     def get_traits(self) -> dict[str, float]:
         """Return pet's innate traits."""
         return vitality.get_traits(self.conn)
+
+    def get_stress(self) -> float:
+        """Return current pet stress in [0.0, 100.0] after passive time decay."""
+        return vitality.get_stress(self.conn, self.wall_clock())
+
+    def get_stress_tier(self) -> str:
+        """Return current stress tier ('normal', 'buon', 'tui', or 'doi')."""
+        return vitality.get_stress_tier(self.get_stress())
 
     def handle(self, text: str) -> Reply:
         """Process one input line and return a Reply."""
@@ -238,10 +247,34 @@ class Engine:
             return Reply("\n".join(lines))
 
         if kind == "chat":
+            neg_strength, pos_strength = emotion.analyze_utterance(self.conn, str(payload))
+            now_wall = self.wall_clock()
+            if neg_strength > 0.0 or pos_strength > 0.0:
+                stress_level = vitality.apply_stress_event(
+                    self.conn,
+                    now_wall,
+                    neg_strength,
+                    pos_strength,
+                )
+            else:
+                stress_level = vitality.get_stress(self.conn, now_wall)
+
             reply_text, used_pairs, input_key = language.reply_for_input(self.conn, str(payload))
             if reply_text is not None:
                 self.last_turn_context = (used_pairs, self.clock(), reply_text, input_key)
                 return Reply(reply_text, kind="chat_reply")
+
+            if neg_strength > pos_strength:
+                emo_reply = emotion.pick_stress_reply(stress_level, self._emotion_turn_idx)
+                self._emotion_turn_idx += 1
+                self.last_turn_context = ([], self.clock(), emo_reply, input_key)
+                return Reply(emo_reply, kind="chat_reply")
+
+            if pos_strength > neg_strength:
+                happy_reply = emotion.pick_happy_reply(self._emotion_turn_idx)
+                self._emotion_turn_idx += 1
+                self.last_turn_context = ([], self.clock(), happy_reply, input_key)
+                return Reply(happy_reply, kind="chat_reply")
 
             now = self.clock()
             self.last_turn_context = ([], now, None, input_key)

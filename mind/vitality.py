@@ -28,6 +28,48 @@ TIRED_EXIT_THRESHOLD = 50.0
 UI_ENERGY_REFRESH_MS = 5000
 TIRED_REPLY_TEXT = "Con mệt rồi, cho con nghỉ một chút rồi dạy tiếp nha."
 
+VALENCE_NEGATIVE = -1.0
+VALENCE_POSITIVE = 1.0
+NEGATIVE_VALENCE_KEYS = frozenset({"xuc pham", "tu xuc pham", "loi xuc pham"})
+POSITIVE_VALENCE_KEYS = frozenset({"khen", "tu khen", "loi khen", "khen ngoi"})
+
+STRESS_MIN = 0.0
+STRESS_MAX = 100.0
+STRESS_INITIAL = 0.0
+STRESS_BASE_INCREASE = 20.0
+STRESS_BASE_DECREASE = 15.0
+STRESS_SENSITIVITY_BASE = 50.0
+STRESS_DECAY_PER_MINUTE = 2.0
+STRESS_DECAY_PER_SEC = STRESS_DECAY_PER_MINUTE / 60.0
+
+STRESS_SAD_THRESHOLD = 20.0
+STRESS_HURT_THRESHOLD = 50.0
+STRESS_SULK_THRESHOLD = 80.0
+
+STRESS_REPLIES: dict[str, tuple[str, ...]] = {
+    "buon": (
+        "Con hơi buồn khi nghe vậy...",
+        "Nghe vậy con buồn lắm ạ.",
+        "Sao bạn lại nói con như thế, con buồn đó.",
+    ),
+    "tui": (
+        "Con tủi thân quá, bạn cứ mắng con mãi...",
+        "Con có làm gì sai đâu mà bạn nói nặng vậy, con tủi lắm.",
+        "Nghe hoài con tủi thân thật sự luôn ạ.",
+    ),
+    "doi": (
+        "Con dỗi rồi, con không thèm nói chuyện nữa đâu!",
+        "Bạn nói quá đáng lắm, con dỗi thật rồi đó.",
+        "Thôi con dỗi rồi, lúc nào bạn dịu lại hãy nói với con.",
+    ),
+}
+
+HAPPY_REPLIES: tuple[str, ...] = (
+    "Hihi, con cảm ơn bạn nha!",
+    "Nghe bạn khen con vui lắm ạ!",
+    "Dạ, con sẽ cố gắng hơn nữa ạ!",
+)
+
 
 def generate_traits(rng: random.Random | None = None) -> dict[str, float]:
     """Generate innate traits above average in [TRAIT_MIN, TRAIT_MAX]."""
@@ -148,3 +190,67 @@ def spend_study_energy(conn: sqlite3.Connection, now_ts: float) -> tuple[float, 
     new_tired = _apply_hysteresis(new_level, tired)
     queries.update_study_energy(conn, level=new_level, tired=int(new_tired), updated_ts=now_val)
     return new_level, new_tired, cost
+
+
+def ensure_stress_initialized(
+    conn: sqlite3.Connection,
+    now_ts: float | None = None,
+) -> None:
+    """Seed initial pet_stress row (id=1) once if missing."""
+    if queries.get_stress_row(conn) is None:
+        ts = time.time() if now_ts is None else float(now_ts)
+        queries.init_stress_if_missing(conn, level=STRESS_INITIAL, updated_ts=ts)
+
+
+def sync_stress(conn: sqlite3.Connection, now_ts: float) -> float:
+    """Recompute and persist stress after time decay and return current level in 0..100."""
+    now_val = float(now_ts)
+    ensure_stress_initialized(conn, now_ts=now_val)
+    row = queries.get_stress_row(conn)
+    level = float(row["level"])
+    updated_ts = float(row["updated_ts"])
+    elapsed = now_val - updated_ts
+
+    if elapsed < 0:
+        queries.update_stress(conn, level=level, updated_ts=now_val)
+        return level
+
+    if elapsed > 0:
+        new_level = max(STRESS_MIN, min(STRESS_MAX, level - elapsed * STRESS_DECAY_PER_SEC))
+        queries.update_stress(conn, level=new_level, updated_ts=now_val)
+        return new_level
+
+    return level
+
+
+def get_stress(conn: sqlite3.Connection, now_ts: float) -> float:
+    """Return current pet stress in [0.0, 100.0] after passive time decay."""
+    return sync_stress(conn, now_ts)
+
+
+def get_stress_tier(level: float) -> str:
+    """Map stress level to 'normal', 'buon', 'tui', or 'doi'."""
+    if level >= STRESS_SULK_THRESHOLD:
+        return "doi"
+    if level >= STRESS_HURT_THRESHOLD:
+        return "tui"
+    if level >= STRESS_SAD_THRESHOLD:
+        return "buon"
+    return "normal"
+
+
+def apply_stress_event(
+    conn: sqlite3.Connection,
+    now_ts: float,
+    negative_strength: float,
+    positive_strength: float,
+) -> float:
+    """Apply negative (scaled by sensitivity) and positive emotional impact to stress."""
+    now_val = float(now_ts)
+    current = sync_stress(conn, now_val)
+    sensitivity = get_traits(conn)["sensitivity"]
+    inc = float(negative_strength) * STRESS_BASE_INCREASE * (sensitivity / STRESS_SENSITIVITY_BASE)
+    dec = float(positive_strength) * STRESS_BASE_DECREASE
+    new_level = max(STRESS_MIN, min(STRESS_MAX, current + inc - dec))
+    queries.update_stress(conn, level=new_level, updated_ts=now_val)
+    return new_level

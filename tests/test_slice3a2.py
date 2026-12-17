@@ -169,7 +169,7 @@ class TestSlice3a2(unittest.TestCase):
             self.assertEqual(db.get_schema_version(v4_conn), 4)
 
             new_ver = db.init_schema(v4_conn, backup_dir=v4_backup)
-            self.assertEqual(new_ver, 6)
+            self.assertEqual(new_ver, 7)
             self.assertEqual(len(list(v4_backup.glob("old_v4.db.bak-v4-*"))), 1)
 
             tables = {

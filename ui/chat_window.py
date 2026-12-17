@@ -124,8 +124,14 @@ class ChatWindow:
             return
         level = self.engine.get_study_energy()
         tired_suffix = " (đang mệt)" if self.engine.is_tired() else ""
+        stress = self.engine.get_stress()
+        tier = self.engine.get_stress_tier()
+        tier_labels = {"buon": " (buồn)", "tui": " (tủi)", "doi": " (dỗi)"}
+        stress_suffix = tier_labels.get(tier, "")
         try:
-            self.energy_label.configure(text=f"Năng lượng: {level:.1f}/100{tired_suffix}")
+            self.energy_label.configure(
+                text=f"Năng lượng: {level:.1f}/100{tired_suffix} | Stress: {stress:.1f}/100{stress_suffix}"
+            )
         except tk.TclError:
             pass
 

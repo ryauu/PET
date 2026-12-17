@@ -15,6 +15,8 @@ _TEACH_RULE_RE = re.compile(r"^nếu\s+.+?\s+thì\s+.+$", re.IGNORECASE)
 _TRAILING_PUNCT_RE = re.compile(r"[\s.!?…]+$")
 _EDGE_PUNCT_RE = re.compile(r"^[\W_]+|[\W_]+$", flags=re.UNICODE)
 _CAUSAL_HEAD_WORDS = {"vì", "do", "tại"}
+_PET_SUBJECT_PRONOUNS = {"mày", "con", "bạn", "cậu", "em", "nhóc", "bé"}
+_PERSON_CLASSIFIER_HEADS = {"đứa", "thằng", "đồ", "kẻ", "tên", "người"}
 
 
 def classify(text: str) -> tuple[str, object]:
@@ -94,13 +96,15 @@ def classify(text: str) -> tuple[str, object]:
     if ask_target is not None:
         return ("ask_instances", ask_target)
 
-    # 7. teach_meaning: "A là B" (never learn questions ending with '?' or causal vì/do/tại)
+    # 7. teach_meaning: "A là B" (never learn questions ending with '?', causal vì/do/tại, or pet insults)
     if not cleaned.endswith("?"):
         teach_pair = text_norm.parse_teach(cleaned)
         if teach_pair is not None:
+            lhs_norm = text_norm.normalize_text(teach_pair[0])
             rhs_tokens = text_norm.normalize_text(teach_pair[1]).split()
             first_word = _EDGE_PUNCT_RE.sub("", rhs_tokens[0]) if rhs_tokens else ""
-            if first_word not in _CAUSAL_HEAD_WORDS:
+            is_pet_label = lhs_norm in _PET_SUBJECT_PRONOUNS and first_word in _PERSON_CLASSIFIER_HEADS
+            if first_word not in _CAUSAL_HEAD_WORDS and not is_pet_label:
                 return ("teach_meaning", teach_pair)
 
     # 8. chat: fallback

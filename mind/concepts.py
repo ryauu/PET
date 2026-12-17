@@ -5,6 +5,7 @@ from __future__ import annotations
 import sqlite3
 
 from core import text_norm
+from mind import vitality
 from storage import queries
 
 
@@ -23,6 +24,11 @@ def teach(conn: sqlite3.Connection, a_text: str, b_text: str) -> dict[str, objec
     src_id = queries.upsert_concept(conn, a_key, a_display)
     dst_id = queries.upsert_concept(conn, b_key, b_display)
     queries.upsert_link(conn, src_id, dst_id, relation="is_a")
+
+    if b_key in vitality.NEGATIVE_VALENCE_KEYS:
+        queries.set_concept_valence(conn, src_id, vitality.VALENCE_NEGATIVE)
+    elif b_key in vitality.POSITIVE_VALENCE_KEYS:
+        queries.set_concept_valence(conn, src_id, vitality.VALENCE_POSITIVE)
 
     return {
         "src_id": src_id,
@@ -70,13 +76,20 @@ def ask_instances(
 
 
 def forget(conn: sqlite3.Connection, a_text: str) -> int:
-    """Delete outgoing is_a links learned for concept a_text (accent-insensitive)."""
+    """Delete outgoing is_a links and clear valence learned for concept a_text."""
     key = text_norm.make_key(a_text)
     if not key:
         return 0
 
-    concept_id = queries.get_concept_id(conn, key)
-    if concept_id is None:
+    row = queries.get_concept_by_key(conn, key)
+    if row is None:
         return 0
 
-    return queries.delete_links_from_concept(conn, concept_id, relation="is_a")
+    concept_id = int(row["id"])
+    had_valence = abs(float(row["valence"])) > 0.0
+    removed = queries.delete_links_from_concept(conn, concept_id, relation="is_a")
+    if had_valence:
+        queries.set_concept_valence(conn, concept_id, 0.0)
+    if removed > 0:
+        return removed
+    return 1 if had_valence else 0

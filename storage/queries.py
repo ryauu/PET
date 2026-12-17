@@ -698,3 +698,74 @@ def update_study_energy(
             """,
             (level, tired, updated_ts),
         )
+
+
+def set_concept_valence(
+    conn: sqlite3.Connection,
+    concept_id: int,
+    valence: float,
+) -> None:
+    """Set concepts.valence for concept_id."""
+    with conn:
+        conn.execute(
+            """
+            UPDATE concepts
+            SET valence = ?,
+                updated_at = datetime('now')
+            WHERE id = ?
+            """,
+            (valence, concept_id),
+        )
+
+
+def get_valenced_concepts(conn: sqlite3.Connection) -> list[tuple[str, str, float]]:
+    """Return [(key, display, valence), ...] for concepts with non-zero valence, longest first."""
+    rows = conn.execute(
+        """
+        SELECT key, display, valence
+        FROM concepts
+        WHERE valence <> 0.0
+        ORDER BY LENGTH(display) DESC, key ASC
+        """
+    ).fetchall()
+    return [(str(r["key"]), str(r["display"]), float(r["valence"])) for r in rows]
+
+
+def get_stress_row(conn: sqlite3.Connection) -> sqlite3.Row | None:
+    """Return the single pet_stress row (id=1), or None if not initialized."""
+    return conn.execute("SELECT * FROM pet_stress WHERE id = 1").fetchone()
+
+
+def init_stress_if_missing(
+    conn: sqlite3.Connection,
+    level: float,
+    updated_ts: float,
+) -> sqlite3.Row:
+    """Insert pet_stress row (id=1) once if missing and return it."""
+    with conn:
+        conn.execute(
+            """
+            INSERT OR IGNORE INTO pet_stress (id, level, updated_ts)
+            VALUES (1, ?, ?)
+            """,
+            (level, updated_ts),
+        )
+    return get_stress_row(conn)
+
+
+def update_stress(
+    conn: sqlite3.Connection,
+    level: float,
+    updated_ts: float,
+) -> None:
+    """Update pet_stress level and updated_ts for id=1."""
+    with conn:
+        conn.execute(
+            """
+            UPDATE pet_stress
+            SET level = ?,
+                updated_ts = ?
+            WHERE id = 1
+            """,
+            (level, updated_ts),
+        )
