@@ -1,0 +1,21 @@
+# Quyết định thiết kế
+
+## Hướng sản phẩm
+- Pet là một đứa trẻ được nuôi/dạy; cảm xúc ĐA DẠNG (dương và âm).
+- Cảm xúc hiển thị bằng BIỂU CẢM CỦA HÌNH PET (slice 4), không phải chữ trên UI. Nhãn chữ chỉ hiện khi bật cờ debug.
+- Chán/cô đơn (lâu không tương tác): bỏ khỏi slice 3b, để slice 4.
+- Muốn có: nhật ký tính cách/thói quen (3b.3), pet ốm + thuốc (junk file cho ăn từ desktop), giải trí chung có thể gây nghiện (chưa xếp slice). Ý phụ chưa chốt: dạy pet chơi Anime Adventures (Roblox).
+
+## Stress, khen và chửi
+- "mày giỏi quá" và khen + trợ từ nhấn (quá/thật/ghê/thế/vậy/dữ) thường là mỉa: TRUNG LẬP, không đổi stress. Chỉ khen rõ nghĩa mới giảm stress. Lý do: chặn trò chửi rồi khen mỉa để xóa stress.
+- Khen không xóa stress tức thì: giảm ngay một chút + "hiệu ứng dịu" kéo dài; mạnh hay yếu tùy khen so với tổn thương (hurt) gần đây; khen lặp giảm dần.
+- Hurt không phai đều: phai theo tỉ lệ về sàn = scar (vết sẹo). Sẹo có SÀN lành (scar_floor = 25% đỉnh sẹo), lành chậm bằng chăm sóc (khen đều, cách nhau >= 120s, khi phần đau trên sàn thấp) và rất chậm theo ngày. Chửi khi đang có chuỗi khen thì giật mình: tăng sẹo nhẹ, reset chuỗi. Sẹo làm pet nhạy cảm hơn (eff_sensitivity) và giảm khả năng tự lành. Hằng số xem `CONSTANTS.md` sau khi 3b.2.2 xong.
+- Câu vừa khen vừa chửi nhắm vào pet: ĐỀ XUẤT chửi thắng, khen trong cùng câu bị bỏ qua (CHƯA triển khai, chờ người dùng chốt).
+
+## Thứ tự slice còn lại
+`3b.2.2` (hurt/sẹo/dịu, schema v8) → `3b.2.3` (đề xuất: vá xung đột key ngu/ngủ) → `3b.4` (hàm cảm xúc thuần + bảng biểu cảm dạng dữ liệu `EMOTION_EXPRESSIONS`, không vẽ) → `3b.5` (cảm xúc dương dựa trên sự kiện: vui, tò mò, hãnh diện, phấn khích; đổi schema) → `3b.3` (nhật ký, lưu loại sự kiện + thời điểm UTC kèm ngày địa phương, không lưu nội dung chat) → `slice 4` (thân xác desktop).
+
+## Quy ước làm việc với người dùng
+- Trước khi code mỗi slice: đọc code, chạy test, gửi PLAN và CHỜ người dùng duyệt. Không tự đổi hằng số khi chưa được duyệt.
+- Xong thì commit + tag theo tên slice, KHÔNG push (người dùng push từ terminal của họ vì lỗi TLS ở môi trường agent).
+- Hằng số để MỘT chỗ (`mind/vitality.py`); test inject clock, không sleep thật; chỉ lưu số/thời điểm, không lưu nội dung chat.

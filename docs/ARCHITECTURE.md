@@ -139,7 +139,7 @@ Toàn bộ hằng số tuning (tên, giá trị, file, ý nghĩa) được tách
 2. **Dữ liệu chồng chéo trong schema:** tồn tại song song `vital_state` (thang `0..1`, bị `/chieu` sửa `energy`, `hunger`, `irritation` trong `mind/rules.py`) với `pet_study_energy` và `pet_stress` (thang `0..100` trong `mind/vitality.py`) — dễ gây nhầm lẫn nếu không tách rõ phạm vi.
 3. **Bảng & trường chưa khai thác:** bảng `memories` / `memories_fts` chỉ được test FTS ở `tests/test_slice1.py`, chưa có luồng sản phẩm nào ghi/đọc; hai chỉ số `memory` và `stubbornness` trong `pet_traits` mới chỉ lưu, chưa tác động hành vi.
 4. **Luồng `phrase_memory` bị rẽ nhánh một nửa:** `Engine` vẫn hỗ trợ dạy `dạy nói:` vào `phrase_memory`, nhưng nhánh `chat` không còn gọi `language.generate()` từ Slice 3a.3; hàm `language.correct()` giữ lại chỉ để phục vụ test cũ (`test_slice2.py`), và `language.find_unknown_word()` vẫn đọc `phrase_memory.context_key` làm từ đã biết.
-5. **Xung đột khóa khái niệm không dấu (`concepts.key` UNIQUE):** `ngu` và `ngủ` (hay `bò` và `bố`) có chung `make_key`. Hiện ai được dạy trước chiếm dòng `concepts` đó; nếu dạy `"ngủ là hành động"` trước thì dạy `"ngu là xúc phạm"` sau sẽ gán `valence = -1` lên cùng row mang `display = "ngủ"`, khiến `emotion.py` (so chặt theo `display` khi câu có dấu) không khớp được từ `"ngu"`.
+5. **Xung đột khóa khái niệm không dấu (`concepts.key` UNIQUE):** `ngu` và `ngủ` (hay `bò` và `bố`) có chung `make_key`. Hiện ai được dạy trước chiếm dòng `concepts` đó; nếu dạy `"ngủ là hành động"` trước thì dạy `"ngu là xúc phạm"` sau sẽ gán `valence = -1` lên cùng row mang `display = "ngủ"`, khiến `emotion.py` (so chặt theo `display` khi câu có dấu) không khớp được từ `"ngu"` *(dự kiến vá ở slice 3b.2.3)*.
 6. **Ngoại lệ chiều phụ thuộc `storage/db.py -> mind/vitality.py`:** `db.init_schema()` import lười `mind.vitality` để seed `pet_traits`/`pet_study_energy`/`pet_stress`, tạo phụ thuộc ngược từ tầng `storage` lên `mind` (dễ sinh import vòng nếu mở rộng thiếu cẩn thận).
 7. **Trùng lặp & phân tán hằng số:** từ đệm, từ phủ định, dấu câu được định nghĩa lặp lại ở nhiều nơi (`_TRAILING_FILLERS` trong `core/text_norm.py`, `_EDGE_PUNCT_RE` lặp ở 3 file, tập phủ định ở `mind/language.py` và `mind/emotion.py`, `IGNORED_WORDS` tự lặp giữa không dấu và có dấu); một phần hằng số nằm ngoài `mind/vitality.py` (như ngưỡng `will.py`, `rules.py`, `engine.py`, `language.py`).
 8. **`README.md` lỗi thời:** `README.md` vẫn ghi trạng thái ở `Lát 3a.5: cửa sổ chat Tkinter`.
@@ -148,8 +148,8 @@ Toàn bộ hằng số tuning (tên, giá trị, file, ý nghĩa) được tách
 
 ## 10. Câu hỏi còn mở
 
-1. Xác nhận triển khai plan **3b.2.2** đã gửi (với `HURT_DECAY_RATE = 0.25` và cách tính ngày sạch địa phương) để bắt đầu chuỗi `3b.2.2 -> 3b.4 -> 3b.5 -> 3b.3`.
-2. Có kế hoạch gộp hoặc loại bỏ `vital_state.energy`/`irritation` sau khi hoàn tất nhánh `vitality` (`pet_study_energy`, `pet_stress`), hoặc gắn chúng cho lớp khác không?
-3. Nếu người dùng dạy cả hai từ trùng key không dấu (ví dụ `"ngủ là nghỉ"` và `"ngu là xúc phạm"`), có nên tách bảng/khóa có dấu cho cảm xúc hoặc cho phép nhiều `display` trên một `key` không?
-4. Có giữ lâu dài `phrase_memory` / `dạy nói:` cho mục đích sinh câu sau này (hoặc `consolidation`), hay dự kiến dọn bớt ở slice sau?
-5. Khi một câu vừa có từ khen vừa có từ chửi nhắm vào pet (vd `"mày giỏi nhưng hơi ngu"`), ưu tiên xử lý thế nào (tính ròng, ưu tiên âm, hay đáp riêng)?
+1. Xác nhận triển khai plan **3b.2.2** đã gửi (với `HURT_DECAY_RATE = 0.25` và cách tính ngày sạch địa phương) để bắt đầu chuỗi `3b.2.2 -> 3b.2.3 -> 3b.4 -> 3b.5 -> 3b.3`.
+2. **Đã quyết (Q2):** giữ nguyên `vital_state` đến `slice 4`.
+3. Xung đột `concepts.key` cùng không dấu khác dấu (`ngu` vs `ngủ`): dự kiến vá ở `slice 3b.2.3` (cách tách/lưu nhiều `display` hoặc khóa có dấu chưa chốt chi tiết).
+4. **Đã quyết (Q4):** giữ nguyên `phrase_memory`.
+5. **Q5 — câu vừa khen vừa chửi nhắm vào pet:** đề xuất **chửi thắng** (khen trong cùng câu bị bỏ qua — CHƯA triển khai, chờ người dùng chốt).
