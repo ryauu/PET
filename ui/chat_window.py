@@ -11,6 +11,7 @@ from pathlib import Path
 from tkinter import scrolledtext
 
 from core.engine import CORRECTION_TTL_SECONDS, Engine, Reply
+from mind.vitality import UI_ENERGY_REFRESH_MS
 
 DEFAULT_ERROR_LOG = Path(__file__).resolve().parent.parent / "storage" / "error.log"
 
@@ -41,6 +42,7 @@ class ChatWindow:
         )
         self._closed = False
         self._timer_id: str | None = None
+        self._energy_timer_id: str | None = None
         self._teach_mode: str = "sai_wrong"
         self._teach_word: str | None = None
 
@@ -49,6 +51,17 @@ class ChatWindow:
         self.root.geometry("620x480")
         self.root.minsize(460, 360)
         self.root.protocol("WM_DELETE_WINDOW", self.close)
+
+        self.energy_label: tk.Label | None = None
+        if self.engine.debug:
+            self.energy_label = tk.Label(
+                self.root,
+                text="",
+                anchor="w",
+                font=("Segoe UI", 9),
+                padx=8,
+            )
+            self.energy_label.pack(fill=tk.X, padx=8, pady=(6, 0))
 
         # Chat history area
         self.history = scrolledtext.ScrolledText(
@@ -102,7 +115,31 @@ class ChatWindow:
         self.send_button.pack(side=tk.LEFT, padx=(6, 0))
 
         self._append_line("Con: Con chào bạn! Nhập tin nhắn hoặc 'thoát' để dừng.")
+        self._refresh_energy_label()
+        self._schedule_energy_refresh()
         self.entry.focus_set()
+
+    def _refresh_energy_label(self) -> None:
+        if self._closed or self.energy_label is None:
+            return
+        level = self.engine.get_study_energy()
+        tired_suffix = " (đang mệt)" if self.engine.is_tired() else ""
+        try:
+            self.energy_label.configure(text=f"Năng lượng: {level:.1f}/100{tired_suffix}")
+        except tk.TclError:
+            pass
+
+    def _on_energy_tick(self) -> None:
+        self._energy_timer_id = None
+        if self._closed:
+            return
+        self._refresh_energy_label()
+        self._schedule_energy_refresh()
+
+    def _schedule_energy_refresh(self) -> None:
+        if self._closed or self.energy_label is None:
+            return
+        self._energy_timer_id = self.root.after(UI_ENERGY_REFRESH_MS, self._on_energy_tick)
 
     def _append_line(self, line: str) -> None:
         self.history.configure(state=tk.NORMAL)
@@ -234,6 +271,7 @@ class ChatWindow:
             return
 
         self._show_context_actions(reply)
+        self._refresh_energy_label()
         self._restore_focus()
 
     def _on_send(self, _event: tk.Event[tk.Misc] | None = None) -> None:
@@ -254,12 +292,21 @@ class ChatWindow:
         else:
             self._dispatch(f"/sai {content}", display_text=f"[Sai rồi] {content}")
 
+    def _cancel_energy_timer(self) -> None:
+        if self._energy_timer_id is not None:
+            try:
+                self.root.after_cancel(self._energy_timer_id)
+            except tk.TclError:
+                pass
+            self._energy_timer_id = None
+
     def close(self) -> None:
         """Close the window and invoke on_close callback once."""
         if self._closed:
             return
         self._closed = True
         self._cancel_timer()
+        self._cancel_energy_timer()
         if self.on_close is not None:
             self.on_close()
         try:

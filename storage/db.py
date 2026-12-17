@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import datetime
 import json
+import random
 import re
 import sqlite3
+import time
+from collections.abc import Callable
 from pathlib import Path
 
 PROJECT_DIR = Path(__file__).resolve().parent.parent
@@ -142,6 +145,8 @@ def _list_migrations() -> list[tuple[int, Path]]:
 def init_schema(
     conn: sqlite3.Connection,
     backup_dir: Path | str | None = None,
+    wall_clock: Callable[[], float] | None = None,
+    rng: random.Random | None = None,
 ) -> int:
     """Initialize schema, run pending migrations (backing up existing DBs first), and return version."""
     version = get_schema_version(conn)
@@ -177,4 +182,11 @@ def init_schema(
         conn.execute("INSERT OR IGNORE INTO vital_state (id) VALUES (1)")
 
     final_version = get_schema_version(conn)
-    return final_version if final_version is not None else 1
+    resolved_version = final_version if final_version is not None else 1
+    if resolved_version >= 6:
+        from mind import vitality
+
+        now_ts = time.time() if wall_clock is None else float(wall_clock())
+        vitality.ensure_initialized(conn, now_ts=now_ts, rng=rng)
+
+    return resolved_version

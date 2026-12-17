@@ -32,13 +32,24 @@ def main(argv: list[str] | None = None) -> None:
         default=None,
         help="Đường dẫn tới file SQLite DB (mặc định đọc từ config.json)",
     )
+    parser.add_argument(
+        "--debug",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="Bật/tắt chế độ hiển thị số liệu debug (mặc định đọc từ config.json)",
+    )
     args = parser.parse_args(argv)
+    debug = db.get_debug_flag() if args.debug is None else args.debug
 
     conn = db.connect(args.db)
     try:
         db.init_schema(conn)
-        engine = Engine(conn)
+        engine = Engine(conn, debug=debug)
         print("my_pet sẵn sàng. Nhập 'thoát' để dừng.")
+        if engine.debug:
+            level = engine.get_study_energy()
+            tired_suffix = " (đang mệt)" if engine.is_tired() else ""
+            print(f"[năng lượng: {level:.1f}/100{tired_suffix}]")
         while True:
             try:
                 line = input("> ")
@@ -49,6 +60,10 @@ def main(argv: list[str] | None = None) -> None:
             reply = engine.handle(line)
             if reply.text:
                 print(reply.text)
+            if engine.debug and not reply.exit:
+                level = engine.get_study_energy()
+                tired_suffix = " (đang mệt)" if engine.is_tired() else ""
+                print(f"[năng lượng: {level:.1f}/100{tired_suffix}]")
             if reply.exit:
                 break
     finally:

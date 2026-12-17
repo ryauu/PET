@@ -631,3 +631,70 @@ def get_all_learned_sentence_keys(conn: sqlite3.Connection) -> set[str]:
     keys = {str(r["input_key"]) for r in reply_rows}
     keys.update(str(r["context_key"]) for r in phrase_rows)
     return keys
+
+
+def get_pet_traits(conn: sqlite3.Connection) -> sqlite3.Row | None:
+    """Return the single innate traits row (id=1), or None if not initialized."""
+    return conn.execute("SELECT * FROM pet_traits WHERE id = 1").fetchone()
+
+
+def init_pet_traits_if_missing(
+    conn: sqlite3.Connection,
+    memory: float,
+    focus: float,
+    stubbornness: float,
+    sensitivity: float,
+) -> sqlite3.Row:
+    """Insert innate traits row (id=1) once if missing and return it."""
+    with conn:
+        conn.execute(
+            """
+            INSERT OR IGNORE INTO pet_traits (id, memory, focus, stubbornness, sensitivity)
+            VALUES (1, ?, ?, ?, ?)
+            """,
+            (memory, focus, stubbornness, sensitivity),
+        )
+    return get_pet_traits(conn)
+
+
+def get_study_energy_row(conn: sqlite3.Connection) -> sqlite3.Row | None:
+    """Return the single study energy row (id=1), or None if not initialized."""
+    return conn.execute("SELECT * FROM pet_study_energy WHERE id = 1").fetchone()
+
+
+def init_study_energy_if_missing(
+    conn: sqlite3.Connection,
+    level: float,
+    tired: int,
+    updated_ts: float,
+) -> sqlite3.Row:
+    """Insert study energy row (id=1) once if missing and return it."""
+    with conn:
+        conn.execute(
+            """
+            INSERT OR IGNORE INTO pet_study_energy (id, level, tired, updated_ts)
+            VALUES (1, ?, ?, ?)
+            """,
+            (level, tired, updated_ts),
+        )
+    return get_study_energy_row(conn)
+
+
+def update_study_energy(
+    conn: sqlite3.Connection,
+    level: float,
+    tired: int,
+    updated_ts: float,
+) -> None:
+    """Update study energy level, tired flag, and updated_ts for id=1."""
+    with conn:
+        conn.execute(
+            """
+            UPDATE pet_study_energy
+            SET level = ?,
+                tired = ?,
+                updated_ts = ?
+            WHERE id = 1
+            """,
+            (level, tired, updated_ts),
+        )

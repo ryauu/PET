@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from core import router, text_norm
-from mind import concepts, language, rules, will
+from mind import concepts, language, rules, vitality, will
 from storage import db
 
 CORRECTION_TTL_SECONDS = 60.0
@@ -56,15 +56,29 @@ class Engine:
         clock: Callable[[], float] = time.monotonic,
         backup_dir: Path | str | None = None,
         debug: bool = True,
+        wall_clock: Callable[[], float] = time.time,
     ) -> None:
         self.conn = conn
         self.clock = clock
         self.backup_dir = backup_dir
         self.debug = debug
+        self.wall_clock = wall_clock
         self.last_turn_context: tuple[list[tuple[str, str]], float, str | None, str] | None = None
         self.current_situation: str | None = None
         self.last_command_context: tuple[int, str, str, str, float] | None = None
         self.asked_words: dict[str, float] = {}
+
+    def get_study_energy(self) -> float:
+        """Return current study energy in [0.0, 100.0] after time-based recovery."""
+        return vitality.get_study_energy(self.conn, self.wall_clock())
+
+    def is_tired(self) -> bool:
+        """Return True if pet is currently tired (with hysteresis)."""
+        return vitality.is_tired(self.conn, self.wall_clock())
+
+    def get_traits(self) -> dict[str, float]:
+        """Return pet's innate traits."""
+        return vitality.get_traits(self.conn)
 
     def handle(self, text: str) -> Reply:
         """Process one input line and return a Reply."""
@@ -81,11 +95,14 @@ class Engine:
                 return Reply(f"Đã sao lưu tại: {backup_path}")
 
         if kind == "teach_meaning":
+            if vitality.is_tired(self.conn, self.wall_clock()):
+                return Reply(vitality.TIRED_REPLY_TEXT)
             a_text, b_text = payload
             try:
                 result = concepts.teach(self.conn, a_text, b_text)
             except ValueError as exc:
                 return Reply(f"Không thể nhớ: {exc}")
+            vitality.spend_study_energy(self.conn, self.wall_clock())
             return Reply(f"Đã nhớ: {result['a_display']} là {result['b_display']}")
 
         if kind == "ask_know":
@@ -118,15 +135,22 @@ class Engine:
             return Reply(f"Đã quên các liên kết của {target_a}.")
 
         if kind == "teach_phrase":
+            if vitality.is_tired(self.conn, self.wall_clock()):
+                return Reply(vitality.TIRED_REPLY_TEXT)
             phrase_text = str(payload)
-            language.learn_sentence(self.conn, phrase_text, weight=1)
+            pairs = language.learn_sentence(self.conn, phrase_text, weight=1)
+            if pairs:
+                vitality.spend_study_energy(self.conn, self.wall_clock())
             return Reply(f"Đã học câu: {phrase_text}")
 
         if kind == "teach_rule":
+            if vitality.is_tired(self.conn, self.wall_clock()):
+                return Reply(vitality.TIRED_REPLY_TEXT)
             try:
                 rule = rules.teach_rule(self.conn, str(payload))
             except ValueError as exc:
                 return Reply(f"Không thể học luật: {exc}")
+            vitality.spend_study_energy(self.conn, self.wall_clock())
             sev = rules.severity_label(float(rule["severity"]))
             reason = f" vì {rule['because_text']}" if rule["because_text"] else ""
             return Reply(
@@ -221,21 +245,22 @@ class Engine:
 
             now = self.clock()
             self.last_turn_context = ([], now, None, input_key)
-            expired_keys = [
-                k for k, ts in self.asked_words.items() if (now - ts) >= ASK_WORD_COOLDOWN_SECONDS
-            ]
-            for k in expired_keys:
-                del self.asked_words[k]
+            if not vitality.is_tired(self.conn, self.wall_clock()):
+                expired_keys = [
+                    k for k, ts in self.asked_words.items() if (now - ts) >= ASK_WORD_COOLDOWN_SECONDS
+                ]
+                for k in expired_keys:
+                    del self.asked_words[k]
 
-            unknown_word = language.find_unknown_word(
-                self.conn,
-                str(payload),
-                skip_keys=set(self.asked_words.keys()),
-            )
-            if unknown_word is not None:
-                self.asked_words[text_norm.make_key(unknown_word)] = now
-                cap = unknown_word[0].upper() + unknown_word[1:]
-                return Reply(f"{cap} là gì ạ?", kind="ask_word", data=unknown_word)
+                unknown_word = language.find_unknown_word(
+                    self.conn,
+                    str(payload),
+                    skip_keys=set(self.asked_words.keys()),
+                )
+                if unknown_word is not None:
+                    self.asked_words[text_norm.make_key(unknown_word)] = now
+                    cap = unknown_word[0].upper() + unknown_word[1:]
+                    return Reply(f"{cap} là gì ạ?", kind="ask_word", data=unknown_word)
 
             return Reply(
                 "Con chưa biết trả lời câu này, dạy con bằng /sai <câu>",
@@ -251,14 +276,18 @@ class Engine:
                 self.last_turn_context = None
                 return Reply("Con không nhớ vừa nói gì.")
 
-            self.last_turn_context = None
             if kind == "correct_wrong":
                 right_text = str(payload)
+                if spoken_text is None and vitality.is_tired(self.conn, self.wall_clock()):
+                    return Reply(vitality.TIRED_REPLY_TEXT)
+                self.last_turn_context = None
                 language.correct_for_input(self.conn, input_key, spoken_text, right_text)
                 if spoken_text is None:
+                    vitality.spend_study_energy(self.conn, self.wall_clock())
                     return Reply("Dạ, con nhớ rồi.")
                 return Reply("Đã sửa! Con sẽ không nói câu kia nữa.")
 
+            self.last_turn_context = None
             if spoken_text is None:
                 return Reply("Con không nhớ vừa nói gì.")
             language.reinforce_for_input(self.conn, input_key, spoken_text, used_pairs)
