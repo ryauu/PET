@@ -1,0 +1,76 @@
+# Bảng hằng số cấu hình ProjectPet (`my_pet`)
+
+Tài liệu liệt kê toàn bộ các hằng số điều chỉnh và tham số mặc định có trong code tại thời điểm commit `0a00bda` (`slice-3b.2.1`).
+
+## 1. Chỉ số bẩm sinh, năng lượng học, cảm xúc và stress (`mind/vitality.py`)
+
+| Hằng số | Giá trị | Ý nghĩa |
+|---|---|---|
+| `TRAIT_MIN` | `55.0` | Ngưỡng dưới khi random 4 chỉ số bẩm sinh |
+| `TRAIT_MAX` | `90.0` | Ngưỡng trên khi random 4 chỉ số bẩm sinh |
+| `ENERGY_MIN` | `0.0` | Sàn năng lượng học |
+| `ENERGY_MAX` | `100.0` | Trần năng lượng học |
+| `ENERGY_INITIAL` | `100.0` | Năng lượng học khởi tạo |
+| `TEACH_BASE_COST` | `10.0` | Chi phí năng lượng gốc mỗi lượt dạy thành công |
+| `FOCUS_COST_REDUCTION` | `0.5` | Hệ số giảm chi phí tối đa theo `focus / 100` |
+| `TEACH_MIN_COST` | `2.0` | Chi phí tối thiểu mỗi lượt dạy |
+| `ENERGY_REGEN_PER_MINUTE` | `2.0` | Tốc độ tự hồi năng lượng mỗi phút |
+| `ENERGY_REGEN_PER_SEC` | `2.0 / 60.0` | Tốc độ tự hồi năng lượng mỗi giây |
+| `TIRED_ENTER_THRESHOLD` | `20.0` | Ngưỡng năng lượng vào trạng thái mệt (`< 20`) |
+| `TIRED_EXIT_THRESHOLD` | `50.0` | Ngưỡng năng lượng thoát trạng thái mệt (`>= 50`) |
+| `UI_ENERGY_REFRESH_MS` | `5000` | Chu kỳ `root.after()` cập nhật nhãn trạng thái UI (ms) |
+| `TIRED_REPLY_TEXT` | `"Con mệt rồi, cho con nghỉ một chút rồi dạy tiếp nha."` | Câu từ chối khi bị mệt |
+| `VALENCE_NEGATIVE` | `-1.0` | Giá trị `concepts.valence` khi dạy là từ xúc phạm |
+| `VALENCE_POSITIVE` | `1.0` | Giá trị `concepts.valence` khi dạy là từ khen |
+| `NEGATIVE_VALENCE_KEYS` | `{"xuc pham", "tu xuc pham", "loi xuc pham"}` | Nhãn B kích hoạt valence âm khi dạy `"A là B"` |
+| `POSITIVE_VALENCE_KEYS` | `{"khen", "tu khen", "loi khen", "khen ngoi"}` | Nhãn B kích hoạt valence dương khi dạy `"A là B"` |
+| `STRESS_MIN` | `0.0` | Sàn stress |
+| `STRESS_MAX` | `100.0` | Trần stress |
+| `STRESS_INITIAL` | `0.0` | Stress khởi tạo |
+| `STRESS_BASE_INCREASE` | `15.0` | Độ tăng stress gốc cho 1 lần bị chửi (chưa nhân `sensitivity/50`) |
+| `STRESS_BASE_DECREASE` | `15.0` | Độ giảm stress gốc cho 1 lần khen rõ nghĩa |
+| `STRESS_SENSITIVITY_BASE` | `50.0` | Mẫu số chuẩn hóa chỉ số `sensitivity` |
+| `STRESS_DECAY_PER_MINUTE` | `2.0` | Tốc độ tự giảm stress mỗi phút |
+| `STRESS_DECAY_PER_SEC` | `2.0 / 60.0` | Tốc độ tự giảm stress mỗi giây |
+| `STRESS_SAD_THRESHOLD` | `20.0` | Mốc stress vào mức `buon` (`20 <= stress < 50`) |
+| `STRESS_HURT_THRESHOLD` | `50.0` | Mốc stress vào mức `tui` (`50 <= stress < 80`) |
+| `STRESS_SULK_THRESHOLD` | `80.0` | Mốc stress vào mức `doi` (`stress >= 80`) |
+| `STRESS_REPLIES` | 3 mẫu/mức (`buon`, `tui`, `doi`) | Câu phản hồi mặc định theo 3 mức stress |
+| `HAPPY_REPLIES` | 3 mẫu câu vui | Câu phản hồi mặc định khi nhận lời khen rõ nghĩa |
+| `SULK_IDLE_REPLIES` | 2 mẫu câu dỗi | Câu phản hồi khi đang `doi` nhận chat trung tính chưa dạy |
+| `AMBIGUOUS_PRAISE_PARTICLES` | `{"quá", "thật", "ghê", "thế", "vậy", "dữ"}` | Trợ từ sau từ khen khiến lời khen bị coi là mơ hồ/trung lập |
+| `AMBIGUOUS_PRAISE_PARTICLE_KEYS` | `{"qua", "that", "ghe", "the", "vay", "du"}` | Bản không dấu của `AMBIGUOUS_PRAISE_PARTICLES` |
+
+## 2. Luật, ý chí và phản ứng (`mind/rules.py`, `mind/will.py`)
+
+| Hằng số / Ngưỡng | Giá trị | File | Ý nghĩa |
+|---|---|---|---|
+| `SEVERITY_MAP` | `{"nhe": 0.5, "vua": 1.0, "nang": 1.5}` | `mind/rules.py` | Ánh xạ mức độ luật |
+| `INITIAL_INTERNALIZED` | `0.2` | `mind/rules.py` | Độ thấm luật ban đầu khi dạy mới |
+| `KEEP_DELTA` | `0.15` | `mind/rules.py` | Độ tăng `internalized` mỗi lần `/giu` |
+| `KEEP_RUN_FOR_HEAL` | `3` | `mind/rules.py` | Số lần `/giu` liên tiếp để giảm `break_streak` đi 1 |
+| `BREAK_PENALTIES` | `(0.05, 0.2, 0.35, 0.5)` | `mind/rules.py` | Phạt cơ sở theo `min(break_streak, 4) - 1`, nhân `severity` |
+| Ngưỡng `decide_action` | `refuse >= 0.6`, `negotiate >= 0.2`, còn lại `obey` | `mind/will.py` | Quyết định từ `strength = internalized * kept/(kept+broken)`; tổng 0 → `ask_why` |
+
+## 3. Ngôn ngữ, phân tích cảm xúc và điều phối (`core/`, `mind/`)
+
+| Hằng số / Tham số | Giá trị | File | Ý nghĩa |
+|---|---|---|---|
+| `CORRECTION_TTL_SECONDS` | `60.0` | `core/engine.py` | Hạn hiệu lực (giây, `clock`) cho `/sai`, `/dung`, `/giu`, `/chieu` và ẩn nút UI |
+| `ASK_WORD_COOLDOWN_SECONDS` | `600.0` | `core/engine.py` | Thời gian chờ (10 phút) trước khi hỏi lại 1 từ lạ chưa được dạy |
+| `FUZZY_OVERLAP_THRESHOLD` | `0.6` | `mind/language.py` | Ngưỡng Jaccard tối thiểu khớp câu gần đúng (yêu cầu `>= 2` từ) |
+| `BOS`, `EOS` | `"<s>"`, `"</s>"` | `mind/language.py` | Token đầu và cuối câu cho n-gram |
+| `IGNORED_WORDS` | `frozenset` 79 từ chức năng/đại từ/từ đệm | `mind/language.py` | Bỏ qua khi dò từ lạ trong `find_unknown_word` |
+| `_NEGATION_ALIASES`, `_NEGATION_KEYS` | `{"ko","k","hong","hông"}` → `"khong"`; `{"khong","chua","chang"}` | `mind/language.py` | Chuẩn hóa khóa input & chặn khớp gần đúng trái phủ định |
+| `generate` limits | `max_tokens=15`, `max_steps=200`, context `1..3` | `mind/language.py` | Giới hạn sinh câu n-gram quay lui (hiện không gọi trong `Engine`) |
+| Cửa sổ phủ định & từ loại | 3 token cùng mệnh đề (không `"đừng"`); `_ANIMAL_NOUNS_ACC`; `_ACCENTLESS_REQUIRED_SUFFIXES = {"the","qua","vay"}` | `mind/emotion.py` | Lọc phủ định, loại từ con vật, chủ ngữ không phải pet và fallback không dấu |
+| `_CAUSAL_HEAD_WORDS`, `_PET_SUBJECT_PRONOUNS`, `_PERSON_CLASSIFIER_HEADS` | `{"vì","do","tại"}`; `{"mày","con","bạn","cậu","em","nhóc","bé"}`; `{"đứa","thằng","đồ","kẻ","tên","người"}` | `core/router.py` | Ngăn dạy nhầm câu nguyên nhân hoặc câu chửi `"A là B"` |
+| `_TRAILING_FILLERS` | `{"đi", "thôi", "nha", "nhé", "nào", "ạ"}` | `core/text_norm.py` | Từ đệm cắt ở cuối trong `/bao`, `make_input_key`, `parse_ask_know` |
+
+## 4. Lưu trữ và cấu hình (`storage/`, `config.json`)
+
+| Tham số | Giá trị | File | Ý nghĩa |
+|---|---|---|---|
+| `db_path`, `debug` | `"storage/mind.db"`, `true` | `config.json` | Đường dẫn DB mặc định & cờ hiển thị debug |
+| SQLite PRAGMAs | `WAL`, `foreign_keys=ON`, `synchronous=NORMAL`, `cache_size=-4000` | `storage/db.py` | Cấu hình kết nối mỗi lần `db.connect()` |
+| `ALLOWED_RELATIONS`, `max_depth`, `confidence` step | `('is_a','causes','opposite_of','part_of')`, `5`, `+0.1` (trần `1.0`) | `storage/queries.py` | Quan hệ đồ thị khái niệm, độ sâu CTE tối đa, tăng độ tin cậy |
