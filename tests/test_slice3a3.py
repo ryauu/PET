@@ -83,9 +83,9 @@ class TestSlice3a3(unittest.TestCase):
             self.engine.handle("chào").text,
             "Con chưa biết trả lời câu này, dạy con bằng /sai <câu>",
         )
-        # Low overlap (1/3 = 0.33 < 0.6) -> fallback
+        # Low overlap (2/5 = 0.4 < 0.6) -> fallback (uses already-known word 'khỏe')
         self.assertEqual(
-            self.engine.handle("con mèo").text,
+            self.engine.handle("con khỏe").text,
             "Con chưa biết trả lời câu này, dạy con bằng /sai <câu>",
         )
 

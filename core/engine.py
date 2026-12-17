@@ -13,6 +13,7 @@ from mind import concepts, language, rules, will
 from storage import db
 
 CORRECTION_TTL_SECONDS = 60.0
+ASK_WORD_COOLDOWN_SECONDS = 600.0
 
 
 def _format_knowledge_chain(
@@ -43,6 +44,7 @@ class Reply:
     text: str
     exit: bool = False
     kind: str = "info"
+    data: str | None = None
 
 
 class Engine:
@@ -60,6 +62,7 @@ class Engine:
         self.last_turn_context: tuple[list[tuple[str, str]], float, str | None, str] | None = None
         self.current_situation: str | None = None
         self.last_command_context: tuple[int, str, str, str, float] | None = None
+        self.asked_words: dict[str, float] = {}
 
     def handle(self, text: str) -> Reply:
         """Process one input line and return a Reply."""
@@ -209,7 +212,25 @@ class Engine:
             if reply_text is not None:
                 self.last_turn_context = (used_pairs, self.clock(), reply_text, input_key)
                 return Reply(reply_text, kind="chat_reply")
-            self.last_turn_context = ([], self.clock(), None, input_key)
+
+            now = self.clock()
+            self.last_turn_context = ([], now, None, input_key)
+            expired_keys = [
+                k for k, ts in self.asked_words.items() if (now - ts) >= ASK_WORD_COOLDOWN_SECONDS
+            ]
+            for k in expired_keys:
+                del self.asked_words[k]
+
+            unknown_word = language.find_unknown_word(
+                self.conn,
+                str(payload),
+                skip_keys=set(self.asked_words.keys()),
+            )
+            if unknown_word is not None:
+                self.asked_words[text_norm.make_key(unknown_word)] = now
+                cap = unknown_word[0].upper() + unknown_word[1:]
+                return Reply(f"{cap} là gì ạ?", kind="ask_word", data=unknown_word)
+
             return Reply(
                 "Con chưa biết trả lời câu này, dạy con bằng /sai <câu>",
                 kind="chat_unknown",

@@ -6,7 +6,7 @@ import tkinter as tk
 from collections.abc import Callable
 from tkinter import scrolledtext
 
-from core.engine import CORRECTION_TTL_SECONDS, Engine
+from core.engine import CORRECTION_TTL_SECONDS, Engine, Reply
 
 
 class ChatWindow:
@@ -21,6 +21,8 @@ class ChatWindow:
         self.on_close = on_close
         self._closed = False
         self._timer_id: str | None = None
+        self._teach_mode: str = "sai"
+        self._teach_word: str | None = None
 
         self.root = tk.Tk()
         self.root.title("my_pet")
@@ -97,6 +99,8 @@ class ChatWindow:
             self._timer_id = None
 
     def _hide_teach_box(self) -> None:
+        self._teach_mode = "sai"
+        self._teach_word = None
         self.teach_entry.delete(0, tk.END)
         self.teach_frame.pack_forget()
 
@@ -107,16 +111,24 @@ class ChatWindow:
             child.destroy()
         self.context_frame.pack_forget()
 
-    def _show_teach_box(self) -> None:
+    def _show_teach_box(
+        self,
+        label_text: str = "Câu đúng:",
+        mode: str = "sai",
+        word: str | None = None,
+    ) -> None:
+        self._teach_mode = mode
+        self._teach_word = word
+        self.teach_label.configure(text=label_text)
         if not self.teach_frame.winfo_ismapped():
             self.teach_frame.pack(fill=tk.X, padx=8, pady=(0, 4), before=self.input_frame)
         self.teach_entry.delete(0, tk.END)
         self.teach_entry.focus_set()
 
-    def _show_context_actions(self, reply_kind: str) -> None:
+    def _show_context_actions(self, reply: Reply) -> None:
         self._clear_context_actions()
 
-        if reply_kind == "chat_reply":
+        if reply.kind == "chat_reply":
             tk.Button(
                 self.context_frame,
                 text="Đúng",
@@ -125,15 +137,22 @@ class ChatWindow:
             tk.Button(
                 self.context_frame,
                 text="Sai rồi",
-                command=self._show_teach_box,
+                command=lambda: self._show_teach_box("Câu đúng:", mode="sai"),
             ).pack(side=tk.LEFT)
-        elif reply_kind == "chat_unknown":
+        elif reply.kind == "chat_unknown":
             tk.Button(
                 self.context_frame,
                 text="Dạy con",
-                command=self._show_teach_box,
+                command=lambda: self._show_teach_box("Dạy con:", mode="sai"),
             ).pack(side=tk.LEFT)
-        elif reply_kind == "rule_reaction":
+        elif reply.kind == "ask_word" and reply.data:
+            word = reply.data
+            tk.Button(
+                self.context_frame,
+                text="Dạy con",
+                command=lambda w=word: self._show_teach_box(f"{w} là:", mode="word", word=w),
+            ).pack(side=tk.LEFT)
+        elif reply.kind == "rule_reaction":
             tk.Button(
                 self.context_frame,
                 text="Giữ luật",
@@ -151,13 +170,14 @@ class ChatWindow:
         delay_ms = int(CORRECTION_TTL_SECONDS * 1000)
         self._timer_id = self.root.after(delay_ms, self._clear_context_actions)
 
-    def _dispatch(self, text: str) -> None:
-        cleaned = text.strip()
+    def _dispatch(self, command: str, display_text: str | None = None) -> None:
+        cleaned = command.strip()
         if not cleaned:
             return
 
+        shown = display_text.strip() if display_text is not None else cleaned
         self._clear_context_actions()
-        self._append_line(f"Bạn: {cleaned}")
+        self._append_line(f"Bạn: {shown}")
 
         reply = self.engine.handle(cleaned)
         if reply.text:
@@ -167,7 +187,7 @@ class ChatWindow:
             self.close()
             return
 
-        self._show_context_actions(reply.kind)
+        self._show_context_actions(reply)
 
     def _on_send(self, _event: tk.Event[tk.Misc] | None = None) -> None:
         text = self.entry.get()
@@ -175,10 +195,14 @@ class ChatWindow:
         self._dispatch(text)
 
     def _on_teach_submit(self, _event: tk.Event[tk.Misc] | None = None) -> None:
-        right_text = self.teach_entry.get().strip()
-        if not right_text:
+        content = self.teach_entry.get().strip()
+        if not content:
             return
-        self._dispatch(f"/sai {right_text}")
+        if self._teach_mode == "word" and self._teach_word:
+            word = self._teach_word
+            self._dispatch(f"{word} là {content}", display_text=f"[Dạy con] {word} là {content}")
+        else:
+            self._dispatch(f"/sai {content}")
         self.entry.focus_set()
 
     def close(self) -> None:

@@ -616,3 +616,18 @@ def get_active_reply_links(conn: sqlite3.Connection) -> list[tuple[str, str, int
         """
     ).fetchall()
     return [(str(r["input_key"]), str(r["sentence"]), int(r["score"])) for r in rows]
+
+
+def get_all_concept_keys(conn: sqlite3.Connection) -> set[str]:
+    """Return all normalized concept keys stored in concepts."""
+    rows = conn.execute("SELECT key FROM concepts").fetchall()
+    return {str(r["key"]) for r in rows}
+
+
+def get_all_learned_sentence_keys(conn: sqlite3.Connection) -> set[str]:
+    """Return all input_key and context_key strings from reply_links and phrase_memory."""
+    reply_rows = conn.execute("SELECT DISTINCT input_key FROM reply_links").fetchall()
+    phrase_rows = conn.execute("SELECT DISTINCT context_key FROM phrase_memory").fetchall()
+    keys = {str(r["input_key"]) for r in reply_rows}
+    keys.update(str(r["context_key"]) for r in phrase_rows)
+    return keys

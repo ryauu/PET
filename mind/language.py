@@ -37,6 +37,90 @@ _NEGATION_ALIASES = {"ko", "k", "hong", "hông"}
 _NEGATION_KEYS = {"khong", "chua", "chang"}
 FUZZY_OVERLAP_THRESHOLD = 0.6
 
+# Danh sách từ đệm, thán từ, đại từ và từ chức năng được bỏ qua khi tìm từ lạ.
+IGNORED_WORDS: frozenset[str] = frozenset(
+    {
+        "ừ",
+        "ờ",
+        "à",
+        "ơi",
+        "dạ",
+        "vâng",
+        "nhé",
+        "nha",
+        "nào",
+        "ạ",
+        "đi",
+        "thôi",
+        "thế",
+        "vậy",
+        "còn",
+        "nhỉ",
+        "chào",
+        "xin",
+        "alo",
+        "haha",
+        "hihi",
+        "mày",
+        "tao",
+        "tôi",
+        "mình",
+        "bạn",
+        "con",
+        "ba",
+        "bố",
+        "mẹ",
+        "má",
+        "anh",
+        "chị",
+        "em",
+        "cậu",
+        "tớ",
+        "chú",
+        "cô",
+        "ông",
+        "bà",
+        "nó",
+        "họ",
+        "không",
+        "ko",
+        "k",
+        "hong",
+        "hông",
+        "chưa",
+        "chẳng",
+        "đừng",
+        "rồi",
+        "quá",
+        "lắm",
+        "rất",
+        "hơi",
+        "có",
+        "là",
+        "thì",
+        "mà",
+        "với",
+        "và",
+        "của",
+        "này",
+        "kia",
+        "đó",
+        "đây",
+        "vì",
+        "do",
+        "tại",
+        "sao",
+        "gì",
+        "ai",
+        "đâu",
+        "khi",
+        "nếu",
+        "đang",
+        "sẽ",
+        "đã",
+    }
+)
+
 
 def make_input_key(text: str) -> str:
     """Normalize input into accent-free key: strip trailing fillers and map ko/k/hong/hông -> khong."""
@@ -278,3 +362,36 @@ def reinforce_for_input(
         queries.bump_reply_link(conn, input_key, spoken_text, delta=1)
     if used_pairs:
         reinforce(conn, used_pairs)
+
+
+def find_unknown_word(
+    conn: sqlite3.Connection,
+    text: str,
+    skip_keys: set[str] | None = None,
+) -> str | None:
+    """Return the first unknown non-ignored word in text, or None if all words are known."""
+    tokens = tokenize(text)
+    if not tokens:
+        return None
+
+    known_keys: set[str] = set()
+    for ckey in queries.get_all_concept_keys(conn):
+        known_keys.add(ckey)
+        known_keys.update(ckey.split())
+
+    for skey in queries.get_all_learned_sentence_keys(conn):
+        for part in skey.split():
+            if part not in (BOS, EOS):
+                known_keys.add(part)
+
+    for tok in tokens:
+        if tok in IGNORED_WORDS or tok.isdigit():
+            continue
+        wkey = text_norm.make_key(tok)
+        if not wkey or wkey in known_keys:
+            continue
+        if skip_keys and wkey in skip_keys:
+            continue
+        return tok
+
+    return None
