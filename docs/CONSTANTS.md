@@ -28,7 +28,6 @@ Tài liệu liệt kê toàn bộ các hằng số điều chỉnh và tham số
 | `STRESS_MAX` | `100.0` | Trần stress |
 | `STRESS_INITIAL` | `0.0` | Stress khởi tạo |
 | `STRESS_BASE_INCREASE` | `15.0` | Độ tăng stress gốc cho 1 lần bị chửi (chưa nhân `sensitivity/50`) |
-| `STRESS_BASE_DECREASE` | `15.0` | Độ giảm stress gốc cho 1 lần khen rõ nghĩa |
 | `STRESS_SENSITIVITY_BASE` | `50.0` | Mẫu số chuẩn hóa chỉ số `sensitivity` |
 | `STRESS_DECAY_PER_MINUTE` | `2.0` | Tốc độ tự giảm stress mỗi phút |
 | `STRESS_DECAY_PER_SEC` | `2.0 / 60.0` | Tốc độ tự giảm stress mỗi giây |

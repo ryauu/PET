@@ -416,6 +416,35 @@ class TestSlice3b22(unittest.TestCase):
         finally:
             v7_conn.close()
 
+    def test_10_backward_clock_preserves_remaining_soothe_duration(self) -> None:
+        """Clock rewind shifts soothe_until_ts to keep only remaining duration; dead STRESS_BASE_DECREASE removed."""
+        self.assertFalse(hasattr(vitality, "STRESS_BASE_DECREASE"))
+
+        t0 = self.wall_clock()
+        self._set_raw_stress_state(
+            level=60.0,
+            hurt=0.0,
+            scar=0.0,
+            scar_peak=0.0,
+            soothe_mult=3.0,
+            soothe_until_ts=t0 + 120.0,
+            updated_ts=t0,
+        )
+
+        # Clock jumps backward 1 hour -> remaining soothe duration must stay 120s (not 3720s)
+        t_back = t0 - 3600.0
+        self.wall_clock.set(t_back)
+        st = self.engine.get_stress_state()
+        self.assertAlmostEqual(float(st["level"]), 60.0, places=4)
+        self.assertAlmostEqual(float(st["soothe_mult"]), 3.0, places=4)
+        self.assertAlmostEqual(float(st["soothe_until_ts"]), t_back + 120.0, places=4)
+
+        # Advance 180s: 120s at 3x (-12.0) + 60s at 1x (-2.0) -> total -14.0 -> 46.0
+        self.wall_clock.advance(180.0)
+        st_after = self.engine.get_stress_state()
+        self.assertAlmostEqual(float(st_after["level"]), 46.0, places=3)
+        self.assertAlmostEqual(float(st_after["soothe_mult"]), 1.0, places=4)
+
 
 if __name__ == "__main__":
     unittest.main()

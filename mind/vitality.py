@@ -39,7 +39,6 @@ STRESS_MIN = 0.0
 STRESS_MAX = 100.0
 STRESS_INITIAL = 0.0
 STRESS_BASE_INCREASE = 15.0
-STRESS_BASE_DECREASE = 15.0
 STRESS_SENSITIVITY_BASE = 50.0
 STRESS_DECAY_PER_MINUTE = 2.0
 STRESS_DECAY_PER_SEC = STRESS_DECAY_PER_MINUTE / 60.0
@@ -329,6 +328,11 @@ def sync_stress_state(
     elapsed = now_val - updated_ts
 
     if elapsed < 0:
+        if soothe_until_ts > updated_ts and soothe_mult > 1.0:
+            soothe_until_ts = now_val + (soothe_until_ts - updated_ts)
+        else:
+            soothe_mult = 1.0
+            soothe_until_ts = 0.0
         queries.update_stress_state(
             conn,
             level=level,
