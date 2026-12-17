@@ -131,12 +131,12 @@ class TestSlice3a2(unittest.TestCase):
             2,
         )
 
-        # Add a second candidate with score 1 -> score 2 still wins
-        queries.bump_reply_link(self.conn, "chao con", "chào ba ạ", delta=1)
+        # Add a second candidate with score 1 for the same accented input -> score 2 still wins
+        queries.bump_reply_link(self.conn, "chao con", "chào ba ạ", delta=1, input_norm="chào con")
         self.assertEqual(self.engine.handle("chào con").text, "dạ chào ba")
 
         # Bump second candidate to score 3 -> now it wins
-        queries.bump_reply_link(self.conn, "chao con", "chào ba ạ", delta=2)
+        queries.bump_reply_link(self.conn, "chao con", "chào ba ạ", delta=2, input_norm="chào con")
         self.assertEqual(self.engine.handle("chào con").text, "chào ba ạ")
 
         # Rejecting 'chào ba ạ' via /sai falls back to 'dạ chào ba' (or new reply with higher score)
@@ -169,7 +169,7 @@ class TestSlice3a2(unittest.TestCase):
             self.assertEqual(db.get_schema_version(v4_conn), 4)
 
             new_ver = db.init_schema(v4_conn, backup_dir=v4_backup)
-            self.assertEqual(new_ver, 8)
+            self.assertEqual(new_ver, db.get_latest_schema_version())
             self.assertEqual(len(list(v4_backup.glob("old_v4.db.bak-v4-*"))), 1)
 
             tables = {

@@ -122,6 +122,16 @@ IGNORED_WORDS: frozenset[str] = frozenset(
 )
 
 
+def make_input_norm(text: str) -> str:
+    """Normalize input while keeping accents: strip trailing fillers and map ko/k/hong/hông -> không."""
+    stripped = text_norm.strip_trailing_fillers(text)
+    tokens = tokenize(stripped)
+    if tokens:
+        mapped = ["không" if tok in _NEGATION_ALIASES else tok for tok in tokens]
+        return " ".join(mapped)
+    return text_norm.normalize_text(stripped)
+
+
 def make_input_key(text: str) -> str:
     """Normalize input into accent-free key: strip trailing fillers and map ko/k/hong/hông -> khong."""
     stripped = text_norm.strip_trailing_fillers(text)
@@ -298,83 +308,170 @@ def reply_for_input(
     conn: sqlite3.Connection,
     input_text: str,
 ) -> tuple[str | None, list[tuple[str, str]], str]:
-    """Find exact or fuzzy (>=0.6 word overlap, >=2 words) reply_link for input_text."""
+    """Find exact or fuzzy (>=0.6 overlap, >=2 words) reply_link using two-tier lookup."""
+    input_norm = make_input_norm(input_text)
     input_key = make_input_key(input_text)
-    if not input_key:
-        return None, [], input_key
+    if not input_norm:
+        return None, [], input_norm
 
-    linked = queries.get_best_reply_link(conn, input_key)
+    # Tier 1: exact input_norm (accent-preserving)
+    linked = queries.get_best_reply_link_by_norm(conn, input_norm)
     if linked is not None:
-        return linked, [], input_key
+        return linked, [], input_norm
 
-    in_tokens = input_key.split()
-    if len(in_tokens) >= 2:
-        in_words = set(in_tokens)
-        in_negs = in_words & _NEGATION_KEYS
-        input_rejected = queries.get_reply_rejected(conn, input_key)
-        candidates: list[tuple[float, int, str]] = []
+    is_accentless_input = not text_norm.has_accents(input_norm)
 
-        for cand_key, sentence, score in queries.get_active_reply_links(conn):
+    # Tier 2: accentless input only -> fallback to input_key if unambiguous
+    if is_accentless_input and input_key:
+        key_matches = queries.get_non_rejected_reply_links_by_key(conn, input_key)
+        distinct_norms = {row_norm for row_norm, _sent, _score in key_matches}
+        if len(distinct_norms) == 1:
+            return key_matches[0][1], [], input_norm
+
+    # Fuzzy Jaccard matching (2-tier)
+    in_norm_tokens = input_norm.split()
+    if len(in_norm_tokens) >= 2:
+        all_active = queries.get_all_active_reply_links_with_norm(conn)
+        input_rejected = queries.get_reply_rejected_by_norm(conn, input_norm)
+
+        # Fuzzy Tier 1: compare accented norm word sets
+        in_norm_words = set(in_norm_tokens)
+        in_negs = {text_norm.make_key(w) for w in in_norm_words} & _NEGATION_KEYS
+        norm_candidates: list[tuple[float, int, str]] = []
+        for cand_norm, _cand_key, sentence, score in all_active:
             if sentence in input_rejected:
                 continue
-            cand_words = set(cand_key.split())
+            cand_words = set(cand_norm.split())
             if not cand_words:
                 continue
-            if (cand_words & _NEGATION_KEYS) != in_negs:
+            if ({text_norm.make_key(w) for w in cand_words} & _NEGATION_KEYS) != in_negs:
                 continue
-            sim = len(in_words & cand_words) / len(in_words | cand_words)
+            sim = len(in_norm_words & cand_words) / len(in_norm_words | cand_words)
             if sim >= FUZZY_OVERLAP_THRESHOLD:
-                candidates.append((-sim, -score, sentence))
+                norm_candidates.append((-sim, -score, sentence))
 
-        if candidates:
-            _, _, best_sentence = min(candidates)
-            return best_sentence, [], input_key
+        if norm_candidates:
+            return min(norm_candidates)[2], [], input_norm
 
-    return None, [], input_key
+        # Fuzzy Tier 2: accentless input -> compare key word sets if matching source is unambiguous
+        if is_accentless_input and input_key:
+            in_key_words = set(input_key.split())
+            key_candidates: list[tuple[str, float, int, str]] = []
+            for cand_norm, cand_key, sentence, score in all_active:
+                if sentence in input_rejected:
+                    continue
+                cand_key_words = set(cand_key.split())
+                if not cand_key_words:
+                    continue
+                if (cand_key_words & _NEGATION_KEYS) != in_negs:
+                    continue
+                sim = len(in_key_words & cand_key_words) / len(in_key_words | cand_key_words)
+                if sim >= FUZZY_OVERLAP_THRESHOLD:
+                    key_candidates.append((cand_norm, -sim, -score, sentence))
+
+            if len({c[0] for c in key_candidates}) == 1:
+                best = min(key_candidates, key=lambda c: (c[1], c[2], c[3]))
+                return best[3], [], input_norm
+
+    return None, [], input_norm
 
 
 def correct_for_input(
     conn: sqlite3.Connection,
-    input_key: str,
+    input_norm: str,
     wrong_text: str | None,
     right_text: str,
 ) -> str:
-    """Reject wrong_text (if any) only for input_key and link right_text to input_key."""
+    """Reject wrong_text (if any) only for input_norm and link right_text to (input_norm, input_key)."""
+    resolved_norm = text_norm.normalize_text(input_norm)
+    resolved_key = text_norm.make_key(resolved_norm)
     right_clean = text_norm.clean_display(right_text)
-    if input_key:
+    if resolved_norm:
         if wrong_text:
-            queries.add_reply_rejected(conn, input_key, wrong_text)
+            queries.add_reply_rejected(conn, resolved_key, wrong_text, input_norm=resolved_norm)
         if right_clean:
-            queries.remove_reply_rejected(conn, input_key, right_clean)
-            queries.bump_reply_link(conn, input_key, right_clean, delta=1)
+            queries.remove_reply_rejected(conn, resolved_key, right_clean, input_norm=resolved_norm)
+            queries.bump_reply_link(conn, resolved_key, right_clean, delta=1, input_norm=resolved_norm)
     return right_clean
 
 
 def reinforce_for_input(
     conn: sqlite3.Connection,
-    input_key: str,
+    input_norm: str,
     spoken_text: str,
     used_pairs: list[tuple[str, str]],
 ) -> None:
-    """Increase score of (input_key, spoken_text) and reinforce used n-gram pairs."""
-    if input_key and spoken_text:
-        queries.remove_reply_rejected(conn, input_key, spoken_text)
-        queries.bump_reply_link(conn, input_key, spoken_text, delta=1)
+    """Increase score of (input_norm, spoken_text) and reinforce used n-gram pairs."""
+    resolved_norm = text_norm.normalize_text(input_norm)
+    resolved_key = text_norm.make_key(resolved_norm)
+    if resolved_norm and spoken_text:
+        queries.remove_reply_rejected(conn, resolved_key, spoken_text, input_norm=resolved_norm)
+        queries.bump_reply_link(conn, resolved_key, spoken_text, delta=1, input_norm=resolved_norm)
     if used_pairs:
         reinforce(conn, used_pairs)
 
 
-def _collect_known_keys(conn: sqlite3.Connection) -> set[str]:
-    known_keys: set[str] = set()
-    for ckey in queries.get_all_concept_keys(conn):
-        known_keys.add(ckey)
-        known_keys.update(ckey.split())
+def _collect_known_words(
+    conn: sqlite3.Connection,
+) -> tuple[set[str], dict[str, set[str]], set[str]]:
+    """Collect (known_norms, key_to_norms, phrase_only_keys) from concepts, reply_links, phrase_memory."""
+    known_norms: set[str] = set()
+    key_to_norms: dict[str, set[str]] = {}
 
-    for skey in queries.get_all_learned_sentence_keys(conn):
-        for part in skey.split():
+    def _register_norm(norm_str: str) -> None:
+        if not norm_str:
+            return
+        known_norms.add(norm_str)
+        k = text_norm.make_key(norm_str)
+        if k:
+            key_to_norms.setdefault(k, set()).add(norm_str)
+        for part in norm_str.split():
+            known_norms.add(part)
+            pk = text_norm.make_key(part)
+            if pk:
+                key_to_norms.setdefault(pk, set()).add(part)
+
+    for norm_key, _ckey in queries.get_all_concept_norm_keys_and_keys(conn):
+        _register_norm(norm_key)
+
+    for input_norm, _input_key in queries.get_all_reply_input_pairs(conn):
+        _register_norm(input_norm)
+
+    for next_tok in queries.get_all_phrase_next_tokens(conn):
+        cleaned = text_norm.normalize_text(next_tok)
+        if cleaned and cleaned not in (BOS, EOS):
+            _register_norm(cleaned)
+
+    phrase_only_keys: set[str] = set()
+    for pkey in queries.get_all_phrase_context_keys(conn):
+        for part in pkey.split():
             if part not in (BOS, EOS):
-                known_keys.add(part)
-    return known_keys
+                phrase_only_keys.add(part)
+
+    return known_norms, key_to_norms, phrase_only_keys
+
+
+def _is_in_two_tier_set(
+    norm_str: str,
+    exact_norms: set[str],
+    key_to_norms: dict[str, set[str]],
+    accentless_extra_keys: set[str] | None = None,
+) -> bool:
+    if not norm_str:
+        return True
+    if norm_str in exact_norms:
+        return True
+    if text_norm.has_accents(norm_str):
+        return False
+    key = text_norm.make_key(norm_str)
+    if not key:
+        return True
+    cands = key_to_norms.get(key, set())
+    if len(cands) == 1:
+        return True
+    if not cands and accentless_extra_keys and key in accentless_extra_keys:
+        return True
+    return False
 
 
 def find_unknown_word(
@@ -387,7 +484,18 @@ def find_unknown_word(
     if not normalized:
         return None
 
-    known_keys = _collect_known_keys(conn)
+    known_norms, key_to_norms, phrase_only_keys = _collect_known_words(conn)
+    skip_norms: set[str] = set()
+    skip_key_to_norms: dict[str, set[str]] = {}
+    if skip_keys:
+        for sk in skip_keys:
+            sn = text_norm.normalize_text(sk)
+            if sn:
+                skip_norms.add(sn)
+                skey = text_norm.make_key(sn)
+                if skey:
+                    skip_key_to_norms.setdefault(skey, set()).add(sn)
+
     clause_split_re = re.compile(r"[,.;!?]+")
 
     def _emit_run(run: list[str]) -> str | None:
@@ -398,8 +506,10 @@ def find_unknown_word(
         else:
             return None
 
-        cand_key = text_norm.make_key(candidate)
-        if not cand_key or (skip_keys and cand_key in skip_keys):
+        cand_norm = text_norm.normalize_text(candidate)
+        if not cand_norm:
+            return None
+        if skip_norms and _is_in_two_tier_set(cand_norm, skip_norms, skip_key_to_norms):
             return None
         return candidate
 
@@ -411,7 +521,13 @@ def find_unknown_word(
         run: list[str] = []
         for tok in tokens:
             wkey = text_norm.make_key(tok)
-            is_boundary = tok in IGNORED_WORDS or tok.isdigit() or not wkey or wkey in known_keys
+            is_known = _is_in_two_tier_set(
+                tok,
+                known_norms,
+                key_to_norms,
+                accentless_extra_keys=phrase_only_keys,
+            )
+            is_boundary = tok in IGNORED_WORDS or tok.isdigit() or not wkey or is_known
             if is_boundary:
                 if run:
                     found = _emit_run(run)

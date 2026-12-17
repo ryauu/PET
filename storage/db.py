@@ -142,6 +142,88 @@ def _list_migrations() -> list[tuple[int, Path]]:
     return migrations
 
 
+def get_latest_schema_version() -> int:
+    """Return the highest migration version available (or 1 if none exist)."""
+    migrations = _list_migrations()
+    if not migrations:
+        return 1
+    return migrations[-1][0]
+
+
+def _has_sql_content(chunk: str) -> bool:
+    for line in chunk.splitlines():
+        stripped = line.strip()
+        if stripped and not stripped.startswith("--"):
+            return True
+    return False
+
+
+def _split_sql_statements(sql_text: str) -> list[str]:
+    """Split SQL script into individual statements for atomic execution."""
+    statements: list[str] = []
+    buf = ""
+    for line in sql_text.splitlines(keepends=True):
+        buf += line
+        if sqlite3.complete_statement(buf):
+            if _has_sql_content(buf):
+                statements.append(buf.strip())
+            buf = ""
+    if _has_sql_content(buf):
+        statements.append(buf.strip())
+    return statements
+
+
+def apply_migration_sql(conn: sqlite3.Connection, sql_text: str) -> None:
+    """Execute migration SQL atomically with FK check and rollback on error."""
+    statements = _split_sql_statements(sql_text)
+    if not statements:
+        return
+
+    prev_isolation = conn.isolation_level
+    prev_fk = int(conn.execute("PRAGMA foreign_keys").fetchone()[0])
+    if conn.in_transaction:
+        conn.commit()
+    try:
+        conn.isolation_level = None
+        conn.execute("PRAGMA foreign_keys = OFF")
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            for stmt in statements:
+                conn.execute(stmt)
+            fk_issues = conn.execute("PRAGMA foreign_key_check").fetchall()
+            if fk_issues:
+                raise sqlite3.IntegrityError(
+                    f"Foreign key check failed during migration: {len(fk_issues)} violation(s)"
+                )
+        except Exception:
+            if conn.in_transaction:
+                conn.execute("ROLLBACK")
+            raise
+        else:
+            if conn.in_transaction:
+                conn.execute("COMMIT")
+    finally:
+        if conn.in_transaction:
+            conn.execute("ROLLBACK")
+        conn.execute(f"PRAGMA foreign_keys = {1 if prev_fk else 0}")
+        conn.isolation_level = prev_isolation
+
+
+def _backfill_concepts_norm_key(conn: sqlite3.Connection) -> None:
+    """Ensure concepts.norm_key uses full Unicode NFC normalization (e.g. Đ -> đ)."""
+    from core import text_norm
+
+    rows = conn.execute("SELECT id, key, norm_key, display FROM concepts").fetchall()
+    updates: list[tuple[str, int]] = []
+    for row in rows:
+        expected = text_norm.normalize_text(row["display"]) or text_norm.normalize_text(row["key"])
+        if expected and row["norm_key"] != expected:
+            updates.append((expected, int(row["id"])))
+    if updates:
+        with conn:
+            conn.executemany("UPDATE concepts SET norm_key = ? WHERE id = ?", updates)
+
+
 def init_schema(
     conn: sqlite3.Connection,
     backup_dir: Path | str | None = None,
@@ -172,7 +254,9 @@ def init_schema(
 
     for mig_ver, mig_path in pending:
         mig_sql = mig_path.read_text(encoding="utf-8")
-        conn.executescript(mig_sql)
+        apply_migration_sql(conn, mig_sql)
+        if mig_ver == 9:
+            _backfill_concepts_norm_key(conn)
         current = get_schema_version(conn)
         if current is None or current < mig_ver:
             with conn:

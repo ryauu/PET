@@ -72,18 +72,23 @@ class TestSlice1(unittest.TestCase):
             [("động vật", 1), ("sinh vật", 2)],
         )
 
-        # Teach with different casing and missing accents -> same concept key
+        # Teach with different casing -> same accented norm_key; missing accents -> separate concept
         count_before = queries.count_concepts(self.conn)
         concepts.teach(self.conn, "Mèo", "thú cưng")
         concepts.teach(self.conn, "meo", "bạn")
         count_after_new_targets = queries.count_concepts(self.conn)
 
-        # Only 2 new target concepts ('thú cưng', 'bạn') should be added, not another 'mèo'
-        self.assertEqual(count_after_new_targets, count_before + 2)
-        meo_row = queries.get_concept_by_key(self.conn, "meo")
-        self.assertIsNotNone(meo_row)
-        self.assertEqual(meo_row["display"], "mèo")
-        self.assertEqual(meo_row["times_taught"], 3)
+        # 3 new concepts added ('thú cưng', 'bạn', and accentless 'meo'); 'Mèo' merged into 'mèo'
+        self.assertEqual(count_after_new_targets, count_before + 3)
+        meo_acc = queries.get_concept_by_norm_key(self.conn, "mèo")
+        self.assertIsNotNone(meo_acc)
+        self.assertEqual(meo_acc["display"], "mèo")
+        self.assertEqual(meo_acc["times_taught"], 2)
+
+        meo_no_acc = queries.get_concept_by_norm_key(self.conn, "meo")
+        self.assertIsNotNone(meo_no_acc)
+        self.assertEqual(meo_no_acc["display"], "meo")
+        self.assertEqual(meo_no_acc["times_taught"], 1)
 
     def test_t4_duplicate_teach_no_unique_error(self) -> None:
         """T4: Teaching the exact same fact twice increments times_taught without UNIQUE errors."""

@@ -49,16 +49,16 @@
 | `cli.py` | Giao diện dòng lệnh REPL (hỗ trợ `--db`, `--debug`), giữ `handle_line` | `storage.db`, `core.engine` |
 | `ui/chat_window.py` | Cửa sổ Tkinter, nút ngữ cảnh, `root.after()` cập nhật năng lượng/stress, ghi `storage/error.log` | `tkinter`, `core.engine`, `mind.vitality` (`UI_ENERGY_REFRESH_MS`) |
 | `sensors/` | *(Chưa tồn tại trong repo; dự kiến cho các slice cảm biến sau — suy đoán)* | — |
-| `core/text_norm.py` | Chuẩn hóa Unicode NFC/bỏ dấu, tách câu dạy/hỏi, cắt từ đệm | `re`, `unicodedata` |
+| `core/text_norm.py` | Chuẩn hóa Unicode NFC/bỏ dấu, `has_accents()`, tách câu dạy/hỏi, cắt từ đệm | `re`, `unicodedata` |
 | `core/router.py` | Phân loại thuần câu nhập thành `(kind, payload)` theo thứ tự ưu tiên | `core.text_norm` |
-| `core/engine.py` | Điều phối lượt chat, TTL 60s, cooldown 600s, trả `Reply(text, exit, kind, data)` | `core.router`, `core.text_norm`, `mind.*`, `storage.db` |
-| `mind/concepts.py` | Dạy/hỏi/quên khái niệm `is_a`, gán và xóa `concepts.valence` | `core.text_norm`, `mind.vitality`, `storage.queries` |
-| `mind/language.py` | Học câu theo `input_key`, khớp fuzzy, n-gram `generate`, gom từ lạ | `core.text_norm`, `storage.queries` |
+| `core/engine.py` | Điều phối lượt chat, TTL 60s, cooldown 600s (theo từ giữ dấu), trả `Reply` | `core.router`, `core.text_norm`, `mind.*`, `storage.db` |
+| `mind/concepts.py` | Dạy theo `norm_key`, tra cứu 2 tầng `resolve_concept()`, hỏi/quên `is_a`, gán `valence` | `core.text_norm`, `mind.vitality`, `storage.queries` |
+| `mind/language.py` | Học câu theo `input_norm`/`input_key`, khớp 2 tầng + fuzzy, n-gram, tìm từ lạ 2 tầng | `core.text_norm`, `storage.queries` |
 | `mind/rules.py` | Parse/lưu luật, cập nhật `/giu` & `/chieu`, trừ `vital_state` và ghi log | `core.text_norm`, `mind.will`, `storage.queries` |
 | `mind/will.py` | Tính độ mạnh luật (`ask_why`/`refuse`/`negotiate`/`obey`) và mẫu câu đáp | `sqlite3` (chỉ type hint) |
 | `mind/vitality.py` | Hằng số tập trung; quản lý `pet_traits`, `pet_study_energy`, `pet_stress` | `storage.queries` |
-| `mind/emotion.py` | Phân tích từ cảm xúc nhắm vào pet, lọc phủ định/dấu/khen mỉa, chọn câu đáp | `core.text_norm`, `mind.vitality`, `storage.queries` |
-| `storage/db.py` | Đọc `config.json`, mở SQLite + PRAGMA, `backup_db()`, `init_schema()` | `sqlite3`, `mind.vitality` (import lười) |
+| `mind/emotion.py` | Phân tích từ cảm xúc (cổng 3b.2 + chọn khái niệm 2 tầng 2a/2b/2c), chọn câu đáp | `core.text_norm`, `mind.vitality`, `storage.queries` |
+| `storage/db.py` | Đọc `config.json`, mở SQLite + PRAGMA, `backup_db()`, `apply_migration_sql()` nguyên tử, `get_latest_schema_version()` | `sqlite3`, `mind.vitality` (import lười) |
 | `storage/queries.py` | Toàn bộ hàm truy vấn SQL cho mọi bảng | `sqlite3` |
 
 ## 3. Luồng một tin nhắn từ ô chat tới câu trả lời
@@ -76,15 +76,15 @@
    - Nhánh `/sai` & `/dung`: kiểm tra `last_turn_context` và `CORRECTION_TTL_SECONDS` (60s). `/sai` khi `spoken_text is None` ("Dạy con") kiểm tra mệt **trước** khi xóa context và trừ năng lượng khi thành công; `/sai` khi `spoken_text != None` ("Sai rồi") và `/dung` luôn chạy không trừ năng lượng.
 4. **Cập nhật UI (`ui/chat_window.py`):** ghi `"Con: ..."`, nếu `reply.exit` thì `close()` đóng kết nối DB; nếu không thì `_show_context_actions(reply)` dựng nút ngữ cảnh theo `reply.kind` (`chat_reply` → `Đúng`/`Sai rồi`, `chat_unknown`/`ask_word` → `Dạy con`, `rule_reaction` → `Giữ luật`/`Chiều`) hẹn tự ẩn sau 60s, cập nhật thanh debug và gọi `_restore_focus()`.
 
-## 4. Schema hiện tại (Version 8)
+## 4. Schema hiện tại (Version 9)
 
-**Quy ước migration & backup (`storage/db.py`):** `schema.sql` tạo DB ở version 1. Khi `init_schema()` chạy, nếu có file `storage/migrations/NNN_*.sql` với `NNN > version` và là DB file đã tồn tại (`version >= 1`), `backup_db()` sao lưu ra `storage/backups/<tên_db>.bak-v<version_cũ>-<YYYYmmdd-HHMMSS>` trước khi chạy lần lượt các file migration.
+**Quy ước migration & backup (`storage/db.py`):** `schema.sql` tạo DB ở version 1. Khi `init_schema()` chạy, nếu có file `storage/migrations/NNN_*.sql` với `NNN > version` và là DB file đã tồn tại (`version >= 1`), `backup_db()` sao lưu ra `storage/backups/<tên_db>.bak-v<version_cũ>-<YYYYmmdd-HHMMSS>` trước khi chạy lần lượt qua `apply_migration_sql()` (tắt tạm FK trong transaction `BEGIN IMMEDIATE`, kiểm tra `PRAGMA foreign_key_check`, rollback nếu lỗi và bật lại FK ở `finally`). Migration `009` còn chạy bước backfill Unicode NFC (`_backfill_concepts_norm_key`) để chuẩn hóa chữ hoa tiếng Việt như `Đ -> đ`.
 
 | Bảng | Nguồn | Các cột chính | Ý nghĩa |
 |---|---|---|---|
-| `schema_meta` | `schema.sql` | `version` | Phiên bản schema hiện tại (`8`) |
+| `schema_meta` | `schema.sql` | `version` | Phiên bản schema hiện tại (`9`) |
 | `vital_state` | `schema.sql` | `id=1`, `hunger`, `energy`, `comfort`, `irritation`, `is_sleeping`, `updated_at` | Trạng thái sinh lý gốc `0..1`; hiện chỉ `hunger/energy/irritation` bị `/chieu` tác động (`rules.py`) |
-| `concepts` | `schema.sql` | `id`, `key` (UNIQUE), `display`, `valence` (`-1..1`), `times_taught`, `created_at`, `updated_at` | Khái niệm/từ; `valence` dùng cho từ xúc phạm/khen |
+| `concepts` | `schema.sql` + `009` | `id`, `key` (index `idx_concepts_key`), `norm_key` (UNIQUE), `display`, `valence` (`-1..1`), `times_taught`, `created_at`, `updated_at` | Khái niệm/từ tách biệt theo khóa giữ dấu `norm_key`; giữ `key` bỏ dấu cho fallback không mơ hồ |
 | `concept_links` | `schema.sql` | `id`, `src_id`, `dst_id` (CASCADE), `relation`, `confidence`, `times_taught`, `created_at` | Liên kết có hướng (`UNIQUE(src_id,dst_id,relation)`, `src_id<>dst_id`) |
 | `learned_rules` | `schema.sql` + `004` | `id`, `if_text`, `then_text`, `because_text`, `times_kept`, `times_broken_by_user`, `internalized`, `created_at`, `severity`, `break_streak`, `keep_run`, `if_key`, `then_key` | Luật điều kiện & bộ đếm giữ/phá (`UNIQUE(if_key, then_key)`) |
 | `phrase_memory` | `schema.sql` + `002` | `id`, `context_key`, `next_token`, `count`, `inhibited`, `updated_at` | Thống kê n-gram (`UNIQUE(context_key, next_token)`) |
@@ -92,25 +92,25 @@
 | `outcome_log` | `schema.sql` | `id`, `situation`, `action`, `outcome`, `valence`, `created_at` | Nhật ký kết quả `/giu`, `/chieu` |
 | `memories` (+ `memories_fts`) | `schema.sql` | `id`, `source`, `content`, `search_text`, `created_at` (+ FTS5 & 3 trigger `ai/ad/au`) | Ký ức văn bản đánh chỉ mục FTS5 |
 | `activity_log` | `schema.sql` | `id`, `kind`, `detail`, `created_at` | Nhật ký hoạt động (`/giu`, `/chieu`) |
-| `reply_links` | `005` | `input_key`, `sentence` (PK), `score`, `updated_at` | Liên kết câu trả lời user dạy theo `input_key` |
-| `reply_rejected` | `005` | `input_key`, `sentence` (PK) | Câu trả lời bị đánh dấu `/sai` riêng cho từng `input_key` |
+| `reply_links` | `005` + `009` | `input_norm`, `input_key`, `sentence` (PK `(input_norm, sentence)`), `score`, `updated_at` | Liên kết câu trả lời user dạy theo khóa giữ dấu `input_norm` + fallback `input_key` |
+| `reply_rejected` | `005` + `009` | `input_norm`, `input_key`, `sentence` (PK `(input_norm, sentence)`) | Câu trả lời bị đánh dấu `/sai` riêng cho từng `input_norm` |
 | `pet_traits` | `006` | `id=1`, `memory`, `focus`, `stubbornness`, `sensitivity`, `created_at` | 4 chỉ số bẩm sinh random 1 lần trong `[55, 90]` |
 | `pet_study_energy` | `006` | `id=1`, `level` (`0..100`), `tired` (`0/1`), `updated_ts` | Năng lượng học & cờ hysteresis mệt |
 | `pet_stress` | `007` + `008` | `id=1`, `level` (`0..100`), `updated_ts`, `hurt`, `scar` (`0..80`), `scar_peak`, `soothe_mult`, `soothe_until_ts`, `safe_streak`, `last_care_ts`, `last_scar_day` | Mức stress, tổn thương, sẹo, hiệu ứng dịu và chuỗi chăm sóc độc lập với `vital_state.irritation` |
 | `praise_timestamps` | `008` | `id`, `ts` (index `idx_praise_timestamps_ts`) | Mốc thời điểm các lần khen rõ nghĩa để tính giảm lặp khen |
 
-**Lịch sử migration:** `002_phrase_unique.sql` → `003_phrase_rejected.sql` → `004_rules_will.sql` → `005_reply_links.sql` → `006_traits_energy.sql` → `007_stress.sql` → `008_hurt_scar_soothe.sql`.
+**Lịch sử migration:** `002_phrase_unique.sql` → `003_phrase_rejected.sql` → `004_rules_will.sql` → `005_reply_links.sql` → `006_traits_energy.sql` → `007_stress.sql` → `008_hurt_scar_soothe.sql` → `009_accent_aware_keys.sql`.
 
 ## 5. Hệ thống `mind`
 
-- **Concepts & từ (`mind/concepts.py`):** `teach` upsert 2 khái niệm (cấm tự trỏ `A là A`) và link `is_a`; nếu `B` thuộc `NEGATIVE_VALENCE_KEYS` / `POSITIVE_VALENCE_KEYS` (`mind/vitality.py`) thì đặt `concepts.valence = -1.0` / `+1.0`. `ask_what_is` / `ask_instances` dùng Recursive CTE chặn vòng lặp (`queries.py`). `forget` (`/quen A`) xóa link `is_a` và đặt lại `valence = 0.0`.
+- **Concepts & tra cứu 2 tầng (`mind/concepts.py`):** `teach` upsert 2 khái niệm theo `norm_key` (giữ dấu, nên `"ngu"` và `"ngủ"` là 2 dòng riêng; cấm tự trỏ `a_norm == b_norm`) và link `is_a`; nếu `b_key` thuộc `NEGATIVE_VALENCE_KEYS` / `POSITIVE_VALENCE_KEYS` (`mind/vitality.py`) thì đặt `concepts.valence = -1.0` / `+1.0`. `resolve_concept()` (dùng cho `ask_what_is`, `ask_instances`, `forget`) áp dụng quy tắc 2 tầng: (2a) khớp chính xác `norm_key`; (2c) từ gõ **có dấu** mà không khớp thì không bao giờ fallback sang `key`; (2b) từ gõ **không dấu** fallback sang `key` chỉ khi có **duy nhất 1** khái niệm khớp (mơ hồ `>= 2` thì bỏ qua).
 - **Rules & hình phạt tăng dần (`mind/rules.py`):** hằng số đặt ở đầu `mind/rules.py`. Luật mới khởi tạo `internalized = 0.2`, `severity` mặc định `1.0` (`nhẹ=0.5`, `vừa=1.0`, `nặng=1.5`); dạy lại giữ bộ đếm và giữ lý do/mức cũ nếu bỏ trống. `/giu` tăng `kept + 1`, `internalized + 0.15`, `keep_run + 1` (đủ `3` giảm `break_streak` đi `1`). `/chieu` tăng `broken + 1`, `break_streak + 1`, `keep_run = 0`, trừ `internalized` theo `BREAK_PENALTIES[min(streak,4)-1] * severity`, đồng thời tăng `vital_state.irritation`, giảm `vital_state.energy` (nếu `B` có nguyên từ `"ngủ"`) và tăng `vital_state.hunger` (nếu `B` có nguyên từ `"ăn"`), ghi `activity_log` + `outcome_log`.
 - **Will (`mind/will.py`):** `strength = internalized * kept / (kept + broken)`. Khi `kept + broken == 0` trả `ask_why`; ngược lại `>= 0.6` trả `refuse`, `>= 0.2` trả `negotiate`, `< 0.2` trả `obey` (ngưỡng hardcode trong `decide_action`). Nếu `/bao Y` trùng `B` của luật (sau `strip_trailing_fillers`) thì nghe theo luôn, không tính giữ/phá.
-- **Language & hỏi nghĩa từ lạ (`mind/language.py`):** hằng số `IGNORED_WORDS`, `FUZZY_OVERLAP_THRESHOLD`, `_NEGATION_*` đặt trong `mind/language.py`. `make_input_key` cắt từ đệm cuối và chuẩn hóa `ko/k/hong/hông -> khong`. `reply_for_input` ưu tiên `reply_links` khớp đúng `input_key`, sau đó khớp gần đúng Jaccard `>= 0.6` (`>= 2` từ và cùng tập phủ định). `find_unknown_word` tách mệnh đề và gom cụm từ lạ liền kề: `k=1` hỏi 1 từ, `k=2` hỏi cả cụm 2 tiếng, `k>=3` bỏ qua; `Engine` giữ cooldown 600s (`ASK_WORD_COOLDOWN_SECONDS`). Nhánh n-gram `generate()` + `phrase_rejected` vẫn có trong module nhưng `Engine` hiện chỉ gọi `learn_sentence` (khi `dạy nói:`) và `reply_for_input` (khi `chat`).
+- **Language & hỏi nghĩa từ lạ (`mind/language.py`):** hằng số `IGNORED_WORDS`, `FUZZY_OVERLAP_THRESHOLD`, `_NEGATION_*` đặt trong `mind/language.py`. `make_input_norm` (giữ dấu) và `make_input_key` (bỏ dấu) cắt từ đệm cuối và chuẩn hóa `ko/k/hong/hông`. `reply_for_input` khớp `reply_links` theo 2 tầng (chính xác `input_norm`, fallback `input_key` khi đầu vào không dấu và không mơ hồ; tương tự cho Jaccard `>= 0.6` với `>= 2` từ và cùng cực phủ định). `find_unknown_word` kiểm tra từ đã biết trong `concepts` (`norm_key`/`key`), `reply_links.input_norm`, và `phrase_memory.next_token`/`context_key` theo quy tắc 2 tầng (`Engine.asked_words` lưu khóa giữ dấu và cũng tra 2 tầng với cooldown 600s).
 - **Consolidation:** chưa có module hay code nào trong repo.
 - **Năng lượng học / mệt (`mind/vitality.py`):** thang `0..100`, hồi `2.0`/phút theo `wall_clock` kể cả khi tắt app; đồng hồ lùi giữ nguyên `level` và đặt lại `updated_ts = now_ts`. Dạy thành công trừ `10.0 * (1 - 0.5 * focus/100)` (tối thiểu `2.0`); dạy lỗi/thất bại không trừ. Hysteresis: `< 20` bật `tired=1`, chỉ thoát khi hồi `>= 50`. Lúc mệt từ chối dạy (gồm `/sai` khi `spoken_text is None`, giữ nguyên `last_turn_context`), chặn `ask_word` + cooldown, nhưng vẫn cho chat, sửa câu đã nói (`/sai` lúc `spoken_text != None`), `/dung` và lệnh hệ thống.
 - **Chỉ số bẩm sinh (`mind/vitality.py`, bảng `pet_traits`):** sinh 1 lần `4` chỉ số `[55.0, 90.0]`: `focus` giảm chi phí dạy, `sensitivity` nhân mức tăng stress; `memory` và `stubbornness` mới chỉ lưu.
-- **Stress & cảm xúc (`mind/vitality.py`, `mind/emotion.py`):** stress `0..100` tự giảm `2.0`/phút (tăng tốc lên `1 + ratio * 2.0 * heal_capacity` trong cửa sổ hiệu ứng dịu, hết hạn tự về `1x`). `analyze_utterance` tách mệnh đề theo `,.;!?`, khớp chuỗi token dài trước, lọc phủ định 3 token (bỏ `"đừng"`), loại `"con" + con vật`, nhận `"mày là đứa/thằng ..."`, loại ngôi tự chỉ/ngôi 3, đòi hỏi khớp dấu chặt khi câu có dấu và chỉ fallback không dấu khi có đại từ pet + hậu tố `the/qua/vay`, bỏ qua khen mơ hồ (`AMBIGUOUS_PRAISE_PARTICLES`). Chửi tăng `stress` (trần 100) và `hurt` (không trần) theo `15.0 * eff_sensitivity / 50`; `hurt` phai theo hàm mũ (`HURT_DECAY_RATE=0.25`) về sàn `scar`; vượt ngưỡng `60` hoặc giật mình lúc `safe_streak > 0` cộng vào `scar` (đỉnh `scar_peak`, sàn `scar_floor = 0.25 * scar_peak`). Khen rõ nghĩa giảm tức thì nhỏ (`ratio * 5.0 * heal_capacity`), kích hoạt/gia hạn dịu nếu mạnh hơn, đếm lặp trong 600s (`0.5^(n-1)`), và chữa `scar` khi `(hurt - scar) < 20` với các lần khen cách `>= 120s` (dùng `safe_streak` sau khi tăng) cộng thêm chữa phụ theo ngày sạch địa phương (`1.0`/ngày). Ba mức đáp âm: `buon`, `tui`, `doi`; khen đáp `HAPPY_REPLIES` nếu `ratio >= 0.6` hoặc `LOW_RATIO_PRAISE_REPLIES` nếu thấp hơn.
+- **Stress & cảm xúc (`mind/vitality.py`, `mind/emotion.py`):** stress `0..100` tự giảm `2.0`/phút (tăng tốc lên `1 + ratio * 2.0 * heal_capacity` trong cửa sổ hiệu ứng dịu; đồng hồ lùi dịch `soothe_until_ts` để giữ phần thời lượng còn lại). `analyze_utterance` tách mệnh đề theo `,.;!?`, lọc phủ định 3 token (bỏ `"đừng"`), loại `"con" + con vật`, nhận `"mày là đứa/thằng ..."`, kiểm cổng câu không dấu 3b.2 (đại từ pet + `the/qua/vay`) TRƯỚC khi chọn khái niệm bằng 2a/2b/2c trên toàn bộ `concepts` (kể cả `valence = 0`), bỏ qua khen mơ hồ (`AMBIGUOUS_PRAISE_PARTICLES`). Chửi tăng `stress` (trần 100) và `hurt` (không trần) theo `15.0 * eff_sensitivity / 50`; `hurt` phai theo hàm mũ (`HURT_DECAY_RATE=0.25`) về sàn `scar`; vượt ngưỡng `60` hoặc giật mình lúc `safe_streak > 0` cộng vào `scar` (đỉnh `scar_peak`, sàn `scar_floor = 0.25 * scar_peak`). Khen rõ nghĩa giảm tức thì nhỏ (`ratio * 5.0 * heal_capacity`), kích hoạt/gia hạn dịu nếu mạnh hơn, đếm lặp trong `(now - 600, now]` (`0.5^(n-1)`), và chữa `scar` khi `(hurt - scar) < 20` với các lần khen cách `>= 120s` (dùng `safe_streak` sau khi tăng) cộng thêm chữa phụ theo ngày sạch địa phương (`1.0`/ngày). Ba mức đáp âm: `buon`, `tui`, `doi`; khen đáp `HAPPY_REPLIES` nếu `ratio >= 0.6` hoặc `LOW_RATIO_PRAISE_REPLIES` nếu thấp hơn.
 
 ## 6. Bảng hằng số
 
@@ -128,27 +128,25 @@ Toàn bộ hằng số tuning (tên, giá trị, file, ý nghĩa) được tách
 
 ## 8. Trạng thái hiện tại
 
-- **Các slice đã xong theo `git tag`:** `slice-2` (gồm lát 1+2), `slice-2.1`, `slice-3a`, `slice-3a.1`, `slice-3a.2`, `slice-3a.3`, `slice-3a.4`, `slice-3a.5`, `slice-3a.6`, `slice-3a.7`, `slice-3b.1`, `slice-3b.2`, `slice-3b.2.1`, `slice-3b.2.2`.
-- **Trạng thái phiên bản:** tag `slice-3b.2.2` (130/130 test pass, schema version `8`, migration mới nhất: `008_hurt_scar_soothe.sql`).
-- **Thứ tự slice còn lại đã chốt:** `3b.2.3` → `3b.4` → `3b.5` → `3b.3`, rồi `slice 4`.
+- **Các slice đã xong theo `git tag`:** `slice-2` (gồm lát 1+2), `slice-2.1`, `slice-3a`, `slice-3a.1`, `slice-3a.2`, `slice-3a.3`, `slice-3a.4`, `slice-3a.5`, `slice-3a.6`, `slice-3a.7`, `slice-3b.1`, `slice-3b.2`, `slice-3b.2.1`, `slice-3b.2.2`, `slice-3b.2.2.1`, `slice-3b.2.3`.
+- **Trạng thái phiên bản:** tag `slice-3b.2.3` (140/140 test pass, schema version `9`, migration mới nhất: `009_accent_aware_keys.sql`).
+- **Thứ tự slice còn lại đã chốt:** `3b.4` → `3b.5` → `3b.3`, rồi `slice 4`.
 
 ## 9. Lệch / Rủi ro
 
-1. **Chưa có tính năng đã chốt cho các slice sắp tới:** chưa có bản vá xung đột key `ngu/ngủ` (**3b.2.3**), `compute_emotion`/`EMOTION_EXPRESSIONS` (**3b.4**, **3b.5**), nhật ký/thói quen (**3b.3**); thư mục `sensors/` và phần `consolidation` chưa tồn tại.
-2. **Dữ liệu chồng chéo trong schema:** tồn tại song song `vital_state` (thang `0..1`, bị `/chieu` sửa `energy`, `hunger`, `irritation` trong `mind/rules.py`) với `pet_study_energy` và `pet_stress` (thang `0..100` trong `mind/vitality.py`) — dễ gây nhầm lẫn nếu không tách rõ phạm vi.
+1. **Chưa có tính năng đã chốt cho các slice sắp tới:** chưa có `compute_emotion`/`EMOTION_EXPRESSIONS` (**3b.4**, **3b.5**), nhật ký/thói quen (**3b.3**); thư mục `sensors/` và phần `consolidation` chưa tồn tại.
+2. **Dữ liệu chồng chéo trong schema:** tồn tại song song `vital_state` (thang `0..1`, bị `/chieu` sửa `energy`, `hunger`, `irritation` trong `mind/rules.py`) với `pet_study_energy` và `pet_stress` (thang `0..100` trong `mind/vitality.py`) — giữ nguyên tách biệt tới `slice 4`.
 3. **Bảng & trường chưa khai thác:** bảng `memories` / `memories_fts` chỉ được test FTS ở `tests/test_slice1.py`, chưa có luồng sản phẩm nào ghi/đọc; hai chỉ số `memory` và `stubbornness` trong `pet_traits` mới chỉ lưu, chưa tác động hành vi.
-4. **Luồng `phrase_memory` bị rẽ nhánh một nửa:** `Engine` vẫn hỗ trợ dạy `dạy nói:` vào `phrase_memory`, nhưng nhánh `chat` không còn gọi `language.generate()` từ Slice 3a.3; hàm `language.correct()` giữ lại chỉ để phục vụ test cũ (`test_slice2.py`), và `language.find_unknown_word()` vẫn đọc `phrase_memory.context_key` làm từ đã biết.
-5. **Xung đột khóa khái niệm không dấu (`concepts.key` UNIQUE):** `ngu` và `ngủ` (hay `bò` và `bố`) có chung `make_key`. Hiện ai được dạy trước chiếm dòng `concepts` đó; nếu dạy `"ngủ là hành động"` trước thì dạy `"ngu là xúc phạm"` sau sẽ gán `valence = -1` lên cùng row mang `display = "ngủ"`, khiến `emotion.py` (so chặt theo `display` khi câu có dấu) không khớp được từ `"ngu"` *(dự kiến vá ở slice 3b.2.3)*.
-6. **Ngoại lệ chiều phụ thuộc `storage/db.py -> mind/vitality.py`:** `db.init_schema()` import lười `mind.vitality` để seed `pet_traits`/`pet_study_energy`/`pet_stress`, tạo phụ thuộc ngược từ tầng `storage` lên `mind` (dễ sinh import vòng nếu mở rộng thiếu cẩn thận).
+4. **Luồng `phrase_memory` bị rẽ nhánh một nửa:** `Engine` vẫn hỗ trợ dạy `dạy nói:` vào `phrase_memory`, nhưng nhánh `chat` không còn gọi `language.generate()` từ Slice 3a.3; hàm `language.correct()` giữ lại chỉ để phục vụ test cũ (`test_slice2.py`), và `language.find_unknown_word()` vẫn đọc `phrase_memory` (`next_token` và `context_key`) làm từ đã biết.
+5. ~~**Xung đột khóa khái niệm không dấu (`concepts.key` UNIQUE):**~~ **Đã vá ở `slice-3b.2.3`** (`norm_key`/`input_norm` + tra cứu 2 tầng `2a/2b/2c`); mở rộng chửi không dấu ngoài cổng 3b.2 (vd `"do khon nan"`) để backlog.
+6. **Ngoại lệ chiều phụ thuộc `storage/db.py -> mind/vitality.py` (và `text_norm`):** `storage/db.py` / `storage/queries.py` import lười `mind.vitality` (seed traits/energy/stress) và `core.text_norm` (backfill `norm_key` & tương thích ngược `<v9`).
 7. **Trùng lặp & phân tán hằng số:** từ đệm, từ phủ định, dấu câu được định nghĩa lặp lại ở nhiều nơi (`_TRAILING_FILLERS` trong `core/text_norm.py`, `_EDGE_PUNCT_RE` lặp ở 3 file, tập phủ định ở `mind/language.py` và `mind/emotion.py`, `IGNORED_WORDS` tự lặp giữa không dấu và có dấu); một phần hằng số nằm ngoài `mind/vitality.py` (như ngưỡng `will.py`, `rules.py`, `engine.py`, `language.py`).
-8. **`README.md` lỗi thời:** `README.md` vẫn ghi trạng thái ở `Lát 3a.5: cửa sổ chat Tkinter`.
-9. **Khoảng trống kiểm thử:** `ui/chat_window.py` và `main.py` chưa có test GUI thực tế (mới test import, không SQL và helper ghi log ở `test_slice3a5.py`/`test_slice3a6.py`); `cli.py` chỉ có `test_slice1.py` kiểm `handle_line`, chưa test hàm `main()`; chưa có test cho câu pha trộn cả từ khen và từ chửi cùng lúc; các file test v2–v3b.1 phải sửa tay con số version kỳ vọng mỗi lần tăng migration.
-10. **Môi trường git & TODO:** chưa có `TODO`/`FIXME` nào bị bỏ quên trong code; tuy nhiên lệnh `git push` từ sandbox gặp lỗi chứng chỉ Schannel (`SEC_E_UNTRUSTED_ROOT`), cần user tự push ở máy ngoài khi cần đồng bộ remote.
+8. **Khoảng trống kiểm thử:** `ui/chat_window.py` và `main.py` chưa có test GUI thực tế (mới test import, không SQL và helper ghi log ở `test_slice3a5.py`/`test_slice3a6.py`); `cli.py` chỉ có `test_slice1.py` kiểm `handle_line`, chưa test hàm `main()`; chưa có test cho câu pha trộn cả từ khen và từ chửi cùng lúc. *(Các test kiểm tra version mới nhất đã chuyển sang `db.get_latest_schema_version()` ở `slice-3b.2.3`.)*
+9. **Môi trường git & TODO:** chưa có `TODO`/`FIXME` nào bị bỏ quên trong code; tuy nhiên lệnh `git push` từ sandbox gặp lỗi chứng chỉ Schannel (`SEC_E_UNTRUSTED_ROOT`), cần user tự push ở máy ngoài khi cần đồng bộ remote.
 
 ## 10. Câu hỏi còn mở
 
-1. Xác nhận triển khai plan **3b.2.2** đã gửi (với `HURT_DECAY_RATE = 0.25` và cách tính ngày sạch địa phương) để bắt đầu chuỗi `3b.2.2 -> 3b.2.3 -> 3b.4 -> 3b.5 -> 3b.3`.
-2. **Đã quyết (Q2):** giữ nguyên `vital_state` đến `slice 4`.
-3. Xung đột `concepts.key` cùng không dấu khác dấu (`ngu` vs `ngủ`): dự kiến vá ở `slice 3b.2.3` (cách tách/lưu nhiều `display` hoặc khóa có dấu chưa chốt chi tiết).
-4. **Đã quyết (Q4):** giữ nguyên `phrase_memory`.
-5. **Q5 — câu vừa khen vừa chửi nhắm vào pet:** đề xuất **chửi thắng** (khen trong cùng câu bị bỏ qua — CHƯA triển khai, chờ người dùng chốt).
+1. **Đã quyết (Q2):** giữ nguyên `vital_state` đến `slice 4`.
+2. **Đã quyết (Q4):** giữ nguyên `phrase_memory`.
+3. **Q5 — câu vừa khen vừa chửi nhắm vào pet:** đề xuất **chửi thắng** (khen trong cùng câu bị bỏ qua — CHƯA triển khai, chờ người dùng chốt).
+4. **Backlog chửi không dấu mở rộng:** tạm hoãn ở `3b.2.3` (ví dụ `"do khon nan"` xung đột `"do"` = `"vì"`), chờ thiết kế riêng nếu muốn mở rộng sau.

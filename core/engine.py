@@ -331,7 +331,7 @@ class Engine:
                     skip_keys=set(self.asked_words.keys()),
                 )
                 if unknown_word is not None:
-                    self.asked_words[text_norm.make_key(unknown_word)] = now
+                    self.asked_words[text_norm.normalize_text(unknown_word)] = now
                     cap = unknown_word[0].upper() + unknown_word[1:]
                     return Reply(f"{cap} là gì ạ?", kind="ask_word", data=unknown_word)
 

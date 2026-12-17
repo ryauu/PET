@@ -254,24 +254,33 @@ def _is_directed_at_pet(
 
 def analyze_utterance(conn: sqlite3.Connection, text: str) -> tuple[float, float]:
     """Return (negative_strength, positive_strength) for valenced words aimed at the pet."""
-    valenced = queries.get_valenced_concepts(conn)
-    if not valenced:
+    all_concepts = queries.get_all_concepts_for_matching(conn)
+    if not all_concepts:
         return 0.0, 0.0
 
     normalized = text_norm.normalize_text(text)
     if not normalized:
         return 0.0, 0.0
 
-    entries: list[tuple[list[str], list[str], float]] = []
-    for _key, display, valence in valenced:
-        acc_toks = _tokenize_clause(text_norm.normalize_text(display))
+    by_norm_toks: dict[tuple[str, ...], float] = {}
+    by_key_toks: dict[tuple[str, ...], list[tuple[str, float]]] = {}
+    has_any_valenced = False
+
+    for norm_key, _key, display, valence in all_concepts:
+        acc_toks = tuple(_tokenize_clause(text_norm.normalize_text(display) or norm_key))
         if not acc_toks:
             continue
-        key_toks = [text_norm.make_key(tok) for tok in acc_toks]
-        entries.append((acc_toks, key_toks, float(valence)))
+        key_toks = tuple(text_norm.make_key(tok) for tok in acc_toks)
+        val = float(valence)
+        if abs(val) > 0.0:
+            has_any_valenced = True
+        by_norm_toks[acc_toks] = val
+        by_key_toks.setdefault(key_toks, []).append((norm_key, val))
 
-    entries.sort(key=lambda item: (-len(item[0]), -len(" ".join(item[0]))))
+    if not has_any_valenced or not by_norm_toks:
+        return 0.0, 0.0
 
+    span_lengths = sorted({len(toks) for toks in by_norm_toks}, reverse=True)
     is_accentless = text_norm.strip_accents(normalized) == normalized
     neg_total = 0.0
     pos_total = 0.0
@@ -283,8 +292,7 @@ def analyze_utterance(conn: sqlite3.Connection, text: str) -> tuple[float, float
         clause_keys = [text_norm.make_key(tok) for tok in clause_tokens]
         consumed: set[int] = set()
 
-        for acc_toks, key_toks, valence in entries:
-            n = len(acc_toks)
+        for n in span_lengths:
             if n > len(clause_tokens):
                 continue
 
@@ -292,12 +300,13 @@ def analyze_utterance(conn: sqlite3.Connection, text: str) -> tuple[float, float
                 if any(idx in consumed for idx in range(start_idx, start_idx + n)):
                     continue
 
-                matched = (
-                    clause_keys[start_idx : start_idx + n] == key_toks
-                    if is_accentless
-                    else clause_tokens[start_idx : start_idx + n] == acc_toks
-                )
-                if not matched:
+                span_tokens = tuple(clause_tokens[start_idx : start_idx + n])
+                span_keys = tuple(clause_keys[start_idx : start_idx + n])
+
+                # Apply Slice 3b.2 pet-targeting & accentless utterance gates FIRST,
+                # then choose concept via Rules 2a / 2b / 2c.
+                candidate_exists = (span_tokens in by_norm_toks) or (span_keys in by_key_toks)
+                if not candidate_exists:
                     continue
 
                 if _has_negation_before(clause_tokens, clause_keys, start_idx, is_accentless):
@@ -321,10 +330,26 @@ def analyze_utterance(conn: sqlite3.Connection, text: str) -> tuple[float, float
                     if clause_keys[next_idx] not in _ACCENTLESS_REQUIRED_SUFFIXES:
                         continue
 
+                resolved_valence: float | None = None
+                if span_tokens in by_norm_toks:
+                    # Rule 2a: exact norm_key match -> use directly, skip ambiguity check.
+                    resolved_valence = by_norm_toks[span_tokens]
+                elif any(text_norm.has_accents(tok) for tok in span_tokens):
+                    # Rule 2c: accented input with no exact match never falls back to key.
+                    resolved_valence = None
+                else:
+                    # Rule 2b: accentless input falls back to key ONLY if unambiguous (len == 1).
+                    cands = by_key_toks.get(span_keys, [])
+                    if len(cands) == 1:
+                        resolved_valence = cands[0][1]
+
+                if resolved_valence is None or resolved_valence == 0.0:
+                    continue
+
                 for idx in range(start_idx, start_idx + n):
                     consumed.add(idx)
 
-                if valence > 0.0:
+                if resolved_valence > 0.0:
                     next_idx = start_idx + n
                     if next_idx < len(clause_tokens):
                         is_ambiguous = (
@@ -335,10 +360,10 @@ def analyze_utterance(conn: sqlite3.Connection, text: str) -> tuple[float, float
                         if is_ambiguous:
                             continue
 
-                if valence < 0.0:
-                    neg_total += abs(valence)
-                elif valence > 0.0:
-                    pos_total += valence
+                if resolved_valence < 0.0:
+                    neg_total += abs(resolved_valence)
+                elif resolved_valence > 0.0:
+                    pos_total += resolved_valence
 
     return neg_total, pos_total
 

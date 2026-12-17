@@ -7,17 +7,56 @@ import sqlite3
 ALLOWED_RELATIONS = ("is_a", "causes", "opposite_of", "part_of")
 
 
-def upsert_concept(conn: sqlite3.Connection, key: str, display: str) -> int:
-    """Insert a concept or increment times_taught if key already exists.
+def _table_has_column(conn: sqlite3.Connection, table_name: str, column_name: str) -> bool:
+    cols = conn.execute(f"PRAGMA table_info({table_name})").fetchall()
+    return any(str(col["name"]) == column_name for col in cols)
+
+
+def upsert_concept(
+    conn: sqlite3.Connection,
+    key: str,
+    display: str,
+    norm_key: str | None = None,
+) -> int:
+    """Insert a concept or increment times_taught if norm_key (or key on <v9) already exists.
 
     Keeps the existing display unless it is empty/whitespace.
     """
+    if not _table_has_column(conn, "concepts", "norm_key"):
+        with conn:
+            conn.execute(
+                """
+                INSERT INTO concepts (key, display)
+                VALUES (?, ?)
+                ON CONFLICT(key) DO UPDATE SET
+                    times_taught = concepts.times_taught + 1,
+                    display = CASE
+                        WHEN TRIM(concepts.display) = '' THEN excluded.display
+                        ELSE concepts.display
+                    END,
+                    updated_at = datetime('now')
+                """,
+                (key, display),
+            )
+            row = conn.execute(
+                "SELECT id FROM concepts WHERE key = ?",
+                (key,),
+            ).fetchone()
+        return int(row["id"])
+
+    if norm_key is None:
+        from core import text_norm
+
+        resolved_norm = text_norm.normalize_text(display) or text_norm.normalize_text(key)
+    else:
+        resolved_norm = norm_key
+
     with conn:
         conn.execute(
             """
-            INSERT INTO concepts (key, display)
-            VALUES (?, ?)
-            ON CONFLICT(key) DO UPDATE SET
+            INSERT INTO concepts (key, norm_key, display)
+            VALUES (?, ?, ?)
+            ON CONFLICT(norm_key) DO UPDATE SET
                 times_taught = concepts.times_taught + 1,
                 display = CASE
                     WHEN TRIM(concepts.display) = '' THEN excluded.display
@@ -25,19 +64,19 @@ def upsert_concept(conn: sqlite3.Connection, key: str, display: str) -> int:
                 END,
                 updated_at = datetime('now')
             """,
-            (key, display),
+            (key, resolved_norm, display),
         )
         row = conn.execute(
-            "SELECT id FROM concepts WHERE key = ?",
-            (key,),
+            "SELECT id FROM concepts WHERE norm_key = ?",
+            (resolved_norm,),
         ).fetchone()
     return int(row["id"])
 
 
 def get_concept_id(conn: sqlite3.Connection, key: str) -> int | None:
-    """Return concept id for normalized key, or None if not found."""
+    """Return concept id for normalized accentless key (first match if multiple), or None."""
     row = conn.execute(
-        "SELECT id FROM concepts WHERE key = ?",
+        "SELECT id FROM concepts WHERE key = ? ORDER BY id ASC LIMIT 1",
         (key,),
     ).fetchone()
     if row is None:
@@ -45,12 +84,45 @@ def get_concept_id(conn: sqlite3.Connection, key: str) -> int | None:
     return int(row["id"])
 
 
+def get_concept_id_by_norm_key(conn: sqlite3.Connection, norm_key: str) -> int | None:
+    """Return concept id for exact norm_key, or None if not found."""
+    row = conn.execute(
+        "SELECT id FROM concepts WHERE norm_key = ?",
+        (norm_key,),
+    ).fetchone()
+    if row is None:
+        return None
+    return int(row["id"])
+
+
 def get_concept_by_key(conn: sqlite3.Connection, key: str) -> sqlite3.Row | None:
-    """Return full concept row for key, or None if not found."""
+    """Return full concept row for key (first match if multiple), or None."""
     return conn.execute(
-        "SELECT * FROM concepts WHERE key = ?",
+        "SELECT * FROM concepts WHERE key = ? ORDER BY id ASC LIMIT 1",
         (key,),
     ).fetchone()
+
+
+def get_concept_by_norm_key(conn: sqlite3.Connection, norm_key: str) -> sqlite3.Row | None:
+    """Return full concept row for exact norm_key (or accentless key on pre-v9 schemas)."""
+    if not _table_has_column(conn, "concepts", "norm_key"):
+        from core import text_norm
+
+        return get_concept_by_key(conn, text_norm.strip_accents(norm_key))
+    return conn.execute(
+        "SELECT * FROM concepts WHERE norm_key = ?",
+        (norm_key,),
+    ).fetchone()
+
+
+def get_concepts_by_key(conn: sqlite3.Connection, key: str) -> list[sqlite3.Row]:
+    """Return all concept rows matching accent-free key."""
+    return list(
+        conn.execute(
+            "SELECT * FROM concepts WHERE key = ? ORDER BY id ASC",
+            (key,),
+        ).fetchall()
+    )
 
 
 def count_concepts(conn: sqlite3.Connection) -> int:
@@ -499,23 +571,25 @@ def bump_reply_link(
     input_key: str,
     sentence: str,
     delta: int = 1,
+    input_norm: str | None = None,
 ) -> None:
-    """Insert or increment score of a (input_key, sentence) reply link."""
+    """Insert or increment score of a (input_norm, input_key, sentence) reply link."""
+    resolved_norm = input_norm if input_norm is not None else input_key
     with conn:
         conn.execute(
             """
-            INSERT INTO reply_links (input_key, sentence, score, updated_at)
-            VALUES (?, ?, ?, datetime('now'))
-            ON CONFLICT(input_key, sentence) DO UPDATE SET
+            INSERT INTO reply_links (input_norm, input_key, sentence, score, updated_at)
+            VALUES (?, ?, ?, ?, datetime('now'))
+            ON CONFLICT(input_norm, sentence) DO UPDATE SET
                 score = reply_links.score + excluded.score,
                 updated_at = datetime('now')
             """,
-            (input_key, sentence, delta),
+            (resolved_norm, input_key, sentence, delta),
         )
 
 
 def get_best_reply_link(conn: sqlite3.Connection, input_key: str) -> str | None:
-    """Return highest-scoring non-rejected reply sentence for input_key, or None."""
+    """Return highest-scoring non-rejected reply sentence matching input_key, or None."""
     row = conn.execute(
         """
         SELECT rl.sentence
@@ -524,7 +598,7 @@ def get_best_reply_link(conn: sqlite3.Connection, input_key: str) -> str | None:
           AND NOT EXISTS (
               SELECT 1
               FROM reply_rejected rr
-              WHERE rr.input_key = rl.input_key
+              WHERE rr.input_norm = rl.input_norm
                 AND rr.sentence = rl.sentence
           )
         ORDER BY rl.score DESC, rl.sentence ASC
@@ -537,16 +611,69 @@ def get_best_reply_link(conn: sqlite3.Connection, input_key: str) -> str | None:
     return str(row["sentence"])
 
 
+def get_best_reply_link_by_norm(conn: sqlite3.Connection, input_norm: str) -> str | None:
+    """Return highest-scoring non-rejected reply sentence for exact input_norm, or None."""
+    row = conn.execute(
+        """
+        SELECT rl.sentence
+        FROM reply_links rl
+        WHERE rl.input_norm = ?
+          AND NOT EXISTS (
+              SELECT 1
+              FROM reply_rejected rr
+              WHERE rr.input_norm = rl.input_norm
+                AND rr.sentence = rl.sentence
+          )
+        ORDER BY rl.score DESC, rl.sentence ASC
+        LIMIT 1
+        """,
+        (input_norm,),
+    ).fetchone()
+    if row is None:
+        return None
+    return str(row["sentence"])
+
+
+def get_non_rejected_reply_links_by_key(
+    conn: sqlite3.Connection,
+    input_key: str,
+) -> list[tuple[str, str, int]]:
+    """Return [(input_norm, sentence, score), ...] matching input_key and not rejected."""
+    rows = conn.execute(
+        """
+        SELECT rl.input_norm, rl.sentence, rl.score
+        FROM reply_links rl
+        WHERE rl.input_key = ?
+          AND NOT EXISTS (
+              SELECT 1
+              FROM reply_rejected rr
+              WHERE rr.input_norm = rl.input_norm
+                AND rr.sentence = rl.sentence
+          )
+        ORDER BY rl.score DESC, rl.sentence ASC
+        """,
+        (input_key,),
+    ).fetchall()
+    return [(str(r["input_norm"]), str(r["sentence"]), int(r["score"])) for r in rows]
+
+
 def get_reply_link_score(
     conn: sqlite3.Connection,
     input_key: str,
     sentence: str,
+    input_norm: str | None = None,
 ) -> int | None:
-    """Return score of (input_key, sentence) in reply_links, or None."""
-    row = conn.execute(
-        "SELECT score FROM reply_links WHERE input_key = ? AND sentence = ?",
-        (input_key, sentence),
-    ).fetchone()
+    """Return score of (input_norm or input_key, sentence) in reply_links, or None."""
+    if input_norm is not None:
+        row = conn.execute(
+            "SELECT score FROM reply_links WHERE input_norm = ? AND sentence = ?",
+            (input_norm, sentence),
+        ).fetchone()
+    else:
+        row = conn.execute(
+            "SELECT score FROM reply_links WHERE input_key = ? AND sentence = ? ORDER BY score DESC LIMIT 1",
+            (input_key, sentence),
+        ).fetchone()
     if row is None:
         return None
     return int(row["score"])
@@ -556,12 +683,14 @@ def add_reply_rejected(
     conn: sqlite3.Connection,
     input_key: str,
     sentence: str,
+    input_norm: str | None = None,
 ) -> None:
-    """Mark sentence as rejected for input_key."""
+    """Mark sentence as rejected for (input_norm, input_key)."""
+    resolved_norm = input_norm if input_norm is not None else input_key
     with conn:
         conn.execute(
-            "INSERT OR IGNORE INTO reply_rejected (input_key, sentence) VALUES (?, ?)",
-            (input_key, sentence),
+            "INSERT OR IGNORE INTO reply_rejected (input_norm, input_key, sentence) VALUES (?, ?, ?)",
+            (resolved_norm, input_key, sentence),
         )
 
 
@@ -569,12 +698,14 @@ def remove_reply_rejected(
     conn: sqlite3.Connection,
     input_key: str,
     sentence: str,
+    input_norm: str | None = None,
 ) -> None:
-    """Unmark sentence from reply_rejected for input_key."""
+    """Unmark sentence from reply_rejected for input_norm."""
+    resolved_norm = input_norm if input_norm is not None else input_key
     with conn:
         conn.execute(
-            "DELETE FROM reply_rejected WHERE input_key = ? AND sentence = ?",
-            (input_key, sentence),
+            "DELETE FROM reply_rejected WHERE input_norm = ? AND sentence = ?",
+            (resolved_norm, sentence),
         )
 
 
@@ -582,17 +713,24 @@ def is_reply_rejected(
     conn: sqlite3.Connection,
     input_key: str,
     sentence: str,
+    input_norm: str | None = None,
 ) -> bool:
-    """Return True if sentence is rejected for input_key."""
-    row = conn.execute(
-        "SELECT 1 FROM reply_rejected WHERE input_key = ? AND sentence = ?",
-        (input_key, sentence),
-    ).fetchone()
+    """Return True if sentence is rejected for input_norm (or input_key if input_norm is None)."""
+    if input_norm is not None:
+        row = conn.execute(
+            "SELECT 1 FROM reply_rejected WHERE input_norm = ? AND sentence = ?",
+            (input_norm, sentence),
+        ).fetchone()
+    else:
+        row = conn.execute(
+            "SELECT 1 FROM reply_rejected WHERE input_key = ? AND sentence = ? LIMIT 1",
+            (input_key, sentence),
+        ).fetchone()
     return row is not None
 
 
 def get_reply_rejected(conn: sqlite3.Connection, input_key: str) -> set[str]:
-    """Return all sentences rejected for input_key."""
+    """Return all sentences rejected matching input_key."""
     rows = conn.execute(
         "SELECT sentence FROM reply_rejected WHERE input_key = ?",
         (input_key,),
@@ -600,8 +738,17 @@ def get_reply_rejected(conn: sqlite3.Connection, input_key: str) -> set[str]:
     return {str(row["sentence"]) for row in rows}
 
 
+def get_reply_rejected_by_norm(conn: sqlite3.Connection, input_norm: str) -> set[str]:
+    """Return all sentences rejected for exact input_norm."""
+    rows = conn.execute(
+        "SELECT sentence FROM reply_rejected WHERE input_norm = ?",
+        (input_norm,),
+    ).fetchall()
+    return {str(row["sentence"]) for row in rows}
+
+
 def get_active_reply_links(conn: sqlite3.Connection) -> list[tuple[str, str, int]]:
-    """Return all (input_key, sentence, score) links not rejected for their own input_key."""
+    """Return all (input_key, sentence, score) links not rejected for their own input_norm."""
     rows = conn.execute(
         """
         SELECT rl.input_key, rl.sentence, rl.score
@@ -609,7 +756,7 @@ def get_active_reply_links(conn: sqlite3.Connection) -> list[tuple[str, str, int
         WHERE NOT EXISTS (
             SELECT 1
             FROM reply_rejected rr
-            WHERE rr.input_key = rl.input_key
+            WHERE rr.input_norm = rl.input_norm
               AND rr.sentence = rl.sentence
         )
         ORDER BY rl.score DESC, rl.sentence ASC
@@ -618,10 +765,39 @@ def get_active_reply_links(conn: sqlite3.Connection) -> list[tuple[str, str, int
     return [(str(r["input_key"]), str(r["sentence"]), int(r["score"])) for r in rows]
 
 
+def get_all_active_reply_links_with_norm(
+    conn: sqlite3.Connection,
+) -> list[tuple[str, str, str, int]]:
+    """Return all (input_norm, input_key, sentence, score) active reply links."""
+    rows = conn.execute(
+        """
+        SELECT rl.input_norm, rl.input_key, rl.sentence, rl.score
+        FROM reply_links rl
+        WHERE NOT EXISTS (
+            SELECT 1
+            FROM reply_rejected rr
+            WHERE rr.input_norm = rl.input_norm
+              AND rr.sentence = rl.sentence
+        )
+        ORDER BY rl.score DESC, rl.sentence ASC
+        """
+    ).fetchall()
+    return [
+        (str(r["input_norm"]), str(r["input_key"]), str(r["sentence"]), int(r["score"]))
+        for r in rows
+    ]
+
+
 def get_all_concept_keys(conn: sqlite3.Connection) -> set[str]:
-    """Return all normalized concept keys stored in concepts."""
+    """Return all normalized accent-free concept keys stored in concepts."""
     rows = conn.execute("SELECT key FROM concepts").fetchall()
     return {str(r["key"]) for r in rows}
+
+
+def get_all_concept_norm_keys_and_keys(conn: sqlite3.Connection) -> list[tuple[str, str]]:
+    """Return all (norm_key, key) pairs stored in concepts."""
+    rows = conn.execute("SELECT norm_key, key FROM concepts").fetchall()
+    return [(str(r["norm_key"]), str(r["key"])) for r in rows]
 
 
 def get_all_learned_sentence_keys(conn: sqlite3.Connection) -> set[str]:
@@ -631,6 +807,26 @@ def get_all_learned_sentence_keys(conn: sqlite3.Connection) -> set[str]:
     keys = {str(r["input_key"]) for r in reply_rows}
     keys.update(str(r["context_key"]) for r in phrase_rows)
     return keys
+
+
+def get_all_reply_input_pairs(conn: sqlite3.Connection) -> list[tuple[str, str]]:
+    """Return distinct (input_norm, input_key) pairs from reply_links."""
+    rows = conn.execute("SELECT DISTINCT input_norm, input_key FROM reply_links").fetchall()
+    return [(str(r["input_norm"]), str(r["input_key"])) for r in rows]
+
+
+def get_all_phrase_context_keys(conn: sqlite3.Connection) -> set[str]:
+    """Return distinct context_key values from phrase_memory."""
+    rows = conn.execute("SELECT DISTINCT context_key FROM phrase_memory").fetchall()
+    return {str(r["context_key"]) for r in rows}
+
+
+def get_all_phrase_next_tokens(conn: sqlite3.Connection) -> set[str]:
+    """Return distinct next_token values from phrase_memory (excluding EOS)."""
+    rows = conn.execute(
+        "SELECT DISTINCT next_token FROM phrase_memory WHERE next_token <> '</s>'"
+    ).fetchall()
+    return {str(r["next_token"]) for r in rows}
 
 
 def get_pet_traits(conn: sqlite3.Connection) -> sqlite3.Row | None:
@@ -729,6 +925,23 @@ def get_valenced_concepts(conn: sqlite3.Connection) -> list[tuple[str, str, floa
         """
     ).fetchall()
     return [(str(r["key"]), str(r["display"]), float(r["valence"])) for r in rows]
+
+
+def get_all_concepts_for_matching(
+    conn: sqlite3.Connection,
+) -> list[tuple[str, str, str, float]]:
+    """Return [(norm_key, key, display, valence), ...] for all concepts, longest first."""
+    rows = conn.execute(
+        """
+        SELECT norm_key, key, display, valence
+        FROM concepts
+        ORDER BY LENGTH(display) DESC, norm_key ASC
+        """
+    ).fetchall()
+    return [
+        (str(r["norm_key"]), str(r["key"]), str(r["display"]), float(r["valence"]))
+        for r in rows
+    ]
 
 
 def get_stress_row(conn: sqlite3.Connection) -> sqlite3.Row | None:

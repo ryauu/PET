@@ -369,7 +369,7 @@ class TestSlice3b2(unittest.TestCase):
                 backup_dir=v6_backup,
                 wall_clock=self.wall_clock,
             )
-            self.assertEqual(new_ver, 8)
+            self.assertEqual(new_ver, db.get_latest_schema_version())
             self.assertEqual(len(list(v6_backup.glob("old_v6.db.bak-v6-*"))), 1)
             self.assertEqual(concepts.ask_what_is(v6_conn, "mèo"), [("động vật", 1)])
 

@@ -404,7 +404,7 @@ class TestSlice3b22(unittest.TestCase):
             queries.init_stress_if_missing(v7_conn, level=42.5, updated_ts=self.wall_clock())
 
             new_ver = db.init_schema(v7_conn, backup_dir=v7_backup, wall_clock=self.wall_clock)
-            self.assertEqual(new_ver, 8)
+            self.assertEqual(new_ver, db.get_latest_schema_version())
             self.assertEqual(len(list(v7_backup.glob("old_v7.db.bak-v7-*"))), 1)
             self.assertEqual(concepts.ask_what_is(v7_conn, "mèo"), [("động vật", 1)])
 

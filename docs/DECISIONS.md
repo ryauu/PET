@@ -11,9 +11,10 @@
 - Khen không xóa stress tức thì: giảm ngay một chút + "hiệu ứng dịu" kéo dài; mạnh hay yếu tùy khen so với tổn thương (hurt) gần đây; khen lặp giảm dần.
 - Hurt không phai đều: phai theo tỉ lệ về sàn = scar (vết sẹo). Sẹo có SÀN lành (scar_floor = 25% đỉnh sẹo), lành chậm bằng chăm sóc (khen đều, cách nhau >= 120s, khi phần đau trên sàn thấp) và rất chậm theo ngày. Chửi khi đang có chuỗi khen thì giật mình: tăng sẹo nhẹ, reset chuỗi. Sẹo làm pet nhạy cảm hơn (eff_sensitivity) và giảm khả năng tự lành. Hằng số xem `CONSTANTS.md` (đã triển khai ở 3b.2.2).
 - Câu vừa khen vừa chửi nhắm vào pet: ĐỀ XUẤT chửi thắng, khen trong cùng câu bị bỏ qua (CHƯA triển khai, chờ người dùng chốt).
+- Chửi không dấu mở rộng (vd `"do khon nan"`): ĐỂ BACKLOG, chưa làm ở `3b.2.3` (giữ nguyên quy tắc không dấu 3b.2 vì `"do"` không dấu đụng với `"do"` nghĩa `"vì"`).
 
 ## Thứ tự slice còn lại
-Đã xong đến `3b.2.2` (hurt/sẹo/dịu, schema v8). Còn lại: `3b.2.3` (vá xung đột key ngu/ngủ) → `3b.4` (hàm cảm xúc thuần + bảng biểu cảm dạng dữ liệu `EMOTION_EXPRESSIONS`, không vẽ) → `3b.5` (cảm xúc dương dựa trên sự kiện: vui, tò mò, hãnh diện, phấn khích; đổi schema) → `3b.3` (nhật ký, lưu loại sự kiện + thời điểm UTC kèm ngày địa phương, không lưu nội dung chat) → `slice 4` (thân xác desktop).
+Đã xong đến `3b.2.3` (khóa giữ dấu `norm_key`/`input_norm` + tra cứu 2 tầng, schema v9, 140/140 test). Còn lại: `3b.4` (hàm cảm xúc thuần + bảng biểu cảm dạng dữ liệu `EMOTION_EXPRESSIONS`, không vẽ) → `3b.5` (cảm xúc dương dựa trên sự kiện: vui, tò mò, hãnh diện, phấn khích; đổi schema) → `3b.3` (nhật ký, lưu loại sự kiện + thời điểm UTC kèm ngày địa phương, không lưu nội dung chat) → `slice 4` (thân xác desktop).
 
 ## Quy ước làm việc với người dùng
 - Trước khi code mỗi slice: đọc code, chạy test, gửi PLAN và CHỜ người dùng duyệt. Không tự đổi hằng số khi chưa được duyệt.

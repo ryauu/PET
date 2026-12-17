@@ -46,6 +46,12 @@ def strip_accents(s: str) -> str:
     return "".join(ch for ch in nfd if unicodedata.category(ch) != "Mn")
 
 
+def has_accents(s: str) -> bool:
+    """Return True if string contains any Vietnamese diacritic or đ/Đ."""
+    nfc = unicodedata.normalize("NFC", s)
+    return strip_accents(nfc) != nfc
+
+
 def make_key(s: str) -> str:
     """Build canonical accent-free lowercase lookup key for concepts."""
     return strip_accents(normalize_text(s))
