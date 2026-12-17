@@ -333,3 +333,138 @@ def get_rejected_phrases(conn: sqlite3.Connection) -> set[str]:
     """Return all rejected tokenized sentences."""
     rows = conn.execute("SELECT sentence FROM phrase_rejected").fetchall()
     return {str(row["sentence"]) for row in rows}
+
+
+def upsert_rule(
+    conn: sqlite3.Connection,
+    if_text: str,
+    then_text: str,
+    because_text: str,
+    severity: float,
+    if_key: str,
+    then_key: str,
+    initial_internalized: float = 0.2,
+) -> sqlite3.Row:
+    """Insert a new learned rule or update reason/severity on conflict without resetting counters."""
+    with conn:
+        conn.execute(
+            """
+            INSERT INTO learned_rules (
+                if_text, then_text, because_text, internalized, severity, if_key, then_key
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(if_key, then_key) DO UPDATE SET
+                because_text = CASE
+                    WHEN excluded.because_text <> '' THEN excluded.because_text
+                    ELSE learned_rules.because_text
+                END,
+                severity = excluded.severity
+            """,
+            (if_text, then_text, because_text, initial_internalized, severity, if_key, then_key),
+        )
+        row = conn.execute(
+            "SELECT * FROM learned_rules WHERE if_key = ? AND then_key = ?",
+            (if_key, then_key),
+        ).fetchone()
+    return row
+
+
+def get_rule_by_id(conn: sqlite3.Connection, rule_id: int) -> sqlite3.Row | None:
+    """Return a learned_rules row by id, or None."""
+    return conn.execute(
+        "SELECT * FROM learned_rules WHERE id = ?",
+        (rule_id,),
+    ).fetchone()
+
+
+def get_rules_by_if_key(conn: sqlite3.Connection, if_key: str) -> list[sqlite3.Row]:
+    """Return all learned_rules matching if_key."""
+    return conn.execute(
+        "SELECT * FROM learned_rules WHERE if_key = ? ORDER BY id ASC",
+        (if_key,),
+    ).fetchall()
+
+
+def get_all_rules(conn: sqlite3.Connection) -> list[sqlite3.Row]:
+    """Return all learned_rules ordered by id."""
+    return conn.execute(
+        "SELECT * FROM learned_rules ORDER BY id ASC"
+    ).fetchall()
+
+
+def update_rule_stats(
+    conn: sqlite3.Connection,
+    rule_id: int,
+    times_kept: int,
+    times_broken: int,
+    internalized: float,
+    break_streak: int,
+    keep_run: int,
+) -> None:
+    """Persist updated rule counters and internalization score."""
+    with conn:
+        conn.execute(
+            """
+            UPDATE learned_rules
+            SET times_kept = ?,
+                times_broken_by_user = ?,
+                internalized = ?,
+                break_streak = ?,
+                keep_run = ?
+            WHERE id = ?
+            """,
+            (times_kept, times_broken, internalized, break_streak, keep_run, rule_id),
+        )
+
+
+def get_vital_state(conn: sqlite3.Connection) -> sqlite3.Row:
+    """Return the single vital_state row (id=1)."""
+    return conn.execute("SELECT * FROM vital_state WHERE id = 1").fetchone()
+
+
+def update_vital_state(
+    conn: sqlite3.Connection,
+    hunger: float,
+    energy: float,
+    irritation: float,
+) -> None:
+    """Update hunger, energy, and irritation in vital_state (id=1)."""
+    with conn:
+        conn.execute(
+            """
+            UPDATE vital_state
+            SET hunger = ?,
+                energy = ?,
+                irritation = ?,
+                updated_at = datetime('now')
+            WHERE id = 1
+            """,
+            (hunger, energy, irritation),
+        )
+
+
+def log_activity(conn: sqlite3.Connection, kind: str, detail: str) -> None:
+    """Insert an entry into activity_log."""
+    with conn:
+        conn.execute(
+            "INSERT INTO activity_log (kind, detail) VALUES (?, ?)",
+            (kind, detail),
+        )
+
+
+def log_outcome(
+    conn: sqlite3.Connection,
+    situation: str,
+    action: str,
+    outcome: str,
+    valence: float,
+) -> None:
+    """Insert an entry into outcome_log."""
+    with conn:
+        conn.execute(
+            """
+            INSERT INTO outcome_log (situation, action, outcome, valence)
+            VALUES (?, ?, ?, ?)
+            """,
+            (situation, action, outcome, valence),
+        )

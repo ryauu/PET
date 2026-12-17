@@ -1,4 +1,4 @@
-"""Conversation engine coordinating router, concepts, language, and storage (no SQL)."""
+"""Conversation engine coordinating router, concepts, language, rules, and will (no SQL)."""
 
 from __future__ import annotations
 
@@ -8,8 +8,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from core import router
-from mind import concepts, language
+from core import router, text_norm
+from mind import concepts, language, rules, will
 from storage import db
 
 CORRECTION_TTL_SECONDS = 60.0
@@ -24,7 +24,7 @@ class Reply:
 
 
 class Engine:
-    """Single-threaded turn handler for Slice 2."""
+    """Single-threaded turn handler for Slice 3a."""
 
     def __init__(
         self,
@@ -36,6 +36,8 @@ class Engine:
         self.clock = clock
         self.backup_dir = backup_dir
         self.last_turn_context: tuple[list[tuple[str, str]], float, str] | None = None
+        self.current_situation: str | None = None
+        self.last_command_context: tuple[int, str, str, str, float] | None = None
 
     def handle(self, text: str) -> Reply:
         """Process one input line and return a Reply."""
@@ -81,7 +83,86 @@ class Engine:
             return Reply(f"Đã học câu: {phrase_text}")
 
         if kind == "teach_rule":
-            return Reply("Mình chưa học được luật (sẽ có ở bước sau).")
+            try:
+                rule = rules.teach_rule(self.conn, str(payload))
+            except ValueError as exc:
+                return Reply(f"Không thể học luật: {exc}")
+            sev = rules.severity_label(float(rule["severity"]))
+            reason = f" vì {rule['because_text']}" if rule["because_text"] else ""
+            return Reply(
+                f"Đã học luật [{sev}]: nếu {rule['if_text']} thì {rule['then_text']}{reason}"
+            )
+
+        if kind == "set_situation":
+            self.current_situation = str(payload)
+            return Reply(f"Đã đặt tình huống: {self.current_situation}")
+
+        if kind == "command_pet":
+            cmd = str(payload)
+            rule = (
+                rules.find_strongest_rule(self.conn, self.current_situation)
+                if self.current_situation
+                else None
+            )
+            if rule is None or text_norm.make_key(cmd) == str(rule["then_key"]):
+                self.last_command_context = None
+                return Reply(f"Vâng, mình sẽ {cmd}.")
+
+            action, _, reply_text = will.evaluate(rule, cmd)
+            self.last_command_context = (
+                int(rule["id"]),
+                str(self.current_situation),
+                cmd,
+                action,
+                self.clock(),
+            )
+            return Reply(reply_text)
+
+        if kind in ("rule_keep", "rule_break"):
+            if self.last_command_context is None:
+                return Reply("Không có lệnh nào gần đây để ghi nhận.")
+
+            rule_id, situation, cmd, _, issued_at = self.last_command_context
+            if (self.clock() - issued_at) > CORRECTION_TTL_SECONDS:
+                self.last_command_context = None
+                return Reply("Không có lệnh nào gần đây để ghi nhận.")
+
+            self.last_command_context = None
+            if kind == "rule_keep":
+                updated = rules.record_keep(self.conn, rule_id, situation, cmd)
+                strength = will.compute_strength(updated)
+                return Reply(
+                    "Đã ghi nhận giữ luật "
+                    f"(giữ={updated['times_kept']}, phá={updated['times_broken_by_user']}, "
+                    f"chuỗi={updated['break_streak']}, internalized={float(updated['internalized']):.2f}, "
+                    f"độ mạnh={strength:.2f})."
+                )
+
+            updated, penalty = rules.record_break(self.conn, rule_id, situation, cmd)
+            strength = will.compute_strength(updated)
+            return Reply(
+                "Đã ghi nhận chiều theo lệnh "
+                f"(phạt={penalty:.2f}, giữ={updated['times_kept']}, "
+                f"phá={updated['times_broken_by_user']}, chuỗi={updated['break_streak']}, "
+                f"internalized={float(updated['internalized']):.2f}, độ mạnh={strength:.2f})."
+            )
+
+        if kind == "list_rules":
+            all_rules = rules.list_rules(self.conn)
+            if not all_rules:
+                return Reply("Mình chưa học luật nào.")
+            lines = []
+            for idx, r in enumerate(all_rules, start=1):
+                sev = rules.severity_label(float(r["severity"]))
+                reason = f" vì {r['because_text']}" if r["because_text"] else ""
+                strength = will.compute_strength(r)
+                lines.append(
+                    f"{idx}. [{sev}] nếu {r['if_text']} thì {r['then_text']}{reason} | "
+                    f"giữ={r['times_kept']}, phá={r['times_broken_by_user']}, "
+                    f"chuỗi={r['break_streak']}, internalized={float(r['internalized']):.2f}, "
+                    f"độ mạnh={strength:.2f}"
+                )
+            return Reply("\n".join(lines))
 
         if kind == "chat":
             generated, used_pairs = language.generate(self.conn)
@@ -104,7 +185,7 @@ class Engine:
             if kind == "correct_wrong":
                 right_text = str(payload)
                 language.correct(self.conn, spoken_text, right_text)
-                return Reply(f"Đã sửa! Lần sau mình sẽ nói: {right_text}")
+                return Reply("Đã sửa! Mình sẽ không nói câu kia nữa.")
 
             language.reinforce(self.conn, used_pairs)
             return Reply("Cảm ơn bạn! Mình đã ghi nhớ câu này.")

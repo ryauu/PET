@@ -46,8 +46,8 @@ class TestSlice2(unittest.TestCase):
         self.tmpdir.cleanup()
 
     def test_m1_fresh_db_migrates_to_v2_and_enforces_unique(self) -> None:
-        """M1: Fresh DB migrates to latest version (3) and enforces phrase_memory uniqueness."""
-        self.assertEqual(db.get_schema_version(self.conn), 3)
+        """M1: Fresh DB migrates to latest version (4) and enforces phrase_memory uniqueness."""
+        self.assertEqual(db.get_schema_version(self.conn), 4)
         self.assertFalse(self.backup_dir.exists())
 
         with self.conn:
@@ -74,8 +74,8 @@ class TestSlice2(unittest.TestCase):
             concepts.teach(v1_conn, "động vật", "sinh vật")
 
             new_ver = db.init_schema(v1_conn, backup_dir=v1_backup_dir)
-            self.assertEqual(new_ver, 3)
-            self.assertEqual(db.get_schema_version(v1_conn), 3)
+            self.assertEqual(new_ver, 4)
+            self.assertEqual(db.get_schema_version(v1_conn), 4)
             self.assertEqual(
                 concepts.ask_what_is(v1_conn, "mèo"),
                 [("động vật", 1), ("sinh vật", 2)],
@@ -110,8 +110,8 @@ class TestSlice2(unittest.TestCase):
 
             queries.bump_phrase(v2_conn, "<s>", "mình", delta=1)
             new_ver = db.init_schema(v2_conn, backup_dir=v2_backup_dir)
-            self.assertEqual(new_ver, 3)
-            self.assertEqual(db.get_schema_version(v2_conn), 3)
+            self.assertEqual(new_ver, 4)
+            self.assertEqual(db.get_schema_version(v2_conn), 4)
             self.assertFalse(queries.is_phrase_rejected(v2_conn, "mình đói rồi"))
 
             backups = list(v2_backup_dir.glob("old_v2.db.bak-v2-*"))
@@ -289,12 +289,12 @@ class TestSlice2(unittest.TestCase):
         ]
         self.assertEqual(snapshot_before, snapshot_after)
 
-    def test_s5_teach_rule_stub_writes_nothing_to_db(self) -> None:
-        """S5: 'nếu đói thì xin ăn' returns stub message and writes nothing to DB."""
+    def test_s5_teach_rule_saves_rule_and_keeps_concepts_empty(self) -> None:
+        """S5: 'nếu đói thì xin ăn' saves into learned_rules without touching concepts/phrases."""
         reply = self.engine.handle("nếu đói thì xin ăn")
-        self.assertIn("chưa học được luật", reply.text)
+        self.assertIn("Đã học luật", reply.text)
         self.assertEqual(
-            self.conn.execute("SELECT COUNT(*) FROM learned_rules").fetchone()[0], 0
+            self.conn.execute("SELECT COUNT(*) FROM learned_rules").fetchone()[0], 1
         )
         self.assertEqual(queries.count_concepts(self.conn), 0)
         self.assertEqual(queries.count_phrases(self.conn), 0)
@@ -305,13 +305,13 @@ class TestSlice2(unittest.TestCase):
         bak_reply = self.engine.handle("sao lưu")
         self.assertIn("Đã sao lưu tại:", bak_reply.text)
 
-        backups = list(self.backup_dir.glob("test_slice2.db.bak-v3-*"))
+        backups = list(self.backup_dir.glob("test_slice2.db.bak-v4-*"))
         self.assertEqual(len(backups), 1)
 
         bak_conn = sqlite3.connect(str(backups[0]))
         try:
             bak_conn.row_factory = sqlite3.Row
-            self.assertEqual(db.get_schema_version(bak_conn), 3)
+            self.assertEqual(db.get_schema_version(bak_conn), 4)
             self.assertGreater(queries.count_phrases(bak_conn), 0)
         finally:
             bak_conn.close()
