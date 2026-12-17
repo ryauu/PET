@@ -277,8 +277,15 @@ class Engine:
                 return Reply(happy_reply, kind="chat_reply")
 
             now = self.clock()
+            stress_tier = vitality.get_stress_tier(stress_level)
+            if stress_tier == "doi":
+                sulk_reply = emotion.pick_sulk_idle_reply(self._emotion_turn_idx)
+                self._emotion_turn_idx += 1
+                self.last_turn_context = ([], now, sulk_reply, input_key)
+                return Reply(sulk_reply, kind="chat_reply")
+
             self.last_turn_context = ([], now, None, input_key)
-            if not vitality.is_tired(self.conn, self.wall_clock()):
+            if stress_tier != "tui" and not vitality.is_tired(self.conn, self.wall_clock()):
                 expired_keys = [
                     k for k, ts in self.asked_words.items() if (now - ts) >= ASK_WORD_COOLDOWN_SECONDS
                 ]

@@ -323,6 +323,18 @@ def analyze_utterance(conn: sqlite3.Connection, text: str) -> tuple[float, float
 
                 for idx in range(start_idx, start_idx + n):
                     consumed.add(idx)
+
+                if valence > 0.0:
+                    next_idx = start_idx + n
+                    if next_idx < len(clause_tokens):
+                        is_ambiguous = (
+                            clause_keys[next_idx] in vitality.AMBIGUOUS_PRAISE_PARTICLE_KEYS
+                            if is_accentless
+                            else clause_tokens[next_idx] in vitality.AMBIGUOUS_PRAISE_PARTICLES
+                        )
+                        if is_ambiguous:
+                            continue
+
                 if valence < 0.0:
                     neg_total += abs(valence)
                 elif valence > 0.0:
@@ -343,4 +355,10 @@ def pick_stress_reply(stress_level: float, index: int = 0) -> str:
 def pick_happy_reply(index: int = 0) -> str:
     """Pick a cheerful reply after pet receives praise."""
     choices = vitality.HAPPY_REPLIES
+    return choices[index % len(choices)]
+
+
+def pick_sulk_idle_reply(index: int = 0) -> str:
+    """Pick a reply when pet is sulking (stress >= 80) on neutral unlinked chat."""
+    choices = vitality.SULK_IDLE_REPLIES
     return choices[index % len(choices)]

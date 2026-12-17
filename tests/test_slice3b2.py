@@ -235,11 +235,11 @@ class TestSlice3b2(unittest.TestCase):
         self.assertNotIn(r.text, all_stress_msgs)
 
     def test_high_stress_praise_reduces_stress_and_returns_happy_reply(self) -> None:
-        """With stress=60, 'mày giỏi quá' lowers stress and returns a cheerful reply."""
+        """With stress=60, clear praise 'con giỏi lắm' lowers stress and returns a cheerful reply."""
         self._teach_default_valences()
         self._set_stress(60.0)
 
-        r = self.engine.handle("mày giỏi quá")
+        r = self.engine.handle("con giỏi lắm")
         self.assertEqual(r.kind, "chat_reply")
         self.assertIn(r.text, vitality.HAPPY_REPLIES)
         self.assertLess(self.engine.get_stress(), 60.0)

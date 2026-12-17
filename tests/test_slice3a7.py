@@ -50,8 +50,8 @@ class TestSlice3a7(unittest.TestCase):
         self.assertEqual(r1.data, "ngu")
         self.assertEqual(r1.text, "Ngu là gì ạ?")
 
-        # Next turn with two unknown words picks only the first unasked one
-        r2 = self.engine.handle("mèo lười")
+        # Next turn with two separated unknown words picks only the first unasked one
+        r2 = self.engine.handle("mèo và lười")
         self.assertEqual(r2.kind, "ask_word")
         self.assertEqual(r2.data, "mèo")
         self.assertEqual(r2.text, "Mèo là gì ạ?")

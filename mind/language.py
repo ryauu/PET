@@ -364,16 +364,7 @@ def reinforce_for_input(
         reinforce(conn, used_pairs)
 
 
-def find_unknown_word(
-    conn: sqlite3.Connection,
-    text: str,
-    skip_keys: set[str] | None = None,
-) -> str | None:
-    """Return the first unknown non-ignored word in text, or None if all words are known."""
-    tokens = tokenize(text)
-    if not tokens:
-        return None
-
+def _collect_known_keys(conn: sqlite3.Connection) -> set[str]:
     known_keys: set[str] = set()
     for ckey in queries.get_all_concept_keys(conn):
         known_keys.add(ckey)
@@ -383,15 +374,56 @@ def find_unknown_word(
         for part in skey.split():
             if part not in (BOS, EOS):
                 known_keys.add(part)
+    return known_keys
 
-    for tok in tokens:
-        if tok in IGNORED_WORDS or tok.isdigit():
+
+def find_unknown_word(
+    conn: sqlite3.Connection,
+    text: str,
+    skip_keys: set[str] | None = None,
+) -> str | None:
+    """Return the first unknown single word (k=1) or 2-word compound (k=2), skipping runs >=3."""
+    normalized = text_norm.normalize_text(text)
+    if not normalized:
+        return None
+
+    known_keys = _collect_known_keys(conn)
+    clause_split_re = re.compile(r"[,.;!?]+")
+
+    def _emit_run(run: list[str]) -> str | None:
+        if len(run) == 1:
+            candidate = run[0]
+        elif len(run) == 2:
+            candidate = f"{run[0]} {run[1]}"
+        else:
+            return None
+
+        cand_key = text_norm.make_key(candidate)
+        if not cand_key or (skip_keys and cand_key in skip_keys):
+            return None
+        return candidate
+
+    for clause in clause_split_re.split(normalized):
+        tokens = tokenize(clause)
+        if not tokens:
             continue
-        wkey = text_norm.make_key(tok)
-        if not wkey or wkey in known_keys:
-            continue
-        if skip_keys and wkey in skip_keys:
-            continue
-        return tok
+
+        run: list[str] = []
+        for tok in tokens:
+            wkey = text_norm.make_key(tok)
+            is_boundary = tok in IGNORED_WORDS or tok.isdigit() or not wkey or wkey in known_keys
+            if is_boundary:
+                if run:
+                    found = _emit_run(run)
+                    if found is not None:
+                        return found
+                    run = []
+            else:
+                run.append(tok)
+
+        if run:
+            found = _emit_run(run)
+            if found is not None:
+                return found
 
     return None

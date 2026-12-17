@@ -36,7 +36,7 @@ POSITIVE_VALENCE_KEYS = frozenset({"khen", "tu khen", "loi khen", "khen ngoi"})
 STRESS_MIN = 0.0
 STRESS_MAX = 100.0
 STRESS_INITIAL = 0.0
-STRESS_BASE_INCREASE = 20.0
+STRESS_BASE_INCREASE = 15.0
 STRESS_BASE_DECREASE = 15.0
 STRESS_SENSITIVITY_BASE = 50.0
 STRESS_DECAY_PER_MINUTE = 2.0
@@ -68,6 +68,14 @@ HAPPY_REPLIES: tuple[str, ...] = (
     "Hihi, con cảm ơn bạn nha!",
     "Nghe bạn khen con vui lắm ạ!",
     "Dạ, con sẽ cố gắng hơn nữa ạ!",
+)
+
+AMBIGUOUS_PRAISE_PARTICLES = frozenset({"quá", "thật", "ghê", "thế", "vậy", "dữ"})
+AMBIGUOUS_PRAISE_PARTICLE_KEYS = frozenset({"qua", "that", "ghe", "the", "vay", "du"})
+
+SULK_IDLE_REPLIES: tuple[str, ...] = (
+    "Con đang dỗi, chưa muốn nói chuyện đâu...",
+    "Con vẫn đang dỗi đó, bạn đừng hỏi con lúc này nha.",
 )
 
 
