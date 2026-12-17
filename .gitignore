@@ -6,3 +6,4 @@ storage/backups/
 __pycache__/
 *.py[cod]
 storage/error.log
+*.db
