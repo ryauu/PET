@@ -1,0 +1,7 @@
+storage/mind.db
+storage/backups/
+*.bak*
+*.db-wal
+*.db-shm
+__pycache__/
+*.py[cod]

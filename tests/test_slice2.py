@@ -1,0 +1,298 @@
+"""Unit tests for Slice 2 (language and error correction) of my_pet."""
+
+from __future__ import annotations
+
+import sqlite3
+import tempfile
+import unittest
+from pathlib import Path
+
+from core import router
+from core.engine import Engine
+from mind import concepts, language
+from storage import db, queries
+
+
+class _FakeClock:
+    """Deterministic monotonic clock for testing TTL expiration."""
+
+    def __init__(self, initial: float = 100.0) -> None:
+        self.now = initial
+
+    def __call__(self) -> float:
+        return self.now
+
+    def advance(self, seconds: float) -> None:
+        self.now += seconds
+
+
+class TestSlice2(unittest.TestCase):
+    """Tests M1-M2, R1, L1-L4, S1-S5, E1, C1 using temporary DB files."""
+
+    def setUp(self) -> None:
+        self.tmpdir = tempfile.TemporaryDirectory()
+        self.tmp_path = Path(self.tmpdir.name)
+        self.db_path = self.tmp_path / "test_slice2.db"
+        self.backup_dir = self.tmp_path / "backups"
+        self.conn = db.connect(self.db_path)
+        db.init_schema(self.conn, backup_dir=self.backup_dir)
+        self.clock = _FakeClock()
+        self.engine = Engine(self.conn, clock=self.clock, backup_dir=self.backup_dir)
+
+    def tearDown(self) -> None:
+        if getattr(self, "conn", None) is not None:
+            self.conn.close()
+            self.conn = None
+        self.tmpdir.cleanup()
+
+    def test_m1_fresh_db_migrates_to_v2_and_enforces_unique(self) -> None:
+        """M1: Fresh DB has version=2 and rejects duplicate (context_key, next_token)."""
+        self.assertEqual(db.get_schema_version(self.conn), 2)
+        self.assertFalse(self.backup_dir.exists())
+
+        with self.conn:
+            self.conn.execute(
+                "INSERT INTO phrase_memory (context_key, next_token) VALUES (?, ?)",
+                ("<s>", "mình"),
+            )
+        with self.assertRaises(sqlite3.IntegrityError):
+            with self.conn:
+                self.conn.execute(
+                    "INSERT INTO phrase_memory (context_key, next_token) VALUES (?, ?)",
+                    ("<s>", "mình"),
+                )
+
+    def test_m2_v1_db_migrates_to_v2_with_backup_and_intact_data(self) -> None:
+        """M2: Existing v1 DB backs up at v1, preserves data, and migrates to v2."""
+        v1_path = self.tmp_path / "old_v1.db"
+        v1_backup_dir = self.tmp_path / "v1_backups"
+        v1_conn = db.connect(v1_path)
+        try:
+            v1_conn.executescript(db.SCHEMA_PATH.read_text(encoding="utf-8"))
+            self.assertEqual(db.get_schema_version(v1_conn), 1)
+            concepts.teach(v1_conn, "mèo", "động vật")
+            concepts.teach(v1_conn, "động vật", "sinh vật")
+
+            new_ver = db.init_schema(v1_conn, backup_dir=v1_backup_dir)
+            self.assertEqual(new_ver, 2)
+            self.assertEqual(db.get_schema_version(v1_conn), 2)
+            self.assertEqual(
+                concepts.ask_what_is(v1_conn, "mèo"),
+                [("động vật", 1), ("sinh vật", 2)],
+            )
+
+            backups = list(v1_backup_dir.glob("old_v1.db.bak-v1-*"))
+            self.assertEqual(len(backups), 1)
+
+            bak_conn = sqlite3.connect(str(backups[0]))
+            try:
+                bak_conn.row_factory = sqlite3.Row
+                self.assertEqual(db.get_schema_version(bak_conn), 1)
+                self.assertEqual(
+                    concepts.ask_what_is(bak_conn, "mèo"),
+                    [("động vật", 1), ("sinh vật", 2)],
+                )
+            finally:
+                bak_conn.close()
+        finally:
+            v1_conn.close()
+
+    def test_r1_router_classifies_all_9_kinds(self) -> None:
+        """R1: Router classifies >=15 samples accurately across all 9 categories."""
+        cases = [
+            ("thoát", "system"),
+            ("Thoát!", "system"),
+            ("sao lưu", "system"),
+            ("/sai mình no rồi", "correct_wrong"),
+            ("/SAI bạn khỏe không", "correct_wrong"),
+            ("/dung", "correct_right"),
+            ("dạy nói: mình đói rồi", "teach_phrase"),
+            ("Dạy nói: trời hôm nay đẹp", "teach_phrase"),
+            ("nếu đói thì xin ăn", "teach_rule"),
+            ("Nếu trời mưa thì ở nhà.", "teach_rule"),
+            ("mèo là gì?", "ask_meaning"),
+            ("mèo là gì", "ask_meaning"),
+            ("có gì là sinh vật?", "ask_instances"),
+            ("mèo là động vật", "teach_meaning"),
+            ("/sai", "chat"),
+            ("/sai   ", "chat"),
+            ("dạy nói:", "chat"),
+            ("xin chào", "chat"),
+        ]
+        self.assertGreaterEqual(len(cases), 15)
+        seen_kinds = set()
+        for text, expected_kind in cases:
+            kind, _ = router.classify(text)
+            seen_kinds.add(kind)
+            self.assertEqual(kind, expected_kind, f"Failed for input: {text!r}")
+
+        self.assertEqual(
+            seen_kinds,
+            {
+                "system",
+                "correct_wrong",
+                "correct_right",
+                "teach_phrase",
+                "teach_rule",
+                "ask_meaning",
+                "ask_instances",
+                "teach_meaning",
+                "chat",
+            },
+        )
+
+    def test_l1_empty_db_chat_fallback(self) -> None:
+        """L1: Empty DB chat returns fallback hint and keeps phrase_memory at 0 rows."""
+        reply = self.engine.handle("xin chào")
+        self.assertIn("mình chưa biết nói gì", reply.text)
+        self.assertEqual(queries.count_phrases(self.conn), 0)
+        self.assertIsNone(self.engine.last_turn_context)
+
+    def test_l2_teach_phrase_then_chat(self) -> None:
+        """L2: Teaching 'mình đói rồi' allows chat to reply 'mình đói rồi'."""
+        teach_reply = self.engine.handle("dạy nói: mình đói rồi")
+        self.assertIn("Đã học câu", teach_reply.text)
+
+        chat_reply = self.engine.handle("xin chào")
+        self.assertEqual(chat_reply.text, "mình đói rồi")
+
+    def test_l3_long_context_wins(self) -> None:
+        """L3: Longer matching context wins over shorter alternatives."""
+        self.engine.handle("dạy nói: mình thích cá")
+        self.engine.handle("dạy nói: bạn thích mèo")
+        self.engine.handle("dạy nói: mình thích cá")
+
+        chat_reply = self.engine.handle("hỏi thăm")
+        self.assertEqual(chat_reply.text, "mình thích cá")
+
+    def test_l4_accent_insensitive_context_preserves_accents_in_output(self) -> None:
+        """L4: Context keys strip accents ('meo') while generated tokens keep Vietnamese accents."""
+        self.engine.handle("dạy nói: Mèo ngủ")
+
+        row = queries.get_phrase(self.conn, "meo", "ngủ")
+        self.assertIsNotNone(row)
+        row_2 = queries.get_phrase(self.conn, "<s> meo", "ngủ")
+        self.assertIsNotNone(row_2)
+
+        chat_reply = self.engine.handle("nói gì đi")
+        self.assertEqual(chat_reply.text, "mèo ngủ")
+
+    def test_s1_correct_wrong_switches_generated_sentence(self) -> None:
+        """S1: Teaching, generating, then '/sai mình no rồi' changes next chat output."""
+        self.engine.handle("dạy nói: mình đói rồi")
+        first = self.engine.handle("xin chào")
+        self.assertEqual(first.text, "mình đói rồi")
+
+        self.engine.handle("/sai mình no rồi")
+        second = self.engine.handle("xin chào")
+        self.assertEqual(second.text, "mình no rồi")
+
+    def test_s2_wrong_pairs_are_inhibited_not_deleted(self) -> None:
+        """S2: Penalized pairs remain in phrase_memory with inhibited = 1."""
+        self.engine.handle("dạy nói: mình đói rồi")
+        first = self.engine.handle("xin chào")
+        self.assertEqual(first.text, "mình đói rồi")
+
+        self.engine.handle("/sai mình no rồi")
+
+        for ctx_key, next_tok in [
+            ("<s>", "mình"),
+            ("<s> minh", "đói"),
+            ("<s> minh doi", "rồi"),
+            ("minh doi roi", language.EOS),
+        ]:
+            row = queries.get_phrase(self.conn, ctx_key, next_tok)
+            self.assertIsNotNone(row, f"Row ({ctx_key!r}, {next_tok!r}) was deleted!")
+            self.assertEqual(row["inhibited"], 1)
+
+    def test_s3_correct_right_reinforces_used_pairs(self) -> None:
+        """S3: '/dung' increments count by 1 for every pair used in the last reply."""
+        self.engine.handle("dạy nói: mình đói rồi")
+        reply = self.engine.handle("xin chào")
+        self.assertEqual(reply.text, "mình đói rồi")
+        used_pairs = self.engine.last_turn_context[0]
+
+        before_counts = {
+            pair: queries.get_phrase(self.conn, pair[0], pair[1])["count"]
+            for pair in used_pairs
+        }
+
+        self.engine.handle("/dung")
+
+        for pair in used_pairs:
+            after = queries.get_phrase(self.conn, pair[0], pair[1])["count"]
+            self.assertEqual(after, before_counts[pair] + 1)
+
+    def test_s4_correction_expires_after_60s_and_when_no_prior_turn(self) -> None:
+        """S4: '/sai' expires after 60s and also refuses when no prior reply exists."""
+        # No prior spoken turn
+        no_turn_reply = self.engine.handle("/sai câu mới")
+        self.assertEqual(no_turn_reply.text, "Mình không nhớ vừa nói gì.")
+        self.assertEqual(queries.count_phrases(self.conn), 0)
+
+        # Speak a turn, then advance fake clock by 61 seconds
+        self.engine.handle("dạy nói: mình đói rồi")
+        self.engine.handle("xin chào")
+        snapshot_before = [
+            tuple(r)
+            for r in self.conn.execute(
+                "SELECT context_key, next_token, count, inhibited FROM phrase_memory ORDER BY id"
+            ).fetchall()
+        ]
+
+        self.clock.advance(61.0)
+        expired_reply = self.engine.handle("/sai mình no rồi")
+        self.assertEqual(expired_reply.text, "Mình không nhớ vừa nói gì.")
+
+        snapshot_after = [
+            tuple(r)
+            for r in self.conn.execute(
+                "SELECT context_key, next_token, count, inhibited FROM phrase_memory ORDER BY id"
+            ).fetchall()
+        ]
+        self.assertEqual(snapshot_before, snapshot_after)
+
+    def test_s5_teach_rule_stub_writes_nothing_to_db(self) -> None:
+        """S5: 'nếu đói thì xin ăn' returns stub message and writes nothing to DB."""
+        reply = self.engine.handle("nếu đói thì xin ăn")
+        self.assertIn("chưa học được luật", reply.text)
+        self.assertEqual(
+            self.conn.execute("SELECT COUNT(*) FROM learned_rules").fetchone()[0], 0
+        )
+        self.assertEqual(queries.count_concepts(self.conn), 0)
+        self.assertEqual(queries.count_phrases(self.conn), 0)
+
+    def test_e1_system_exit_and_backup(self) -> None:
+        """E1: 'thoát' sets exit=True and 'sao lưu' produces an openable backup DB."""
+        self.engine.handle("dạy nói: chào bạn")
+        bak_reply = self.engine.handle("sao lưu")
+        self.assertIn("Đã sao lưu tại:", bak_reply.text)
+
+        backups = list(self.backup_dir.glob("test_slice2.db.bak-v2-*"))
+        self.assertEqual(len(backups), 1)
+
+        bak_conn = sqlite3.connect(str(backups[0]))
+        try:
+            bak_conn.row_factory = sqlite3.Row
+            self.assertEqual(db.get_schema_version(bak_conn), 2)
+            self.assertGreater(queries.count_phrases(bak_conn), 0)
+        finally:
+            bak_conn.close()
+
+        exit_reply = self.engine.handle("thoát")
+        self.assertTrue(exit_reply.exit)
+
+    def test_c1_concept_regression_through_engine(self) -> None:
+        """C1: Slice 1 concept teaching & asking works identically through Engine.handle."""
+        r1 = self.engine.handle("mèo là động vật")
+        self.assertEqual(r1.text, "Đã nhớ: mèo là động vật")
+
+        r2 = self.engine.handle("động vật là sinh vật")
+        self.assertEqual(r2.text, "Đã nhớ: động vật là sinh vật")
+
+        r3 = self.engine.handle("mèo là gì?")
+        self.assertEqual(r3.text, "mèo là động vật (1), sinh vật (2)")
+
+
+if __name__ == "__main__":
+    unittest.main()

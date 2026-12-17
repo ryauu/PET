@@ -1,0 +1,68 @@
+"""Pure utterance classification router for my_pet (no database access)."""
+
+from __future__ import annotations
+
+import re
+
+from core import text_norm
+
+_CORRECT_WRONG_RE = re.compile(r"^/sai\s+(.+)$", re.IGNORECASE)
+_TEACH_PHRASE_RE = re.compile(r"^dạy\s+nói\s*:\s*(.+)$", re.IGNORECASE)
+_TEACH_RULE_RE = re.compile(r"^nếu\s+.+?\s+thì\s+.+$", re.IGNORECASE)
+_TRAILING_PUNCT_RE = re.compile(r"[\s.!?…]+$")
+
+
+def classify(text: str) -> tuple[str, object]:
+    """Classify input text into (kind, payload) according to Slice 2 priority rules."""
+    cleaned = text_norm.clean_display(text)
+    if not cleaned:
+        return ("chat", "")
+
+    no_trailing = _TRAILING_PUNCT_RE.sub("", cleaned).strip()
+
+    # 1. system: "thoát", "sao lưu"
+    key = text_norm.make_key(no_trailing)
+    if key == "thoat":
+        return ("system", "thoát")
+    if key == "sao luu":
+        return ("system", "sao lưu")
+
+    # 2. correct_wrong: "/sai <câu đúng>"
+    wrong_match = _CORRECT_WRONG_RE.match(cleaned)
+    if wrong_match:
+        payload = wrong_match.group(1).strip()
+        if payload:
+            return ("correct_wrong", payload)
+
+    # 3. correct_right: exact "/dung"
+    if cleaned.lower() == "/dung":
+        return ("correct_right", "")
+
+    # 4. teach_phrase: "dạy nói: <câu>"
+    phrase_match = _TEACH_PHRASE_RE.match(cleaned)
+    if phrase_match:
+        payload = phrase_match.group(1).strip()
+        if payload:
+            return ("teach_phrase", payload)
+
+    # 5. teach_rule: "nếu ... thì ..."
+    if _TEACH_RULE_RE.match(no_trailing):
+        return ("teach_rule", no_trailing)
+
+    # 6. ask_meaning: "A là gì?"
+    ask_subject = text_norm.parse_ask(cleaned)
+    if ask_subject is not None:
+        return ("ask_meaning", ask_subject)
+
+    # 7. ask_instances: "có gì là B?"
+    ask_target = text_norm.parse_ask_instances(cleaned)
+    if ask_target is not None:
+        return ("ask_instances", ask_target)
+
+    # 8. teach_meaning: "A là B"
+    teach_pair = text_norm.parse_teach(cleaned)
+    if teach_pair is not None:
+        return ("teach_meaning", teach_pair)
+
+    # 9. chat: fallback
+    return ("chat", cleaned)
