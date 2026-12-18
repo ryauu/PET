@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from core import router, text_norm
+from core.body_state import BodyState
 from mind import concepts, diary, emotion, expressions, language, personality, rules, vitality, will
 from storage import db
 
@@ -235,6 +236,21 @@ class Engine:
         """Return read-only merged expression dict from EMOTION_EXPRESSIONS."""
         primary, tags = self.get_emotion()
         return expressions.get_expression(primary, tags)
+
+    def get_body_state(
+        self,
+        *,
+        bubble_text: str | None = None,
+        bubble_kind: str = "info",
+        bubble_data: str | None = None,
+    ) -> BodyState:
+        """Return read-only BodyState for renderers (zero DB writes)."""
+        return BodyState.from_expression_dict(
+            self.get_expression(),
+            bubble_text=bubble_text,
+            bubble_kind=bubble_kind,
+            bubble_data=bubble_data,
+        )
 
     def format_debug_status(self) -> str:
         """Return formatted debug status bar text, or '' when debug is disabled."""

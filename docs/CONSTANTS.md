@@ -1,6 +1,6 @@
 # Bảng hằng số cấu hình ProjectPet (`my_pet`)
 
-Tài liệu liệt kê toàn bộ các hằng số điều chỉnh và tham số mặc định có trong code tại thời điểm `slice-3b.6` (bộ hằng số tính cách hình thành `PERSONALITY_*`, đã bỏ ngưỡng cứng giọng nhật ký cũ).
+Tài liệu liệt kê toàn bộ các hằng số điều chỉnh và tham số mặc định có trong code tại thời điểm `slice-4a` (bổ sung mục `Tham số UI` tại `ui/ui_config.py`, giữ nguyên các hằng số lõi `mind/vitality.py`).
 
 ## 1. Chỉ số bẩm sinh, năng lượng học, cảm xúc và stress (`mind/vitality.py`)
 
@@ -161,3 +161,20 @@ Tài liệu liệt kê toàn bộ các hằng số điều chỉnh và tham số
 | `db_path`, `debug` | `"storage/mind.db"`, `true` | `config.json` | Đường dẫn DB mặc định & cờ hiển thị debug |
 | SQLite PRAGMAs | `WAL`, `foreign_keys=ON`, `synchronous=NORMAL`, `cache_size=-4000` | `storage/db.py` | Cấu hình kết nối mỗi lần `db.connect()` |
 | `ALLOWED_RELATIONS`, `max_depth`, `confidence` step | `('is_a','causes','opposite_of','part_of')`, `5`, `+0.1` (trần `1.0`) | `storage/queries.py` | Quan hệ đồ thị khái niệm, độ sâu CTE tối đa, tăng độ tin cậy |
+
+## 5. Tham số UI (`ui/ui_config.py`)
+
+| Hằng số / Tham số | Giá trị | Ý nghĩa |
+|---|---|---|
+| `PET_WINDOW_TITLE` | `"my_pet"` | Tiêu đề cửa sổ mặc định (tên pet do người dùng đặt) |
+| `TRANSPARENT_KEY` | `"#ff00fe"` | Màu nền trong suốt `-transparentcolor` (không dùng trong bảng màu vẽ) |
+| `COLOR_BODY_MAIN` / `DARK` / `LIGHT` / `OUTLINE` | `"#8a8a8a"` / `"#6b6b6b"` / `"#b5b5b5"` / `"#111111"` | Bảng màu thân xám, bóng, họa tiết `X` và viền |
+| `COLOR_EYE_WHITE` / `PUPIL` / `TEAR` / `AURA_WARM` / `SPARKLE` | `"#ffffff"` / `"#111111"` / `"#5fa8d3"` / `"#f7d774"` / `"#ffe066"` | Màu mắt, nước mắt, hào quang `yen_tam` và tia sáng `excited` |
+| `COLOR_BUBBLE_*`, `COLOR_RESTORE_*` | `"#fffdf7"` / `"#333333"` / `"#111111"`, `"#6b6b6b"` / `"#111111"` / `"#ffffff"` | Màu nền/viền/chữ bong bóng và nút tròn nổi gọi lại pet |
+| `PET_CANVAS_WIDTH` / `HEIGHT` / `OUTLINE_WIDTH` / `DRAG_THRESHOLD` | `160` / `160` / `2` / `4` | Kích thước canvas vẽ pet, độ dày viền và ngưỡng kéo chuột |
+| `IDLE_FRAME_MS` / `ACTIVE_FRAME_MS` | `350` / `60` | Chu kỳ tick `root.after()` khi đứng yên (~3 FPS) và khi đi dạo/hoạt động (~16 FPS) |
+| `WALK_STEP_PX`, `WALK_PAUSE_*`, `WALK_MOVE_*`, `BLINK_EVERY_TICKS` | `3`, `10..26`, `18..45`, `12` | Bước di chuyển, thời gian nghỉ/đi và chu kỳ chớp mắt |
+| `BUBBLE_TTL_MS`, `BUBBLE_MAX_WIDTH`, `BUBBLE_GAP_PX` | `8000`, `260`, `8` | Thời gian ẩn bong bóng info, chiều rộng xuống dòng và khoảng hở |
+| `INPUT_POPUP_WIDTH` / `HEIGHT` | `340` / `76` | Kích thước mặc định khung nhập liệu nổi |
+| `RESTORE_DOT_SIZE` / `MARGIN` / `WORK_AREA_MARGIN` | `38` / `16` / `4` | Kích thước và lề nút tròn nổi khi ẩn pet; lề vùng làm việc |
+| `DEBUG_TIME_STEP_SHORT/MEDIUM/LONG_SEC` | `600.0` / `21600.0` / `86400.0` | Các bước tua thời gian `+10 phút`, `+6 giờ`, `+1 ngày` trong `DebugPanel` |

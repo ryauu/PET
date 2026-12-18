@@ -40,9 +40,14 @@
 - **Thao tác hệ thống kiểu "con trỏ thứ hai":** pet học kỹ năng bằng cách XEM người dùng làm mẫu; chỉ làm khi được yêu cầu; mỗi kỹ năng tốn năng lượng và có thành thạo; cắt bước thừa (bỏ chuyển động chuột, luật loại bước hủy/hoàn tác, so khớp 2-3 lần làm mẫu để tìm lõi và tham số, hỏi lại người dùng bằng `/dung` `/sai`); ghi sự kiện ngữ nghĩa qua UI Automation/COM, không ghi tọa độ; KHÔNG ghi chữ người dùng gõ; chỉ ghi khi bật chế độ dạy; danh sách ứng dụng cho phép; không hành động phá hủy ở giai đoạn đầu; xác nhận trước khi chạy kỹ năng mới; phím dừng khẩn; con trỏ ảo. Cần slice ĐO THỬ trước (ghi một buổi thao tác Word, xem bao nhiêu sự kiện hữu ích). Cần xin ngoại lệ thư viện ngoài khi tới lượt.
 - **Công cụ debug cho slice 4 (chỉ khi bật cờ debug):** tua thời gian (`+10 phút`/`+6 giờ`/`+1 ngày`) dùng đồng hồ inject, bảng trạng thái, nút đặt trạng thái mẫu, nút đặt lại, dòng RAM tiến trình.
 
+- **Quy ước làm việc & thiết kế `slice 4`:**
+  - Chia giai đoạn: `slice-4a` (thân xác Tkinter Canvas nổi tự do + `BodyState` + `ui/ui_config.py` + `AdjustableClock` chặn tua trên `mind.db` thật + `DebugPanel`, chỉ lắc lư/di chuyển/nghiêng 1 góc nhìn) → `SPIKE B` trong `experiments/godot_spike/` (không merge, ngoại lệ tiến trình ngoài Godot chỉ trong thư mục này) → `slice-4b` (chán/cô đơn) → `slice-4c` (leo/treo cửa sổ, cắn rồi treo).
+  - Tên pet do người dùng tự đặt; ảnh tham chiếu đặt trong `design/` (đã chặn ở `.gitignore`, không đưa lên repo public).
+  - Nút tròn nổi nhỏ góc work area để gọi lại pet khi ẩn; nút bấm mở ô nhập là `Toplevel -toolwindow` để focus bàn phím & bộ gõ tiếng Việt ổn định; gọi `enable_dpi_awareness()` trước khi mở `Tk`.
+
 ## Thứ tự slice còn lại
-Đã xong đến `3b.6` (lớp 0 tính cách hình thành `warmth`/`caution`/`curiosity_habit`/`openness`, trôi chậm theo ngày địa phương có trần ngày & sàn hồi phục, không replay lịch sử cũ, lệnh debug `/tinhcach`, schema v12, 191/191 test).
-- **Thứ tự mới (ĐÃ CHỐT cho phần đầu):** `slice 4` (vật thể nổi tự do, kèm công cụ debug) → lớp 1 (5 bước). Lý do: muốn có thân xác desktop sớm. Ghi chú: lớp 1 lùi sau `slice 4`, nên giữa hai slice pet chỉ hiểu chửi bằng luật.
+Đã xong đến `slice-4a` (`PetBodyWindow` Tkinter nổi tự do, `BodyState`, `DebugPanel`, schema v12, 200/200 test).
+- **Thứ tự mới (ĐÃ CHỐT cho phần đầu):** `SPIKE B` (`experiments/godot_spike/`, đo & so sánh, không merge) → `slice-4b` (chán/cô đơn) → `slice-4c` (leo/treo cửa sổ) → lớp 1 (5 bước). Ghi chú: lớp 1 lùi sau `slice 4`, nên giữa hai giai đoạn pet chỉ hiểu chửi bằng luật.
 - **Phần sau (ĐỀ XUẤT, chưa duyệt):** nhận biết hoàn cảnh → trò nhỏ với pet → xem cùng → khung kỹ năng → thao tác bằng làm mẫu.
 
 ## Quy ước làm việc với người dùng

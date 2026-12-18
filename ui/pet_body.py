@@ -1,0 +1,679 @@
+"""Floating transparent Tkinter Canvas desktop pet body (single-threaded, no SQL)."""
+
+from __future__ import annotations
+
+import datetime
+import random
+import sys
+import tkinter as tk
+import traceback
+from collections.abc import Callable
+from pathlib import Path
+
+from core.body_state import BodyState
+from core.clock import AdjustableClock
+from core.engine import CORRECTION_TTL_SECONDS, Engine, Reply
+from sensors import screen_workarea
+from ui import pet_canvas
+from ui import ui_config as cfg
+from ui.debug_panel import DebugPanel, DebugPreviewController
+
+DEFAULT_ERROR_LOG = Path(__file__).resolve().parent.parent / "storage" / "error.log"
+
+
+def _log_error_traceback(tb_text: str, log_path: Path = DEFAULT_ERROR_LOG) -> None:
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    timestamp = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    with log_path.open("a", encoding="utf-8") as fh:
+        fh.write(f"[{timestamp}]\n{tb_text}")
+        if not tb_text.endswith("\n"):
+            fh.write("\n")
+
+
+class PetBodyWindow:
+    """Floating Tkinter desktop object implementing BodyRenderer over root.after()."""
+
+    def __init__(
+        self,
+        engine: Engine,
+        *,
+        clock: AdjustableClock | None = None,
+        is_real_db: bool = True,
+        on_close: Callable[[], None] | None = None,
+        error_log_path: Path | str | None = None,
+        initial_greeting: str | None = None,
+    ) -> None:
+        self.engine = engine
+        self.clock = clock
+        self.is_real_db = bool(is_real_db)
+        self.on_close = on_close
+        self.error_log_path = (
+            Path(error_log_path) if error_log_path is not None else DEFAULT_ERROR_LOG
+        )
+        self._closed = False
+        self._hidden = False
+        self._phase = 0
+        self._facing = 1
+        self._is_moving = False
+        self._walk_ticks_left = cfg.WALK_PAUSE_MIN_TICKS
+        self._tilt_offset = 0.0
+        self._rng = random.Random()
+
+        self._anim_timer_id: str | None = None
+        self._bubble_timer_id: str | None = None
+        self._drag_origin: tuple[int, int, int, int] | None = None
+        self._drag_moved = False
+
+        self.preview = DebugPreviewController()
+        self.debug_panel: DebugPanel | None = None
+        self._current_state = self.engine.get_body_state(bubble_text=initial_greeting)
+
+        self.root = tk.Tk()
+        self.root.title(cfg.PET_WINDOW_TITLE)
+        self.root.overrideredirect(True)
+        self.root.attributes("-topmost", True)
+        self.root.configure(bg=cfg.TRANSPARENT_KEY)
+        try:
+            self.root.wm_attributes("-transparentcolor", cfg.TRANSPARENT_KEY)
+        except tk.TclError:
+            pass
+        self.root.protocol("WM_DELETE_WINDOW", self.close)
+
+        work_area = self._work_area()
+        wa_l, wa_t, wa_r, wa_b = work_area
+        self._pet_x = wa_r - cfg.PET_CANVAS_WIDTH - 48
+        self._pet_y = wa_b - cfg.PET_CANVAS_HEIGHT - 24
+        self._pet_x, self._pet_y = pet_canvas.clamp_position(
+            self._pet_x,
+            self._pet_y,
+            cfg.PET_CANVAS_WIDTH,
+            cfg.PET_CANVAS_HEIGHT,
+            work_area,
+        )
+        self.root.geometry(
+            f"{cfg.PET_CANVAS_WIDTH}x{cfg.PET_CANVAS_HEIGHT}+{self._pet_x}+{self._pet_y}"
+        )
+
+        self.canvas = tk.Canvas(
+            self.root,
+            width=cfg.PET_CANVAS_WIDTH,
+            height=cfg.PET_CANVAS_HEIGHT,
+            bg=cfg.TRANSPARENT_KEY,
+            highlightthickness=0,
+            bd=0,
+        )
+        self.canvas.pack(fill=tk.BOTH, expand=True)
+        self.canvas.bind("<ButtonPress-1>", self._on_left_press)
+        self.canvas.bind("<B1-Motion>", self._on_left_drag)
+        self.canvas.bind("<ButtonRelease-1>", self._on_left_release)
+        self.canvas.bind("<Button-3>", self._on_right_click)
+
+        # Bubble Toplevel (opaque readable text + context buttons, borderless, topmost)
+        self.bubble_win = tk.Toplevel(self.root)
+        self.bubble_win.overrideredirect(True)
+        self.bubble_win.attributes("-topmost", True)
+        self.bubble_frame = tk.Frame(
+            self.bubble_win,
+            bg=cfg.COLOR_BUBBLE_BG,
+            highlightbackground=cfg.COLOR_BUBBLE_BORDER,
+            highlightthickness=1,
+            padx=10,
+            pady=6,
+        )
+        self.bubble_frame.pack(fill=tk.BOTH, expand=True)
+        self.bubble_label = tk.Label(
+            self.bubble_frame,
+            text="",
+            bg=cfg.COLOR_BUBBLE_BG,
+            fg=cfg.COLOR_BUBBLE_FG,
+            wraplength=cfg.BUBBLE_MAX_WIDTH,
+            justify=tk.LEFT,
+            font=("Segoe UI", 9),
+        )
+        self.bubble_label.pack(anchor="w")
+        self.bubble_actions = tk.Frame(self.bubble_frame, bg=cfg.COLOR_BUBBLE_BG)
+        self.bubble_win.withdraw()
+
+        # Mini input Toplevel (-toolwindow, NO overrideredirect -> reliable focus + Vietnamese IME)
+        self.input_win = tk.Toplevel(self.root)
+        self.input_win.title(cfg.PET_WINDOW_TITLE)
+        self.input_win.attributes("-topmost", True)
+        try:
+            self.input_win.attributes("-toolwindow", True)
+        except tk.TclError:
+            pass
+        self.input_win.resizable(False, False)
+        self.input_win.protocol("WM_DELETE_WINDOW", self._hide_input_popup)
+        self.input_win.bind("<Escape>", lambda _e: self._hide_input_popup())
+
+        self._teach_mode: str = "sai_wrong"
+        self._teach_word: str | None = None
+
+        self.teach_frame = tk.Frame(self.input_win)
+        self.teach_label = tk.Label(self.teach_frame, text="Câu đúng:", font=("Segoe UI", 9))
+        self.teach_label.pack(side=tk.LEFT, padx=(0, 4))
+        self.teach_entry = tk.Entry(self.teach_frame, font=("Segoe UI", 9))
+        self.teach_entry.pack(side=tk.LEFT, fill=tk.X, expand=True)
+        self.teach_entry.bind("<Return>", self._on_teach_submit)
+        self.teach_entry.bind("<Escape>", lambda _e: self._cancel_teach_box())
+        tk.Button(
+            self.teach_frame,
+            text="Lưu",
+            width=5,
+            command=self._on_teach_submit,
+        ).pack(side=tk.LEFT, padx=(4, 0))
+        tk.Button(
+            self.teach_frame,
+            text="Hủy",
+            width=5,
+            command=self._cancel_teach_box,
+        ).pack(side=tk.LEFT, padx=(2, 0))
+
+        self.input_row = tk.Frame(self.input_win)
+        self.input_row.pack(fill=tk.X, padx=8, pady=8)
+        self.entry = tk.Entry(self.input_row, font=("Segoe UI", 10))
+        self.entry.pack(side=tk.LEFT, fill=tk.X, expand=True)
+        self.entry.bind("<Return>", self._on_send)
+        tk.Button(self.input_row, text="Gửi", width=6, command=self._on_send).pack(
+            side=tk.LEFT, padx=(4, 0)
+        )
+        tk.Button(
+            self.input_row,
+            text="Nhật ký",
+            width=7,
+            command=lambda: self._dispatch("/nhatky"),
+        ).pack(side=tk.LEFT, padx=(4, 0))
+        self.input_win.withdraw()
+
+        # Floating circular restore dot (shown only when pet is hidden)
+        self.restore_win = tk.Toplevel(self.root)
+        self.restore_win.overrideredirect(True)
+        self.restore_win.attributes("-topmost", True)
+        self.restore_win.configure(bg=cfg.TRANSPARENT_KEY)
+        try:
+            self.restore_win.wm_attributes("-transparentcolor", cfg.TRANSPARENT_KEY)
+        except tk.TclError:
+            pass
+        self.restore_canvas = tk.Canvas(
+            self.restore_win,
+            width=cfg.RESTORE_DOT_SIZE,
+            height=cfg.RESTORE_DOT_SIZE,
+            bg=cfg.TRANSPARENT_KEY,
+            highlightthickness=0,
+            bd=0,
+        )
+        self.restore_canvas.pack(fill=tk.BOTH, expand=True)
+        s = cfg.RESTORE_DOT_SIZE
+        self.restore_canvas.create_oval(
+            2,
+            2,
+            s - 2,
+            s - 2,
+            fill=cfg.COLOR_RESTORE_BG,
+            outline=cfg.COLOR_RESTORE_RING,
+            width=2,
+        )
+        self.restore_canvas.create_text(
+            s // 2,
+            s // 2,
+            text="●",
+            fill=cfg.COLOR_RESTORE_TEXT,
+            font=("Segoe UI", 12, "bold"),
+        )
+        self.restore_canvas.bind("<Button-1>", lambda _e: self.show_pet())
+        self.restore_win.withdraw()
+
+        # Right-click context menu
+        self.menu = tk.Menu(self.root, tearoff=0)
+        self.menu.add_command(label="Nói chuyện", command=self._show_input_popup)
+        self.menu.add_command(label="Nhật ký", command=lambda: self._dispatch("/nhatky"))
+        self.menu.add_command(label="Ẩn pet", command=self.hide_pet)
+        if self.engine.debug:
+            self.menu.add_command(label="Bảng debug", command=self._open_debug_panel)
+        self.menu.add_separator()
+        self.menu.add_command(label="Thoát", command=self.close)
+
+        self.render(self._current_state)
+        self._schedule_tick()
+
+    def _work_area(self) -> tuple[int, int, int, int]:
+        wa = screen_workarea.get_work_area()
+        if wa is not None:
+            l, t, r, b = wa
+            return (
+                l + cfg.WORK_AREA_MARGIN,
+                t + cfg.WORK_AREA_MARGIN,
+                r - cfg.WORK_AREA_MARGIN,
+                b - cfg.WORK_AREA_MARGIN,
+            )
+        sw = max(400, int(self.root.winfo_screenwidth()))
+        sh = max(300, int(self.root.winfo_screenheight()))
+        return (cfg.WORK_AREA_MARGIN, cfg.WORK_AREA_MARGIN, sw - cfg.WORK_AREA_MARGIN, sh - 48)
+
+    def render(self, state: BodyState) -> None:
+        """Render BodyState onto the Canvas and optional BubblePopup."""
+        if self._closed:
+            return
+        self._current_state = state
+        shown = self.preview.resolve(state)
+        blink = (self._phase % cfg.BLINK_EVERY_TICKS) == 0
+        pet_canvas.draw_pet(
+            self.canvas,
+            shown,
+            phase=self._phase,
+            facing=self._facing,
+            blink=blink,
+            tilt_offset=self._tilt_offset,
+        )
+        if shown.bubble_text:
+            self._show_bubble(shown.bubble_text, shown.bubble_kind, shown.bubble_data)
+        if self.debug_panel is not None:
+            self.debug_panel.refresh()
+
+    def _refresh_from_engine(self, *, clear_bubble: bool = False) -> None:
+        bubble_text = None if clear_bubble else self._current_state.bubble_text
+        bubble_kind = "info" if clear_bubble else self._current_state.bubble_kind
+        bubble_data = None if clear_bubble else self._current_state.bubble_data
+        real_state = self.engine.get_body_state(
+            bubble_text=bubble_text,
+            bubble_kind=bubble_kind,
+            bubble_data=bubble_data,
+        )
+        self.render(real_state)
+
+    def _cancel_bubble_timer(self) -> None:
+        if self._bubble_timer_id is not None:
+            try:
+                self.root.after_cancel(self._bubble_timer_id)
+            except tk.TclError:
+                pass
+            self._bubble_timer_id = None
+
+    def _hide_bubble(self) -> None:
+        self._cancel_bubble_timer()
+        for child in self.bubble_actions.winfo_children():
+            child.destroy()
+        self.bubble_actions.pack_forget()
+        self.bubble_win.withdraw()
+
+    def _show_bubble(self, text: str, kind: str, data: str | None) -> None:
+        if self._hidden or self._closed:
+            return
+        self._cancel_bubble_timer()
+        for child in self.bubble_actions.winfo_children():
+            child.destroy()
+        self.bubble_actions.pack_forget()
+
+        self.bubble_label.configure(text=text)
+
+        has_actions = False
+        if kind == "chat_reply":
+            has_actions = True
+            tk.Button(
+                self.bubble_actions,
+                text="Đúng",
+                font=("Segoe UI", 8),
+                command=lambda: self._dispatch("/dung"),
+            ).pack(side=tk.LEFT, padx=(0, 4))
+            tk.Button(
+                self.bubble_actions,
+                text="Sai rồi",
+                font=("Segoe UI", 8),
+                command=lambda: self._open_teach_box("Câu đúng:", mode="sai_wrong"),
+            ).pack(side=tk.LEFT)
+        elif kind == "chat_unknown":
+            has_actions = True
+            tk.Button(
+                self.bubble_actions,
+                text="Dạy con",
+                font=("Segoe UI", 8),
+                command=lambda: self._open_teach_box("Dạy con:", mode="teach_reply"),
+            ).pack(side=tk.LEFT)
+        elif kind == "ask_word" and data:
+            has_actions = True
+            w = data
+            tk.Button(
+                self.bubble_actions,
+                text="Dạy con",
+                font=("Segoe UI", 8),
+                command=lambda word=w: self._open_teach_box(f"{word} là:", mode="word", word=word),
+            ).pack(side=tk.LEFT)
+        elif kind == "rule_reaction":
+            has_actions = True
+            tk.Button(
+                self.bubble_actions,
+                text="Giữ luật",
+                font=("Segoe UI", 8),
+                command=lambda: self._dispatch("/giu"),
+            ).pack(side=tk.LEFT, padx=(0, 4))
+            tk.Button(
+                self.bubble_actions,
+                text="Chiều",
+                font=("Segoe UI", 8),
+                command=lambda: self._dispatch("/chieu"),
+            ).pack(side=tk.LEFT)
+
+        if has_actions:
+            self.bubble_actions.pack(anchor="w", pady=(6, 0))
+
+        self.bubble_win.update_idletasks()
+        bw = max(120, self.bubble_win.winfo_reqwidth())
+        bh = max(40, self.bubble_win.winfo_reqheight())
+        bx, by = pet_canvas.compute_bubble_position(
+            self._pet_x,
+            self._pet_y,
+            cfg.PET_CANVAS_WIDTH,
+            cfg.PET_CANVAS_HEIGHT,
+            bw,
+            bh,
+            self._work_area(),
+        )
+        self.bubble_win.geometry(f"+{bx}+{by}")
+        self.bubble_win.deiconify()
+        self.bubble_win.lift()
+
+        ttl = int(CORRECTION_TTL_SECONDS * 1000) if has_actions else cfg.BUBBLE_TTL_MS
+        self._bubble_timer_id = self.root.after(ttl, self._hide_bubble)
+
+    def _hide_teach_box(self) -> None:
+        self._teach_mode = "sai_wrong"
+        self._teach_word = None
+        self.teach_entry.delete(0, tk.END)
+        self.teach_frame.pack_forget()
+
+    def _cancel_teach_box(self) -> None:
+        self._hide_teach_box()
+        self.entry.focus_set()
+
+    def _open_teach_box(
+        self,
+        label_text: str,
+        *,
+        mode: str,
+        word: str | None = None,
+    ) -> None:
+        self._teach_mode = mode
+        self._teach_word = word
+        self.teach_label.configure(text=label_text)
+        if not self.teach_frame.winfo_ismapped():
+            self.teach_frame.pack(fill=tk.X, padx=8, pady=(8, 0), before=self.input_row)
+        self.teach_entry.delete(0, tk.END)
+        self._show_input_popup()
+        self.teach_entry.focus_set()
+
+    def _position_input_popup(self) -> None:
+        self.input_win.update_idletasks()
+        req_h = max(cfg.INPUT_POPUP_HEIGHT, self.input_win.winfo_reqheight())
+        ix, iy = pet_canvas.compute_input_position(
+            self._pet_x,
+            self._pet_y,
+            cfg.PET_CANVAS_WIDTH,
+            cfg.PET_CANVAS_HEIGHT,
+            cfg.INPUT_POPUP_WIDTH,
+            req_h,
+            self._work_area(),
+        )
+        self.input_win.geometry(f"{cfg.INPUT_POPUP_WIDTH}x{req_h}+{ix}+{iy}")
+
+    def _show_input_popup(self) -> None:
+        if self._hidden or self._closed:
+            return
+        self._position_input_popup()
+        self.input_win.deiconify()
+        self.input_win.lift()
+        self.input_win.focus_force()
+        if self.teach_frame.winfo_ismapped():
+            self.teach_entry.focus_set()
+        else:
+            self.entry.focus_set()
+
+    def _hide_input_popup(self) -> None:
+        self._hide_teach_box()
+        self.input_win.withdraw()
+
+    def _toggle_input_popup(self) -> None:
+        if self.input_win.winfo_ismapped():
+            self._hide_input_popup()
+        else:
+            self._show_input_popup()
+
+    def _on_left_press(self, event: tk.Event[tk.Misc]) -> None:
+        self._drag_origin = (event.x_root, event.y_root, self._pet_x, self._pet_y)
+        self._drag_moved = False
+
+    def _on_left_drag(self, event: tk.Event[tk.Misc]) -> None:
+        if self._drag_origin is None:
+            return
+        sx, sy, ox, oy = self._drag_origin
+        dx = event.x_root - sx
+        dy = event.y_root - sy
+        if (
+            abs(dx) >= cfg.PET_DRAG_THRESHOLD_PX
+            or abs(dy) >= cfg.PET_DRAG_THRESHOLD_PX
+        ):
+            self._drag_moved = True
+            self._is_moving = False
+            nx, ny = pet_canvas.clamp_position(
+                ox + dx,
+                oy + dy,
+                cfg.PET_CANVAS_WIDTH,
+                cfg.PET_CANVAS_HEIGHT,
+                self._work_area(),
+            )
+            self._pet_x, self._pet_y = nx, ny
+            self.root.geometry(f"+{nx}+{ny}")
+            if self.bubble_win.winfo_ismapped():
+                bw = max(120, self.bubble_win.winfo_width())
+                bh = max(40, self.bubble_win.winfo_height())
+                bx, by = pet_canvas.compute_bubble_position(
+                    nx,
+                    ny,
+                    cfg.PET_CANVAS_WIDTH,
+                    cfg.PET_CANVAS_HEIGHT,
+                    bw,
+                    bh,
+                    self._work_area(),
+                )
+                self.bubble_win.geometry(f"+{bx}+{by}")
+            if self.input_win.winfo_ismapped():
+                self._position_input_popup()
+
+    def _on_left_release(self, _event: tk.Event[tk.Misc]) -> None:
+        moved = self._drag_moved
+        self._drag_origin = None
+        self._drag_moved = False
+        if not moved:
+            self._toggle_input_popup()
+
+    def _on_right_click(self, event: tk.Event[tk.Misc]) -> None:
+        try:
+            self.menu.tk_popup(event.x_root, event.y_root)
+        finally:
+            self.menu.grab_release()
+
+    def hide_pet(self) -> None:
+        """Hide pet + bubble + input and show floating circular restore button."""
+        if self._hidden or self._closed:
+            return
+        self._hidden = True
+        self._hide_bubble()
+        self._hide_input_popup()
+        self.root.withdraw()
+        rx, ry = pet_canvas.compute_restore_dot_position(self._work_area())
+        self.restore_win.geometry(f"{cfg.RESTORE_DOT_SIZE}x{cfg.RESTORE_DOT_SIZE}+{rx}+{ry}")
+        self.restore_win.deiconify()
+        self.restore_win.lift()
+
+    def show_pet(self) -> None:
+        """Restore hidden pet body from floating restore button."""
+        if not self._hidden or self._closed:
+            return
+        self._hidden = False
+        self.restore_win.withdraw()
+        self.root.deiconify()
+        self.root.lift()
+        self._refresh_from_engine(clear_bubble=True)
+
+    def _open_debug_panel(self) -> None:
+        if not self.engine.debug or self._closed:
+            return
+        if self.debug_panel is not None:
+            try:
+                if self.debug_panel.win.winfo_exists():
+                    self.debug_panel.win.deiconify()
+                    self.debug_panel.win.lift()
+                    self.debug_panel.refresh()
+                    return
+            except tk.TclError:
+                pass
+        self.debug_panel = DebugPanel(
+            self.root,
+            self.engine,
+            self.preview,
+            clock=self.clock,
+            is_real_db=self.is_real_db,
+            on_refresh=lambda: self._refresh_from_engine(clear_bubble=False),
+        )
+
+    def _dispatch(self, command: str) -> None:
+        cleaned = command.strip()
+        if not cleaned or self._closed:
+            return
+        self.preview.clear_preview()
+        self._hide_teach_box()
+
+        try:
+            reply = self.engine.handle(cleaned)
+        except Exception:
+            tb_text = traceback.format_exc()
+            sys.stderr.write(tb_text)
+            sys.stderr.flush()
+            try:
+                _log_error_traceback(tb_text, self.error_log_path)
+            except OSError:
+                pass
+            reply = Reply("(lỗi nội bộ, xem log)")
+
+        if reply.exit:
+            self.close()
+            return
+
+        new_state = self.engine.get_body_state(
+            bubble_text=reply.text or None,
+            bubble_kind=reply.kind,
+            bubble_data=reply.data,
+        )
+        self.render(new_state)
+
+    def _on_send(self, _event: tk.Event[tk.Misc] | None = None) -> None:
+        text = self.entry.get()
+        self.entry.delete(0, tk.END)
+        self._dispatch(text)
+
+    def _on_teach_submit(self, _event: tk.Event[tk.Misc] | None = None) -> None:
+        content = self.teach_entry.get().strip()
+        if not content:
+            return
+        mode = self._teach_mode
+        word = self._teach_word
+        if mode == "word" and word:
+            self._dispatch(f"{word} là {content}")
+        else:
+            self._dispatch(f"/sai {content}")
+
+    def _step_animation(self) -> None:
+        self._anim_timer_id = None
+        if self._closed:
+            return
+        self._phase = (self._phase + 1) % 10000
+
+        if not self._hidden and self._drag_origin is None and not self.preview.is_active:
+            self._walk_ticks_left -= 1
+            if self._walk_ticks_left <= 0:
+                if self._is_moving:
+                    self._is_moving = False
+                    self._tilt_offset = 0.0
+                    self._walk_ticks_left = self._rng.randint(
+                        cfg.WALK_PAUSE_MIN_TICKS,
+                        cfg.WALK_PAUSE_MAX_TICKS,
+                    )
+                else:
+                    # Only stroll when calm enough (not cowering or sleeping/tired)
+                    if self._current_state.posture not in ("cower", "turned_away"):
+                        self._is_moving = True
+                        self._facing = self._rng.choice((-1, 1))
+                        self._walk_ticks_left = self._rng.randint(
+                            cfg.WALK_MOVE_MIN_TICKS,
+                            cfg.WALK_MOVE_MAX_TICKS,
+                        )
+                    else:
+                        self._walk_ticks_left = cfg.WALK_PAUSE_MAX_TICKS
+
+            if self._is_moving:
+                wa = self._work_area()
+                step = cfg.WALK_STEP_PX * self._facing
+                nx = self._pet_x + step
+                clamped_x, clamped_y = pet_canvas.clamp_position(
+                    nx,
+                    self._pet_y,
+                    cfg.PET_CANVAS_WIDTH,
+                    cfg.PET_CANVAS_HEIGHT,
+                    wa,
+                )
+                if clamped_x != nx:
+                    self._facing *= -1
+                self._pet_x, self._pet_y = clamped_x, clamped_y
+                self._tilt_offset = 5.0 * self._facing
+                self.root.geometry(f"+{clamped_x}+{clamped_y}")
+
+            shown = self.preview.resolve(self.engine.get_body_state(
+                bubble_text=self._current_state.bubble_text,
+                bubble_kind=self._current_state.bubble_kind,
+                bubble_data=self._current_state.bubble_data,
+            ))
+            self._current_state = shown
+            blink = (self._phase % cfg.BLINK_EVERY_TICKS) == 0
+            pet_canvas.draw_pet(
+                self.canvas,
+                shown,
+                phase=self._phase,
+                facing=self._facing,
+                blink=blink,
+                tilt_offset=self._tilt_offset,
+            )
+            if self.debug_panel is not None and (self._phase % 5 == 0):
+                self.debug_panel.refresh()
+
+        self._schedule_tick()
+
+    def _schedule_tick(self) -> None:
+        if self._closed:
+            return
+        shown = self.preview.resolve(self._current_state)
+        delay = pet_canvas.select_frame_interval_ms(shown, self._is_moving)
+        self._anim_timer_id = self.root.after(delay, self._step_animation)
+
+    def close(self) -> None:
+        """Close windows and DB cleanly once."""
+        if self._closed:
+            return
+        self._closed = True
+        if self._anim_timer_id is not None:
+            try:
+                self.root.after_cancel(self._anim_timer_id)
+            except tk.TclError:
+                pass
+            self._anim_timer_id = None
+        self._cancel_bubble_timer()
+        if self.debug_panel is not None:
+            self.debug_panel.close()
+        if self.on_close is not None:
+            self.on_close()
+        try:
+            self.root.destroy()
+        except tk.TclError:
+            pass
+
+    def run(self) -> None:
+        """Run Tkinter main event loop."""
+        self.root.mainloop()

@@ -18,14 +18,16 @@
 ```text
 +---------------------------------------------------------------+
 |  ui / sensors                                                 |
-|    main.py -> ui/chat_window.py    cli.py                     |
-|    sensors/mem_stats.py (ctypes Working Set, không SQL)      |
+|    main.py -> ui/pet_body.py (pet_canvas, debug_panel, ui_cfg)|
+|            -> ui/chat_window.py    cli.py                     |
+|    sensors/{mem_stats, screen_workarea}.py (ctypes, không SQL)|
 +------------------------------+--------------------------------+
-                               | Engine.handle / getters
+                               | Engine.handle / get_body_state
                                v
 +---------------------------------------------------------------+
 |  core                                                         |
 |    engine.py ---> router.py ---> text_norm.py                 |
+|    body_state.py (giao diện)     clock.py (AdjustableClock)   |
 +---+--------------------------+--------------------------------+
     |                          |
     v                          |
@@ -47,13 +49,20 @@
 
 | File / Module | Vai trò | Phụ thuộc |
 |---|---|---|
-| `main.py` | Điểm vào GUI: đọc cờ debug, mở DB, gọi `record_session_open()`, tiêm `mem_stats.get_process_memory_mb`, chạy `ChatWindow` | `storage.db`, `core.engine`, `sensors.mem_stats`, `ui.chat_window` |
+| `main.py` | Điểm vào GUI: bật DPI awareness, chọn `--ui body|chat` (mặc định `body`), chặn tua trên `mind.db` thật, tiêm `mem_stats` | `storage.db`, `core.*`, `sensors.*`, `ui.*` |
 | `cli.py` | Giao diện dòng lệnh REPL (hỗ trợ `--db`, `--debug`), gọi `record_session_open()`, tiêm `mem_stats.get_process_memory_mb`, giữ `handle_line` | `storage.db`, `core.engine`, `sensors.mem_stats` |
-| `ui/chat_window.py` | Cửa sổ Tkinter, nút `Nhật ký`, nút ngữ cảnh, `root.after()` cập nhật năng lượng/stress/RAM, ghi `storage/error.log` | `tkinter`, `core.engine`, `mind.vitality` (`UI_ENERGY_REFRESH_MS`) |
+| `ui/ui_config.py` | Tham số giao diện tập trung: màu thiết kế (`#8a8a8a`/`#6b6b6b`/`#b5b5b5`/`#111111`), key `#ff00fe`, kích thước, FPS, TTL | — |
+| `ui/pet_canvas.py` | Toán học vùng màn hình/bong bóng/DPI & bộ vẽ 6 lớp thuần code `tk.Canvas` (giọt nước nghiêng, mắt trắng-đen, `X`, 3 ngón, đuôi nhọn) | `core.body_state`, `ui.ui_config` |
+| `ui/pet_body.py` | Vật thể nổi tự do `-topmost` + `-transparentcolor`, bong bóng `Toplevel`, ô nhập `-toolwindow`, nút tròn gọi lại, `root.after()` | `tkinter`, `core.*`, `sensors.screen_workarea`, `ui.*` |
+| `ui/debug_panel.py` | Cửa sổ debug (`debug=True`): bảng trạng thái, RAM, tua thời gian (`AdjustableClock`), đặt trạng thái mẫu chỉ trong RAM, reset | `tkinter`, `core.*`, `mind.expressions`, `ui.ui_config` |
+| `ui/chat_window.py` | Cửa sổ chat dự phòng (`--ui chat`), nút `Nhật ký`, nút ngữ cảnh, `root.after()` cập nhật debug, ghi `storage/error.log` | `tkinter`, `core.engine`, `mind.vitality` (`UI_ENERGY_REFRESH_MS`) |
 | `sensors/mem_stats.py` | Đọc `WorkingSetSize` và `PeakWorkingSetSize` qua Windows `ctypes` (`GetProcessMemoryInfo`), an toàn ngoài Windows, không SQL | `ctypes`, `os` |
+| `sensors/screen_workarea.py` | Kích hoạt `DPI awareness` và đọc vùng làm việc `SPI_GETWORKAREA` qua Windows `ctypes`, an toàn ngoài Windows, không SQL | `ctypes`, `os` |
+| `core/body_state.py` | Hợp đồng `BodyState` (6 trường + `bubble_text`) và `BodyRenderer` Protocol đẩy ra renderer (0 Tkinter, 0 SQL) | `dataclasses`, `typing` |
+| `core/clock.py` | `AdjustableClock` (tua thời gian ảo) và `is_real_db_path()` chuẩn hóa hoa/thường & dấu gạch bảo vệ `mind.db` thật | `storage.db` |
 | `core/text_norm.py` | Chuẩn hóa Unicode NFC/bỏ dấu, `has_accents()`, tách câu dạy/hỏi, cắt từ đệm | `re`, `unicodedata` |
 | `core/router.py` | Phân loại thuần câu nhập thành `(kind, payload)` theo thứ tự ưu tiên | `core.text_norm` |
-| `core/engine.py` | Điều phối lượt chat, TTL 60s, cooldown 600s, getter cảm xúc chỉ-đọc `get_emotion*`, `format_debug_status()`, trả `Reply` | `core.router`, `core.text_norm`, `mind.*`, `storage.db` |
+| `core/engine.py` | Điều phối lượt chat, TTL 60s, cooldown 600s, getter chỉ-đọc `get_emotion*` & `get_body_state()`, `format_debug_status()`, trả `Reply` | `core.*`, `mind.*`, `storage.db` |
 | `mind/concepts.py` | Dạy theo `norm_key`, tra cứu 2 tầng `resolve_concept()`, hỏi/quên `is_a`, gán `valence` | `core.text_norm`, `mind.vitality`, `storage.queries` |
 | `mind/language.py` | Học câu theo `input_norm`/`input_key`, khớp 2 tầng + fuzzy, n-gram, tìm từ lạ 2 tầng | `core.text_norm`, `storage.queries` |
 | `mind/rules.py` | Parse/lưu luật, cập nhật `/giu` & `/chieu`, trừ `vital_state` và ghi log | `core.text_norm`, `mind.will`, `storage.queries` |
@@ -146,6 +155,9 @@ Toàn bộ hằng số tuning (tên, giá trị, file, ý nghĩa) được tách
 | (d') `ChatWindow` sau 20 lượt gồm `/nhatky` (`3b.3`) | DB tạm mới / Bản sao `mind.db` | `31.3` / `31.4 MB` (`31.31` / `31.35`) | `31.3` / `31.4 MB` (`31.32` / `31.36`) | Đạt (~9.0% / ~6.3%) |
 | (e') `ChatWindow` mở/nhàn rỗi (`3b.6` lớp 0) | DB tạm mới / Bản sao `mind.db` | `31.6` / `31.8 MB` (`31.60` / `31.83`) | `31.6` / `31.8 MB` (`31.61` / `31.84`) | Đạt (~9.1% / ~6.4%) |
 | (f') `ChatWindow` sau 20 lượt gồm `/tinhcach`, `/nhatky` (`3b.6`) | DB tạm mới / Bản sao `mind.db` | `32.3` / `32.4 MB` (`32.30` / `32.44`) | `32.3` / `32.4 MB` (`32.30` / `32.44`) | Đạt (~9.3% / ~6.5%) |
+| (g1) `PetBodyWindow` mở & nhàn rỗi (`slice-4a`) | DB tạm mới / Bản sao `mind.db` | `32.1` / `33.3 MB` (`32.14` / `33.27`) | `32.1` / `33.3 MB` (`32.14` / `33.27`) | Đạt (~9.5% / ~6.7%) |
+| (g2) `PetBodyWindow` sau 20 lượt + 9 biểu cảm (`slice-4a`) | DB tạm mới / Bản sao `mind.db` | `32.9` / `32.8 MB` (`32.92` / `32.78`) | `32.9` / `32.8 MB` (`32.92` / `32.79`) | Đạt (~9.4% / ~6.6%) |
+| (g3) `PetBodyWindow` + `DebugPanel` + preview + tua (`slice-4a`) | DB tạm mới / Bản sao `mind.db` | `32.9` / `33.1 MB` (`32.90` / `33.14`) | `32.9` / `33.1 MB` (`32.91` / `33.15`) | Đạt (~9.5% / ~6.6%) |
 
 ## 7. Quy ước làm việc
 
@@ -159,13 +171,13 @@ Toàn bộ hằng số tuning (tên, giá trị, file, ý nghĩa) được tách
 
 ## 8. Trạng thái hiện tại
 
-- **Các slice đã xong theo `git tag`:** `slice-2` (gồm lát 1+2), `slice-2.1`, `slice-3a`, `slice-3a.1`, `slice-3a.2`, `slice-3a.3`, `slice-3a.4`, `slice-3a.5`, `slice-3a.6`, `slice-3a.7`, `slice-3b.1`, `slice-3b.2`, `slice-3b.2.1`, `slice-3b.2.2`, `slice-3b.2.2.1`, `slice-3b.2.3`, `slice-3b.2.3.1`, `slice-3b.4`, `slice-3b.4.1`, `slice-3b.5`, `slice-3b.5.1`, `slice-3b.5.2`, `slice-3b.3`, `slice-3b.6`.
-- **Trạng thái phiên bản:** tag `slice-3b.6` (191/191 test pass, schema version `12`, migration mới nhất: `012_personality.sql`).
-- **Thứ tự slice còn lại:** `slice 4` (vật thể nổi tự do, kèm công cụ debug) → lớp 1 (5 bước) *(đã chốt; lý do: muốn có thân xác desktop sớm; ghi chú: lớp 1 lùi sau `slice 4` nên giữa hai slice pet chỉ hiểu chửi bằng luật)* → phần sau (đề xuất, chưa duyệt): nhận biết hoàn cảnh → trò nhỏ với pet → xem cùng → khung kỹ năng → thao tác bằng làm mẫu.
+- **Các slice đã xong theo `git tag`:** `slice-2` (gồm lát 1+2), `slice-2.1`, `slice-3a`, `slice-3a.1`, `slice-3a.2`, `slice-3a.3`, `slice-3a.4`, `slice-3a.5`, `slice-3a.6`, `slice-3a.7`, `slice-3b.1`, `slice-3b.2`, `slice-3b.2.1`, `slice-3b.2.2`, `slice-3b.2.2.1`, `slice-3b.2.3`, `slice-3b.2.3.1`, `slice-3b.4`, `slice-3b.4.1`, `slice-3b.5`, `slice-3b.5.1`, `slice-3b.5.2`, `slice-3b.3`, `slice-3b.6`, `slice-3b.6.1`, `slice-4a`.
+- **Trạng thái phiên bản:** tag `slice-4a` (200/200 test pass, schema version `12`, migration mới nhất: `012_personality.sql`).
+- **Thứ tự slice còn lại:** `SPIKE B` (`experiments/godot_spike/`, đo & so sánh, không merge) → `slice-4b` (chán/cô đơn) → `slice-4c` (leo/treo cửa sổ) → lớp 1 (5 bước) *(ghi chú: lớp 1 lùi sau `slice 4` nên giữa hai giai đoạn pet chỉ hiểu chửi bằng luật)* → phần sau (đề xuất, chưa duyệt): nhận biết hoàn cảnh → trò nhỏ với pet → xem cùng → khung kỹ năng → thao tác bằng làm mẫu.
 
 ## 9. Lệch / Rủi ro
 
-1. **Chưa có tính năng đã chốt cho các slice sắp tới:** chưa có bộ vẽ hình pet (`slice 4`); phần `consolidation` chưa tồn tại.
+1. **Chưa có tính năng đã chốt cho các slice sắp tới:** chưa có phần `4b` (chán/cô đơn), `4c` (leo/treo cửa sổ), SPIKE B Godot (`experiments/godot_spike/`) và phần `consolidation`.
 2. **Dữ liệu chồng chéo trong schema:** tồn tại song song `vital_state` (thang `0..1`, bị `/chieu` sửa `energy`, `hunger`, `irritation` trong `mind/rules.py`) với `pet_study_energy` và `pet_stress` (thang `0..100` trong `mind/vitality.py`) — giữ nguyên tách biệt tới `slice 4`.
 3. **Bảng & trường chưa khai thác:** bảng `memories` / `memories_fts` chỉ được test FTS ở `tests/test_slice1.py`, chưa có luồng sản phẩm nào ghi/đọc; hai chỉ số `memory` và `stubbornness` trong `pet_traits` mới chỉ lưu, chưa tác động hành vi.
 4. **Luồng `phrase_memory` bị rẽ nhánh một nửa:** `Engine` vẫn hỗ trợ dạy `dạy nói:` vào `phrase_memory`, nhưng nhánh `chat` không còn gọi `language.generate()` từ Slice 3a.3; hàm `language.correct()` giữ lại chỉ để phục vụ test cũ (`test_slice2.py`), và `language.find_unknown_word()` vẫn đọc `phrase_memory` (`next_token` và `context_key`) làm từ đã biết.
