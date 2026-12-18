@@ -111,6 +111,9 @@ POSITIVE_PHAN_KHICH_MILESTONE_GAIN = 18.0
 POSITIVE_INSULT_DAMPING = 0.25
 MIXED_INSULT_FACTOR = 0.6
 
+RAM_SOFT_LIMIT_MB = 350.0
+RAM_HARD_LIMIT_MB = 500.0
+
 STRESS_REPLIES: dict[str, tuple[str, ...]] = {
     "buon": (
         "Con hơi buồn khi nghe vậy...",

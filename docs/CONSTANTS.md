@@ -1,6 +1,6 @@
 # Bảng hằng số cấu hình ProjectPet (`my_pet`)
 
-Tài liệu liệt kê toàn bộ các hằng số điều chỉnh và tham số mặc định có trong code tại thời điểm `slice-3b.5.1` (bổ sung `POSITIVE_HANH_DIEN_KNOWLEDGE_GAP_SEC`, `KNOWLEDGE_PRAISED_MAX_ENTRIES`, `MIXED_INSULT_FACTOR`).
+Tài liệu liệt kê toàn bộ các hằng số điều chỉnh và tham số mặc định có trong code tại thời điểm `slice-3b.5.2` (bổ sung `RAM_SOFT_LIMIT_MB`, `RAM_HARD_LIMIT_MB`).
 
 ## 1. Chỉ số bẩm sinh, năng lượng học, cảm xúc và stress (`mind/vitality.py`)
 
@@ -93,6 +93,8 @@ Tài liệu liệt kê toàn bộ các hằng số điều chỉnh và tham số
 | `SULK_IDLE_REPLIES` | 2 mẫu câu dỗi | Câu phản hồi khi đang `doi` nhận chat trung tính chưa dạy |
 | `AMBIGUOUS_PRAISE_PARTICLES` | `{"quá", "thật", "ghê", "thế", "vậy", "dữ"}` | Trợ từ sau từ khen khiến lời khen bị coi là mơ hồ/trung lập |
 | `AMBIGUOUS_PRAISE_PARTICLE_KEYS` | `{"qua", "that", "ghe", "the", "vay", "du"}` | Bản không dấu của `AMBIGUOUS_PRAISE_PARTICLES` |
+| `RAM_SOFT_LIMIT_MB` | `350.0` | Ngưỡng mềm RAM working set (MB) gắn cờ `[CAO]` / `[ĐỈNH CAO]` ở dòng debug |
+| `RAM_HARD_LIMIT_MB` | `500.0` | Ngưỡng cứng RAM working set (MB) gắn cờ `[VƯỢT CỨNG]` khi `peak >= 500.0` |
 
 ## 2. Luật, ý chí và phản ứng (`mind/rules.py`, `mind/will.py`)
 

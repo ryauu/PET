@@ -6,6 +6,7 @@ import argparse
 import sys
 
 from core.engine import Engine
+from sensors import mem_stats
 from storage import db
 
 
@@ -49,7 +50,11 @@ def main(argv: list[str] | None = None) -> None:
     conn = db.connect(args.db)
     try:
         db.init_schema(conn)
-        engine = Engine(conn, debug=debug)
+        engine = Engine(
+            conn,
+            debug=debug,
+            memory_reader=mem_stats.get_process_memory_mb,
+        )
         print("my_pet sẵn sàng. Nhập 'thoát' để dừng.")
         if engine.debug:
             print(_format_debug_status(engine))

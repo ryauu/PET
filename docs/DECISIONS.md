@@ -32,7 +32,7 @@
 - **Công cụ debug cho slice 4 (chỉ khi bật cờ debug):** tua thời gian (`+10 phút`/`+6 giờ`/`+1 ngày`) dùng đồng hồ inject, bảng trạng thái, nút đặt trạng thái mẫu, nút đặt lại, dòng RAM tiến trình.
 
 ## Thứ tự slice còn lại (ĐỀ XUẤT, chưa duyệt)
-Đã xong đến `3b.5.1` (chống cày `hanh_dien` 600s/256 khóa + Q5 chửi nhẹ `0.6x`, schema v10, 166/166 test). Đề xuất còn lại (chưa duyệt): `3b.5.2` (đo RAM) → `3b.3` → tính cách hình thành (lớp 0) → lớp 1 (5 bước) → `slice 4` (kèm công cụ debug) → nhận biết hoàn cảnh → trò nhỏ với pet → xem cùng → khung kỹ năng → thao tác bằng làm mẫu.
+Đã xong đến `3b.5.2` (đo RAM nền Working Set qua `sensors/mem_stats.py`, hiển thị ở `format_debug_status`, schema v10, 173/173 test). Đề xuất còn lại (chưa duyệt): `3b.3` (nhật ký) → tính cách hình thành (lớp 0) → lớp 1 (5 bước) → `slice 4` (kèm công cụ debug) → nhận biết hoàn cảnh → trò nhỏ với pet → xem cùng → khung kỹ năng → thao tác bằng làm mẫu.
 
 ## Quy ước làm việc với người dùng
 - Trước khi code mỗi slice: đọc code, chạy test, gửi PLAN và CHỜ người dùng duyệt. Không tự đổi hằng số khi chưa được duyệt.

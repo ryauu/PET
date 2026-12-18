@@ -59,6 +59,7 @@ class Engine:
         debug: bool = True,
         wall_clock: Callable[[], float] = time.time,
         local_tz: datetime.tzinfo | None = None,
+        memory_reader: Callable[[], tuple[float, float] | None] | None = None,
     ) -> None:
         self.conn = conn
         self.clock = clock
@@ -66,6 +67,7 @@ class Engine:
         self.debug = debug
         self.wall_clock = wall_clock
         self.local_tz = local_tz
+        self.memory_reader = memory_reader
         self.last_turn_context: tuple[list[tuple[str, str]], float, str | None, str] | None = None
         self.current_situation: str | None = None
         self.last_command_context: tuple[int, str, str, str, float] | None = None
@@ -185,12 +187,30 @@ class Engine:
         hurt = float(state["hurt"])
         scar = float(state["scar"])
         tag_suffix = f" [{', '.join(tags)}]" if tags else ""
-        return (
+        status = (
             f"Năng lượng: {energy:.1f}/100{tired_suffix} | "
             f"Stress: {stress:.1f}/100 | "
             f"Hurt: {hurt:.1f} | Scar: {scar:.1f} | "
             f"Cảm xúc: {primary}{tag_suffix}"
         )
+        if self.memory_reader is not None:
+            try:
+                mem = self.memory_reader()
+                if mem is not None:
+                    rss_mb = float(mem[0])
+                    peak_mb = float(mem[1])
+                    if peak_mb >= vitality.RAM_HARD_LIMIT_MB:
+                        ram_flag = " [VƯỢT CỨNG]"
+                    elif rss_mb >= vitality.RAM_SOFT_LIMIT_MB:
+                        ram_flag = " [CAO]"
+                    elif peak_mb >= vitality.RAM_SOFT_LIMIT_MB:
+                        ram_flag = " [ĐỈNH CAO]"
+                    else:
+                        ram_flag = ""
+                    status += f" | RAM: {rss_mb:.1f} MB (đỉnh {peak_mb:.1f} MB){ram_flag}"
+            except Exception:
+                pass
+        return status
 
     def handle(self, text: str) -> Reply:
         """Process one input line and return a Reply."""

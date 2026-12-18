@@ -19,7 +19,7 @@
 +---------------------------------------------------------------+
 |  ui / sensors                                                 |
 |    main.py -> ui/chat_window.py    cli.py                     |
-|    (sensors/: dự kiến, tạo ở slice-3b.5.2 — sensors/mem_stats.py)|
+|    sensors/mem_stats.py (ctypes Working Set, không SQL)      |
 +------------------------------+--------------------------------+
                                | Engine.handle / getters
                                v
@@ -46,10 +46,10 @@
 
 | File / Module | Vai trò | Phụ thuộc |
 |---|---|---|
-| `main.py` | Điểm vào GUI: đọc cờ debug, mở DB, chạy `ChatWindow` | `storage.db`, `core.engine`, `ui.chat_window` |
-| `cli.py` | Giao diện dòng lệnh REPL (hỗ trợ `--db`, `--debug`), giữ `handle_line` | `storage.db`, `core.engine` |
-| `ui/chat_window.py` | Cửa sổ Tkinter, nút ngữ cảnh, `root.after()` cập nhật năng lượng/stress, ghi `storage/error.log` | `tkinter`, `core.engine`, `mind.vitality` (`UI_ENERGY_REFRESH_MS`) |
-| `sensors/` | Dự kiến, tạo ở `slice-3b.5.2` (`sensors/mem_stats.py`) | — |
+| `main.py` | Điểm vào GUI: đọc cờ debug, mở DB, tiêm `mem_stats.get_process_memory_mb`, chạy `ChatWindow` | `storage.db`, `core.engine`, `sensors.mem_stats`, `ui.chat_window` |
+| `cli.py` | Giao diện dòng lệnh REPL (hỗ trợ `--db`, `--debug`), tiêm `mem_stats.get_process_memory_mb`, giữ `handle_line` | `storage.db`, `core.engine`, `sensors.mem_stats` |
+| `ui/chat_window.py` | Cửa sổ Tkinter, nút ngữ cảnh, `root.after()` cập nhật năng lượng/stress/RAM, ghi `storage/error.log` | `tkinter`, `core.engine`, `mind.vitality` (`UI_ENERGY_REFRESH_MS`) |
+| `sensors/mem_stats.py` | Đọc `WorkingSetSize` và `PeakWorkingSetSize` qua Windows `ctypes` (`GetProcessMemoryInfo`), an toàn ngoài Windows, không SQL | `ctypes`, `os` |
 | `core/text_norm.py` | Chuẩn hóa Unicode NFC/bỏ dấu, `has_accents()`, tách câu dạy/hỏi, cắt từ đệm | `re`, `unicodedata` |
 | `core/router.py` | Phân loại thuần câu nhập thành `(kind, payload)` theo thứ tự ưu tiên | `core.text_norm` |
 | `core/engine.py` | Điều phối lượt chat, TTL 60s, cooldown 600s, getter cảm xúc chỉ-đọc `get_emotion*`, `format_debug_status()`, trả `Reply` | `core.router`, `core.text_norm`, `mind.*`, `storage.db` |
@@ -119,9 +119,21 @@
   - **Mô hình cảm xúc thuần (`compute_emotion` + `mind/expressions.py`, Slice 3b.4 → 3b.5):** hàm thuần `compute_emotion(state, now)` nhận state dự phóng chỉ-đọc (`Engine.get_emotion_state()` / `peek_*`, 0 ghi DB, không làm biến đổi `state`), trả `(primary, tags)` theo thứ tự ưu tiên `so_set > doi > tui > buon > phan_khich > hanh_dien > to_mo > vui > binh_thuong` và tối đa `EMOTION_MAX_TAGS = 2` tag phụ (`met` chỉ theo `tired`, `canh_giac`, `dang_nguoi`, `yen_tam`). Cảm xúc dương chỉ làm `primary` khi không rơi vào cảm xúc âm và `(hurt - scar) < HURT_CALM_LEVEL (20)`; khi `tired=True`, `phan_khich` bị chặn làm `primary` và rơi xuống `hanh_dien`/`to_mo`/`vui`. Các mức dương (`vui`, `to_mo`, `hanh_dien`, `phan_khich`) cộng dồn từ sự kiện (có chống cày), dập `* 0.25` khi bị chửi, và phai tuyến tính theo thời gian thực.
   - **Hợp đồng dữ liệu biểu cảm 6 trường cho bộ vẽ `slice 4` (`mind/expressions.py`):** mọi mục trong `EMOTION_EXPRESSIONS` (đủ 9 primary) đều trả về dict chuẩn gồm đủ 6 trường dữ liệu thuần **`expression`, `eyes`, `mouth`, `posture`, `brow`, `aura`** (kèm `primary` và `tags` từ `get_expression()`). Trong đó `brow` và `aura` là 2 trường mới thêm từ `3b.4.1`; `locked_fields` đảm bảo tag đứng trước thắng trên trường trùng (`yen_tam` dùng `aura="warm_calm"` để không đè `mouth`/`posture`). **Hiện chưa có bộ vẽ** (sẽ dựng ở `slice 4`); nhãn cảm xúc bằng chữ chỉ hiện qua `Engine.format_debug_status()` khi bật cờ `debug`.
 
-## 6. Bảng hằng số
+## 6. Bảng hằng số & Đo RAM nền
 
 Toàn bộ hằng số tuning (tên, giá trị, file, ý nghĩa) được tách riêng tại [docs/CONSTANTS.md](file:///c:/Users/duy/OneDrive/Desktop/PET/my_pet/docs/CONSTANTS.md) để giữ tài liệu kiến trúc tổng quan ngắn gọn dưới 400 dòng.
+
+**Đo RAM nền (`slice-3b.5.2`, `sensors/mem_stats.py`):**
+- Chỉ số đo là **Windows Working Set** (`WorkingSetSize` và `PeakWorkingSetSize` từ `PROCESS_MEMORY_COUNTERS`). Working set bao gồm cả các DLL dùng chung nên hơi cao hơn bộ nhớ riêng (*private bytes*); chấp nhận vì là cách đo thận trọng.
+- Cờ cảnh báo trên `Engine.format_debug_status()` (chỉ khi `debug=True`, không ghi DB): `[VƯỢT CỨNG]` khi `peak >= 500.0 MB`; `[CAO]` khi `rss >= 350.0 MB`; `[ĐỈNH CAO]` khi `peak >= 350.0 MB` mà `rss < 350.0 MB`.
+
+| Mốc đo (`slice-3b.5.2`, Windows 64-bit) | DB | RSS (`WorkingSetSize`) | Đỉnh (`PeakWorkingSetSize`) | So với 350 MB / 500 MB |
+|---|---|---|---|---|
+| (a) Python vừa chạy (chỉ import `sensors.mem_stats`) | — | `14.5 MB` (`14.49`) | `14.5 MB` (`14.49`) | Đạt (~4.1% / ~2.9%) |
+| (b) `ChatWindow` mở, nhàn rỗi | DB tạm mới | `30.5 MB` (`30.53`) | `30.5 MB` (`30.54`) | Đạt (~8.7% / ~6.1%) |
+| (b) `ChatWindow` mở, nhàn rỗi | Bản sao `mind.db` thật | `30.6 MB` (`30.63`) | `30.6 MB` (`30.63`) | Đạt (~8.8% / ~6.1%) |
+| (c) `ChatWindow` sau 20 lượt chat/dạy/hỏi | DB tạm mới | `31.0 MB` (`31.02`) | `31.0 MB` (`31.03`) | Đạt (~8.9% / ~6.2%) |
+| (c) `ChatWindow` sau 20 lượt chat/dạy/hỏi | Bản sao `mind.db` thật | `31.1 MB` (`31.09`) | `31.1 MB` (`31.10`) | Đạt (~8.9% / ~6.2%) |
 
 ## 7. Quy ước làm việc
 
@@ -135,13 +147,13 @@ Toàn bộ hằng số tuning (tên, giá trị, file, ý nghĩa) được tách
 
 ## 8. Trạng thái hiện tại
 
-- **Các slice đã xong theo `git tag`:** `slice-2` (gồm lát 1+2), `slice-2.1`, `slice-3a`, `slice-3a.1`, `slice-3a.2`, `slice-3a.3`, `slice-3a.4`, `slice-3a.5`, `slice-3a.6`, `slice-3a.7`, `slice-3b.1`, `slice-3b.2`, `slice-3b.2.1`, `slice-3b.2.2`, `slice-3b.2.2.1`, `slice-3b.2.3`, `slice-3b.2.3.1`, `slice-3b.4`, `slice-3b.4.1`, `slice-3b.5`, `slice-3b.5.1`.
-- **Trạng thái phiên bản:** tag `slice-3b.5.1` (166/166 test pass, schema version `10`, migration mới nhất: `010_positive_emotions.sql`).
-- **Thứ tự slice còn lại (ĐỀ XUẤT, chưa duyệt):** `3b.5.2` (đo RAM) → `3b.3` → tính cách hình thành (lớp 0) → lớp 1 (5 bước) → `slice 4` (kèm công cụ debug) → nhận biết hoàn cảnh → trò nhỏ với pet → xem cùng → khung kỹ năng → thao tác bằng làm mẫu.
+- **Các slice đã xong theo `git tag`:** `slice-2` (gồm lát 1+2), `slice-2.1`, `slice-3a`, `slice-3a.1`, `slice-3a.2`, `slice-3a.3`, `slice-3a.4`, `slice-3a.5`, `slice-3a.6`, `slice-3a.7`, `slice-3b.1`, `slice-3b.2`, `slice-3b.2.1`, `slice-3b.2.2`, `slice-3b.2.2.1`, `slice-3b.2.3`, `slice-3b.2.3.1`, `slice-3b.4`, `slice-3b.4.1`, `slice-3b.5`, `slice-3b.5.1`, `slice-3b.5.2`.
+- **Trạng thái phiên bản:** tag `slice-3b.5.2` (173/173 test pass, schema version `10`, migration mới nhất: `010_positive_emotions.sql`).
+- **Thứ tự slice còn lại (ĐỀ XUẤT, chưa duyệt):** `3b.3` (nhật ký) → tính cách hình thành (lớp 0) → lớp 1 (5 bước) → `slice 4` (kèm công cụ debug) → nhận biết hoàn cảnh → trò nhỏ với pet → xem cùng → khung kỹ năng → thao tác bằng làm mẫu.
 
 ## 9. Lệch / Rủi ro
 
-1. **Chưa có tính năng đã chốt cho các slice sắp tới:** chưa có nhật ký/thói quen (**3b.3**) và bộ vẽ hình pet (`slice 4`); thư mục `sensors/` và phần `consolidation` chưa tồn tại.
+1. **Chưa có tính năng đã chốt cho các slice sắp tới:** chưa có nhật ký/thói quen (**3b.3**) và bộ vẽ hình pet (`slice 4`); phần `consolidation` chưa tồn tại.
 2. **Dữ liệu chồng chéo trong schema:** tồn tại song song `vital_state` (thang `0..1`, bị `/chieu` sửa `energy`, `hunger`, `irritation` trong `mind/rules.py`) với `pet_study_energy` và `pet_stress` (thang `0..100` trong `mind/vitality.py`) — giữ nguyên tách biệt tới `slice 4`.
 3. **Bảng & trường chưa khai thác:** bảng `memories` / `memories_fts` chỉ được test FTS ở `tests/test_slice1.py`, chưa có luồng sản phẩm nào ghi/đọc; hai chỉ số `memory` và `stubbornness` trong `pet_traits` mới chỉ lưu, chưa tác động hành vi.
 4. **Luồng `phrase_memory` bị rẽ nhánh một nửa:** `Engine` vẫn hỗ trợ dạy `dạy nói:` vào `phrase_memory`, nhưng nhánh `chat` không còn gọi `language.generate()` từ Slice 3a.3; hàm `language.correct()` giữ lại chỉ để phục vụ test cũ (`test_slice2.py`), và `language.find_unknown_word()` vẫn đọc `phrase_memory` (`next_token` và `context_key`) làm từ đã biết.

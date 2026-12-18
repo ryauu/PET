@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 
 from core.engine import Engine
+from sensors import mem_stats
 from storage import db
 from ui.chat_window import ChatWindow
 
@@ -37,7 +38,11 @@ def main(argv: list[str] | None = None) -> None:
 
     try:
         db.init_schema(conn)
-        engine = Engine(conn, debug=debug)
+        engine = Engine(
+            conn,
+            debug=debug,
+            memory_reader=mem_stats.get_process_memory_mb,
+        )
         window = ChatWindow(engine, on_close=_close_db)
         window.run()
     finally:
