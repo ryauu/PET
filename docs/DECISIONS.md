@@ -55,3 +55,4 @@
 - Trước khi code mỗi slice: đọc code, chạy test, gửi PLAN và CHỜ người dùng duyệt. Không tự đổi hằng số khi chưa được duyệt.
 - Xong thì commit + tag theo tên slice, KHÔNG push (người dùng push từ terminal của họ vì lỗi TLS ở môi trường agent).
 - Hằng số để MỘT chỗ (`mind/vitality.py`); test inject clock, không sleep thật; chỉ lưu số/thời điểm, không lưu nội dung chat.
+- **Quy ước thư mục ảnh xem trước (`design/preview/`):** mọi ảnh chụp xem trước đều nằm trong `.gitignore` qua `design/`. Mỗi slice xuất ảnh vào `design/preview/<tên-slice>/`, trong đó có đúng **1 file `SEND_ME.png`** là ảnh tổng hợp duy nhất để gửi reviewer, còn ảnh lẻ / ảnh phóng lớn chi tiết để trong `design/preview/<tên-slice>/detail/`. Các ảnh chụp cũ gom vào `design/preview/_archive/` (không xóa). Script [tools/capture_preview.py](file:///c:/Users/duy/OneDrive/Desktop/PET/my_pet/tools/capture_preview.py) nhận `--slice <tên-slice>` và tự tạo thư mục, không ghi cứng đường dẫn slice.
