@@ -5,13 +5,13 @@
 `my_pet` là ứng dụng desktop pet bằng Python 3 sử dụng bộ nhớ SQLite cục bộ, hướng tới mô hình pet được **nuôi và dạy như người**: học khái niệm, học cách đáp lời theo ngữ cảnh, học luật có lý do/mức độ, có ý chí phản biện theo mức độ thấm luật, có chỉ số bẩm sinh, năng lượng học (mệt) và stress cảm xúc.
 
 **Các ràng buộc cứng (kiểm chứng trong code hiện tại):**
-- Chỉ dùng thư viện chuẩn Python (`sqlite3`, `tkinter`, `unicodedata`, `re`, `json`, `pathlib`, `argparse`, `traceback`, `random`, `math`, `time`), không cài gói ngoài. Mọi slice muốn dùng thư viện ngoài hoặc thread đều phải xin duyệt riêng kèm lý do và đo tải (xem [docs/DECISIONS.md](file:///c:/Users/duy/OneDrive/Desktop/PET/my_pet/docs/DECISIONS.md)).
+- Chỉ dùng thư viện chuẩn Python (`sqlite3`, `tkinter`, `unicodedata`, `re`, `json`, `pathlib`, `argparse`, `traceback`, `random`, `math`, `time`; và `ctypes` chỉ cho `sensors/`, đo RAM bằng `GetProcessMemoryInfo`), không cài gói ngoài. Mọi slice muốn dùng thư viện ngoài hoặc thread đều phải xin duyệt riêng kèm lý do và đo tải (xem [docs/DECISIONS.md](file:///c:/Users/duy/OneDrive/Desktop/PET/my_pet/docs/DECISIONS.md)).
 - **Ngân sách RAM `< 500MB` toàn tiến trình** (mức mềm `~350MB`, xem [docs/DECISIONS.md](file:///c:/Users/duy/OneDrive/Desktop/PET/my_pet/docs/DECISIONS.md)).
 - **Đơn luồng (`single-threaded`):** không tạo thread; mọi lịch cập nhật/ẩn nút UI chạy qua `root.after()` trong [ui/chat_window.py](file:///c:/Users/duy/OneDrive/Desktop/PET/my_pet/ui/chat_window.py).
 - **SQL thuần chỉ nằm trong `storage/`:** chỉ [storage/db.py](file:///c:/Users/duy/OneDrive/Desktop/PET/my_pet/storage/db.py), [storage/queries.py](file:///c:/Users/duy/OneDrive/Desktop/PET/my_pet/storage/queries.py), [storage/schema.sql](file:///c:/Users/duy/OneDrive/Desktop/PET/my_pet/storage/schema.sql) và `storage/migrations/` chứa SQL.
 - **Bảo vệ dữ liệu cục bộ:** [.gitignore](file:///c:/Users/duy/OneDrive/Desktop/PET/my_pet/.gitignore) chặn `storage/mind.db`, `*.db`, `*.db-wal`, `*.db-shm`, `storage/backups/`, `*.bak*`, `storage/error.log`.
 - **An toàn schema:** nâng version qua `schema_meta` + file `NNN_*.sql`; trước khi migrate DB đã tồn tại (`version >= 1`), `db.init_schema` bắt buộc backup bằng `sqlite3.Connection.backup()`.
-- **Nguyên tắc hành vi:** lệnh hệ thống (`thoát`, `sao lưu`) không bao giờ bị chặn kể cả khi pet mệt hay dỗi ([core/engine.py:Engine.handle](file:///c:/Users/duy/OneDrive/Desktop/PET/my_pet/core/engine.py)); pet luôn xưng `"con"`; không dùng model ML/LLM trong RAM.
+- **Nguyên tắc hành vi:** lệnh hệ thống (`thoát`, `sao lưu`) không bao giờ bị chặn kể cả khi pet mệt hay dỗi ([core/engine.py:Engine.handle](file:///c:/Users/duy/OneDrive/Desktop/PET/my_pet/core/engine.py)); pet luôn xưng `"con"`; không dùng LLM và không dùng framework ML trong RAM; ngoại lệ DUY NHẤT là bộ phân loại lớp 1 thuần stdlib (`< ~20MB`), đã duyệt hướng, xem [docs/DECISIONS.md](file:///c:/Users/duy/OneDrive/Desktop/PET/my_pet/docs/DECISIONS.md).
 
 ## 2. Sơ đồ 4 lớp (`ui/sensors`, `core`, `mind`, `storage`)
 
@@ -19,7 +19,7 @@
 +---------------------------------------------------------------+
 |  ui / sensors                                                 |
 |    main.py -> ui/chat_window.py    cli.py                     |
-|    (sensors/ chưa tồn tại trong repo)                         |
+|    (sensors/: dự kiến, tạo ở slice-3b.5.2 — sensors/mem_stats.py)|
 +------------------------------+--------------------------------+
                                | Engine.handle / getters
                                v
@@ -49,7 +49,7 @@
 | `main.py` | Điểm vào GUI: đọc cờ debug, mở DB, chạy `ChatWindow` | `storage.db`, `core.engine`, `ui.chat_window` |
 | `cli.py` | Giao diện dòng lệnh REPL (hỗ trợ `--db`, `--debug`), giữ `handle_line` | `storage.db`, `core.engine` |
 | `ui/chat_window.py` | Cửa sổ Tkinter, nút ngữ cảnh, `root.after()` cập nhật năng lượng/stress, ghi `storage/error.log` | `tkinter`, `core.engine`, `mind.vitality` (`UI_ENERGY_REFRESH_MS`) |
-| `sensors/` | *(Chưa tồn tại trong repo; dự kiến cho các slice cảm biến sau — suy đoán)* | — |
+| `sensors/` | Dự kiến, tạo ở `slice-3b.5.2` (`sensors/mem_stats.py`) | — |
 | `core/text_norm.py` | Chuẩn hóa Unicode NFC/bỏ dấu, `has_accents()`, tách câu dạy/hỏi, cắt từ đệm | `re`, `unicodedata` |
 | `core/router.py` | Phân loại thuần câu nhập thành `(kind, payload)` theo thứ tự ưu tiên | `core.text_norm` |
 | `core/engine.py` | Điều phối lượt chat, TTL 60s, cooldown 600s, getter cảm xúc chỉ-đọc `get_emotion*`, `format_debug_status()`, trả `Reply` | `core.router`, `core.text_norm`, `mind.*`, `storage.db` |
@@ -78,7 +78,7 @@
        4) Nếu `neg > pos` trả `STRESS_REPLIES[primary]` (fallback `"buon"` khi `stress < 20`); nếu `pos > neg` trả `HAPPY_REPLIES`/`LOW_RATIO_PRAISE_REPLIES`.
        5) Nếu `primary == "doi"` trả `SULK_IDLE_REPLIES`; ngược lại nếu `primary != "tui"` và không mệt thì dò `ask_word` (cộng `to_mo` nếu cách lần trước `>= 120s`); cuối cùng trả `kind="chat_unknown"` (dùng `POSITIVE_REPLIES[primary]` nếu đang có cảm xúc dương).
    - Nhánh `/sai` & `/dung`: kiểm tra `last_turn_context` và `CORRECTION_TTL_SECONDS` (60s). `/sai` khi `spoken_text is None` ("Dạy con") kiểm tra mệt **trước** khi xóa context và trừ năng lượng khi thành công; `/sai` khi `spoken_text != None` ("Sai rồi") và `/dung` luôn chạy không trừ năng lượng.
-4. **Cập nhật UI (`ui/chat_window.py`):** ghi `"Con: ..."`, nếu `reply.exit` thì `close()` đóng kết nối DB; nếu không thì `_show_context_actions(reply)` dựng nút ngữ cảnh theo `reply.kind` (`chat_reply` → `Đúng`/`Sai rồi`, `chat_unknown`/`ask_word` → `Dạy con`, `rule_reaction` → `Giữ luật`/`Chiều`) hẹn tự ẩn sau 60s, cập nhật thanh debug và gọi `_restore_focus()`.
+4. **Cập nhật UI (`ui/chat_window.py`):** ghi `"Con: ..."`, nếu `reply.exit` thì `close()` đóng kết nối DB; nếu không thì `_show_c`ontext_actions(reply)` dựng nút ngữ cảnh theo `reply.kind` (`chat_reply` → `Đúng`/`Sai rồi`, `chat_unknown`/`ask_word` → `Dạy con`, `rule_reaction` → `Giữ luật`/`Chiều`) hẹn tự ẩn sau 60s, cập nhật thanh debug và gọi `_restore_focus()`.
 
 ## 4. Schema hiện tại (Version 10)
 
@@ -137,7 +137,7 @@ Toàn bộ hằng số tuning (tên, giá trị, file, ý nghĩa) được tách
 
 - **Các slice đã xong theo `git tag`:** `slice-2` (gồm lát 1+2), `slice-2.1`, `slice-3a`, `slice-3a.1`, `slice-3a.2`, `slice-3a.3`, `slice-3a.4`, `slice-3a.5`, `slice-3a.6`, `slice-3a.7`, `slice-3b.1`, `slice-3b.2`, `slice-3b.2.1`, `slice-3b.2.2`, `slice-3b.2.2.1`, `slice-3b.2.3`, `slice-3b.2.3.1`, `slice-3b.4`, `slice-3b.4.1`, `slice-3b.5`.
 - **Trạng thái phiên bản:** tag `slice-3b.5` (162/162 test pass, schema version `10`, migration mới nhất: `010_positive_emotions.sql`).
-- **Thứ tự slice còn lại đã chốt:** `3b.3`, rồi `slice 4`.
+- **Thứ tự slice còn lại (ĐỀ XUẤT, chưa duyệt):** `3b.5.1` → `3b.5.2` (đo RAM) → `3b.3` → tính cách hình thành (lớp 0) → lớp 1 (5 bước) → `slice 4` (kèm công cụ debug) → nhận biết hoàn cảnh → trò nhỏ với pet → xem cùng → khung kỹ năng → thao tác bằng làm mẫu.
 
 ## 9. Lệch / Rủi ro
 

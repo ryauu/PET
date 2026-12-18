@@ -10,6 +10,8 @@
 - **Ràng buộc công nghệ (ĐÃ CHỐT):** các ràng buộc ở [docs/ARCHITECTURE.md](file:///c:/Users/duy/OneDrive/Desktop/PET/my_pet/docs/ARCHITECTURE.md) §1 (chỉ thư viện chuẩn, đơn luồng, không ML trong RAM) VẪN GIỮ. Slice nào cần thư viện ngoài (vd `psutil`, `pywin32`, `scikit-learn`, `onnxruntime`) hoặc thread phải xin duyệt riêng và nêu rõ lý do/đo tải. Lớp 1 ưu tiên bản thuần Python stdlib (TF-IDF n-gram ký tự + hồi quy logistic tự viết).
 - **Lớp 1 (bộ phân loại hiểu câu — ĐÃ DUYỆT hướng):** thuần Python stdlib, hồi quy logistic + n-gram ký tự băm đặc trưng, chỉ lưu trọng số, không lưu câu, đặt sau giao diện `Understanding` (có bản giả cho test), chạy qua cờ `config.json`. Kết hợp bất đối xứng với luật hiện có (luật thắng khi bắt được; model chỉ bổ sung bắt chửi với ngưỡng cao; không dùng model để giảm stress/khen; có cả khen và chửi thì chửi thắng nếu người dùng chốt Q5). Ngân sách lớp 1 `< ~20MB`.
 - **Lộ trình lớp 1 (ĐÃ CHỐT):** (1) giao diện + tập câu mẫu, (2) huấn luyện và so sánh luật vs model ngoại tuyến (cổng quyết định), (3) chạy bóng chỉ đếm bất đồng, (4) bật thật qua cờ, (5) học từ sửa sai của người dùng với nút đặt lại trọng số.
+- **ĐÃ BỎ:** pet tự chơi game ngoài (Roblox/Anime Adventures), vì cần nhận diện hình ảnh, nặng máy và rủi ro vi phạm điều khoản.
+- **ĐÃ CHỐT hướng giải trí (chưa xếp slice):** (a) xem phim/video cùng: nhận biết hoàn cảnh bằng tên tiến trình/cửa sổ qua API Windows thông thường (không hook, không chụp màn hình), phản ứng theo độ lớn âm thanh, phụ đề `.srt` tùy chọn; chỉ ánh xạ sang LOẠI hoạt động rồi bỏ tên cửa sổ, nhật ký chỉ ghi loại sự kiện và thời lượng; (b) trò nhỏ với pet trong app (oẳn tù tì, ca-rô, đoán số, nối từ...), tốn năng lượng, học thói quen bằng thống kê; (c) xem người dùng chơi game ngoài: chỉ biết tên tiến trình và thời lượng. Có cờ tắt. Không thiết kế cơ chế gây nghiện: năng lượng là giới hạn thật, pet không thúc giục, không phạt khi vắng.
 
 ## Stress, khen và chửi
 - "mày giỏi quá" và khen + trợ từ nhấn (quá/thật/ghê/thế/vậy/dữ) thường là mỉa: TRUNG LẬP, không đổi stress. Chỉ khen rõ nghĩa mới giảm stress. Lý do: chặn trò chửi rồi khen mỉa để xóa stress.
@@ -23,8 +25,14 @@
 - **Thay đổi hành vi ở `3b.5` (`so_set` + khen):** khi pet nhận lời khen rõ nghĩa nhưng sau đó `primary` **vẫn còn `so_set`**, pet tiếp tục đáp bằng giọng sợ sệt `STRESS_REPLIES["so_set"]` (thay vì `LOW_RATIO_PRAISE_REPLIES`/`HAPPY_REPLIES` như ở `3b.4`); chỉ khi lời khen kéo pet thoát khỏi `so_set` mới dùng câu đáp khen.
 - **Vòng lặp `/dung` ở `3b.5` (CHẤP NHẬN):** lặp `/dung` nhiều lần có thể bật `phan_khich`; không thêm cơ chế chặn riêng vì chỉ ảnh hưởng biểu cảm và `phan_khich` phai nhanh `4.0`/phút.
 
-## Thứ tự slice còn lại
-Đã xong đến `3b.5` (cảm xúc dương dựa trên sự kiện: `vui`, `to_mo`, `hanh_dien`, `phan_khich`, schema v10, 162/162 test). Còn lại: slice nhỏ đo RAM nền (`GetProcessMemoryInfo`, debug only) → `3b.3` (nhật ký, lưu loại sự kiện + thời điểm UTC kèm ngày địa phương, không lưu nội dung chat) → `slice 4` (thân xác desktop) → lộ trình Lớp 1 (`Understanding`).
+## Ý tưởng, chưa xếp slice (CHƯA duyệt)
+- **Tính cách hình thành từ cách đối xử (khen/chửi/dạy/giữ luật/nhịp giờ giấc):** chỉ số hình thành trôi chậm (ngày/tuần) chồng lên chỉ số bẩm sinh, chỉ chỉnh các hệ số có sẵn, có trần/sàn, có hồi phục (cùng triết lý với sẹo), cho xem và đặt lại ở debug. Chỉ lưu số, loại sự kiện, thời điểm.
+- **Học "phong cách nói" của người dùng:** cần xử lý nội dung chat, mâu thuẫn nguyên tắc không lưu chat; chỉ làm khi người dùng duyệt riêng.
+- **Thao tác hệ thống kiểu "con trỏ thứ hai":** pet học kỹ năng bằng cách XEM người dùng làm mẫu; chỉ làm khi được yêu cầu; mỗi kỹ năng tốn năng lượng và có thành thạo; cắt bước thừa (bỏ chuyển động chuột, luật loại bước hủy/hoàn tác, so khớp 2-3 lần làm mẫu để tìm lõi và tham số, hỏi lại người dùng bằng `/dung` `/sai`); ghi sự kiện ngữ nghĩa qua UI Automation/COM, không ghi tọa độ; KHÔNG ghi chữ người dùng gõ; chỉ ghi khi bật chế độ dạy; danh sách ứng dụng cho phép; không hành động phá hủy ở giai đoạn đầu; xác nhận trước khi chạy kỹ năng mới; phím dừng khẩn; con trỏ ảo. Cần slice ĐO THỬ trước (ghi một buổi thao tác Word, xem bao nhiêu sự kiện hữu ích). Cần xin ngoại lệ thư viện ngoài khi tới lượt.
+- **Công cụ debug cho slice 4 (chỉ khi bật cờ debug):** tua thời gian (`+10 phút`/`+6 giờ`/`+1 ngày`) dùng đồng hồ inject, bảng trạng thái, nút đặt trạng thái mẫu, nút đặt lại, dòng RAM tiến trình.
+
+## Thứ tự slice còn lại (ĐỀ XUẤT, chưa duyệt)
+Đã xong đến `3b.5` (cảm xúc dương dựa trên sự kiện: `vui`, `to_mo`, `hanh_dien`, `phan_khich`, schema v10, 162/162 test). Đề xuất còn lại (chưa duyệt): `3b.5.1` → `3b.5.2` (đo RAM) → `3b.3` → tính cách hình thành (lớp 0) → lớp 1 (5 bước) → `slice 4` (kèm công cụ debug) → nhận biết hoàn cảnh → trò nhỏ với pet → xem cùng → khung kỹ năng → thao tác bằng làm mẫu.
 
 ## Quy ước làm việc với người dùng
 - Trước khi code mỗi slice: đọc code, chạy test, gửi PLAN và CHỜ người dùng duyệt. Không tự đổi hằng số khi chưa được duyệt.
