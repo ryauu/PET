@@ -327,8 +327,8 @@ def _draw_secondary_eye(
     jitter_u = (0.006 if (phase % 2 == 0) else -0.006) if state.eyes == "wide_shaky" else 0.0
     jitter_v = (-0.006 if ((phase // 2) % 2 == 0) else 0.006) if state.eyes == "wide_shaky" else 0.0
 
-    if state.eyes in ("happy_arc", "confident_smile") or blink:
-        # Slim cheek-hugging silhouette peeking gently past cheek (visible lid + arc without black blob)
+    if blink:
+        # Slim cheek-hugging silhouette peeking gently past cheek during blink
         lid_w = max(2, round(outline_w * 0.72))
         bulge = geo.make_oval_poly(
             cu - 0.002,
@@ -348,12 +348,7 @@ def _draw_secondary_eye(
             outline=cfg.COLOR_OUTLINE,
             width=lid_w,
         )
-        if state.eyes == "happy_arc":
-            arc_pts = [(cu - rx * 0.92, cv + 0.016), (cu - rx * 0.45, cv - 0.018), (cu - 0.004, cv + 0.008)]
-        elif state.eyes == "confident_smile":
-            arc_pts = [(cu - rx * 0.90, cv + 0.008), (cu - rx * 0.42, cv - 0.010), (cu - 0.004, cv + 0.008)]
-        else:
-            arc_pts = [(cu - rx * 0.90, cv + 0.002), (cu - 0.004, cv + 0.002)]
+        arc_pts = [(cu - rx * 0.90, cv + 0.002), (cu - 0.004, cv + 0.002)]
         _draw_line(
             canvas,
             arc_pts,
@@ -424,6 +419,17 @@ def _draw_secondary_eye(
             facing=facing,
             tf=tf,
             fill=cfg.COLOR_SPARKLE,
+            outline="",
+        )
+    elif state.eyes == "confident_smile":
+        sp = geo.make_oval_poly(cu - 0.022, cv - 0.030, 0.011, 0.013, steps=10)
+        _draw_poly(
+            canvas,
+            sp,
+            canvas_size=canvas_size,
+            facing=facing,
+            tf=tf,
+            fill=cfg.COLOR_EYE_WHITE,
             outline="",
         )
     elif state.eyes == "droopy":
@@ -521,43 +527,6 @@ def _draw_main_eye(
         )
         return
 
-    if state.eyes == "happy_arc":
-        arc = [
-            (cu - rx * 0.86, cv + 0.025),
-            (cu - rx * 0.45, cv - 0.045),
-            (cu, cv - 0.068),
-            (cu + rx * 0.45, cv - 0.045),
-            (cu + rx * 0.86, cv + 0.025),
-        ]
-        _draw_line(
-            canvas,
-            arc,
-            canvas_size=canvas_size,
-            facing=facing,
-            tf=tf,
-            fill=cfg.COLOR_OUTLINE,
-            width=max(3, outline_w),
-        )
-        return
-
-    if state.eyes == "confident_smile":
-        arc = [
-            (cu - rx * 0.88, cv + 0.015),
-            (cu - rx * 0.35, cv - 0.032),
-            (cu + rx * 0.25, cv - 0.038),
-            (cu + rx * 0.88, cv - 0.005),
-        ]
-        _draw_line(
-            canvas,
-            arc,
-            canvas_size=canvas_size,
-            facing=facing,
-            tf=tf,
-            fill=cfg.COLOR_OUTLINE,
-            width=max(3, outline_w),
-        )
-        return
-
     jitter_u = (0.008 if (phase % 2 == 0) else -0.008) if state.eyes == "wide_shaky" else 0.0
     jitter_v = (-0.008 if ((phase // 2) % 2 == 0) else 0.008) if state.eyes == "wide_shaky" else 0.0
     scale_rx = rx * (1.07 if state.eyes in ("sparkle_wide", "wide_shaky") else 1.0)
@@ -578,7 +547,14 @@ def _draw_main_eye(
     p_ratio = me["pupil_ratio"]
     pdu = me["pupil_du"]
     pdv = me["pupil_dv"]
-    if state.eyes == "glare_side":
+    if state.eyes == "happy_arc":
+        p_ratio = 0.66
+        pdv = me["pupil_dv"] - 0.008
+    elif state.eyes == "confident_smile":
+        p_ratio = 0.68
+        pdu = me["pupil_du"] + 0.006
+        pdv = me["pupil_dv"] - 0.012
+    elif state.eyes == "glare_side":
         pdu = 0.042
         pdv = -0.005
         p_ratio = 0.52
@@ -613,7 +589,34 @@ def _draw_main_eye(
         width=1,
     )
 
-    if state.eyes == "sparkle_wide":
+    if state.eyes == "happy_arc":
+        sp1 = geo.make_oval_poly(cu - 0.026, cv - 0.042, 0.018, 0.020, steps=12)
+        _draw_poly(
+            canvas,
+            sp1,
+            canvas_size=canvas_size,
+            facing=facing,
+            tf=tf,
+            fill=cfg.COLOR_EYE_WHITE,
+            outline="",
+        )
+    elif state.eyes == "confident_smile":
+        for hx, hy, hrx, hry, col in (
+            (cu - 0.024, cv - 0.046, 0.022, 0.024, cfg.COLOR_EYE_WHITE),
+            (cu + 0.036, cv - 0.024, 0.014, 0.014, cfg.COLOR_SPARKLE),
+            (cu + 0.028, cv + 0.034, 0.012, 0.012, cfg.COLOR_EYE_WHITE),
+        ):
+            sp = geo.make_oval_poly(hx, hy, hrx, hry, steps=12)
+            _draw_poly(
+                canvas,
+                sp,
+                canvas_size=canvas_size,
+                facing=facing,
+                tf=tf,
+                fill=col,
+                outline="",
+            )
+    elif state.eyes == "sparkle_wide":
         sp1 = geo.make_oval_poly(cu - 0.022, cv - 0.045, 0.024, 0.026, steps=12)
         _draw_poly(
             canvas,
@@ -733,25 +736,9 @@ def _draw_brow(
     tf: dict[str, float],
     outline_w: int,
 ) -> None:
-    """Render brow strictly inside BODY_POLY; neutral leaves Pebble's forehead clean."""
-    pts = _brow_points(state.brow)
-    if not pts:
-        return
-    if state.brow == "furrowed_angry":
-        brow_w = max(3, outline_w)
-    elif state.brow == "relaxed":
-        brow_w = max(2, round(outline_w * 0.65))
-    else:
-        brow_w = max(2, round(outline_w * 0.78))
-    _draw_line(
-        canvas,
-        pts,
-        canvas_size=canvas_size,
-        facing=facing,
-        tf=tf,
-        fill=cfg.COLOR_OUTLINE,
-        width=brow_w,
-    )
+    """No-op in slice-4a.4.1: stop drawing brow strokes while keeping brow data intact."""
+    _ = (canvas, state, canvas_size, facing, tf, outline_w)
+    return
 
 
 def _draw_snout(
@@ -801,25 +788,26 @@ def _draw_snout(
     mv = float(sn["mouth_v"])  # type: ignore[arg-type]
     top_u, top_v = philtrum[-1]
 
-    if state.mouth == "neutral":
-        _draw_line(
-            canvas,
-            [(mu - 0.028, mv + 0.008), (top_u, top_v), (mu + 0.020, mv + 0.014)],
-            canvas_size=canvas_size,
-            facing=facing,
-            tf=tf,
-            fill=cfg.COLOR_OUTLINE,
-            width=seam_w,
-        )
-    elif state.mouth == "smile":
+    # Pebble's fixed inverted-Y snout mark is always drawn regardless of mouth expression.
+    _draw_line(
+        canvas,
+        [(mu - 0.028, mv + 0.008), (top_u, top_v), (mu + 0.020, mv + 0.014)],
+        canvas_size=canvas_size,
+        facing=facing,
+        tf=tf,
+        fill=cfg.COLOR_OUTLINE,
+        width=seam_w,
+    )
+
+    if state.mouth == "smile":
         _draw_line(
             canvas,
             [
-                (mu - 0.044, mv - 0.004),
-                (mu - 0.022, mv + 0.014),
-                (top_u, top_v),
-                (mu + 0.016, mv + 0.016),
-                (mu + 0.040, mv - 0.002),
+                (mu - 0.044, mv + 0.068),
+                (mu - 0.020, mv + 0.088),
+                (mu + 0.004, mv + 0.090),
+                (mu + 0.026, mv + 0.084),
+                (mu + 0.044, mv + 0.064),
             ],
             canvas_size=canvas_size,
             facing=facing,
@@ -831,11 +819,10 @@ def _draw_snout(
         _draw_line(
             canvas,
             [
-                (mu - 0.036, mv + 0.004),
-                (mu - 0.012, mv + 0.014),
-                (top_u, top_v),
-                (mu + 0.020, mv + 0.012),
-                (mu + 0.048, mv - 0.014),
+                (mu - 0.036, mv + 0.072),
+                (mu - 0.010, mv + 0.086),
+                (mu + 0.020, mv + 0.084),
+                (mu + 0.050, mv + 0.058),
             ],
             canvas_size=canvas_size,
             facing=facing,
@@ -863,7 +850,7 @@ def _draw_snout(
             width=max(2, seam_w - 1),
         )
     elif state.mouth == "small_o":
-        dot = geo.make_oval_poly(mu, mv + 0.014, 0.020, 0.020, steps=12)
+        dot = geo.make_oval_poly(mu, mv + 0.078, 0.018, 0.018, steps=12)
         _draw_poly(
             canvas,
             dot,
@@ -875,7 +862,7 @@ def _draw_snout(
             width=max(2, seam_w - 1),
         )
     elif state.mouth == "soft_sigh":
-        sigh = geo.make_oval_poly(mu - 0.002, mv + 0.022, 0.015, 0.012, steps=12)
+        sigh = geo.make_oval_poly(mu - 0.002, mv + 0.080, 0.015, 0.012, steps=12)
         _draw_poly(
             canvas,
             sigh,
@@ -889,7 +876,7 @@ def _draw_snout(
     elif state.mouth == "frown":
         _draw_line(
             canvas,
-            [(mu - 0.042, mv + 0.022), (mu - 0.014, mv + 0.002), (mu + 0.016, mv + 0.004), (mu + 0.040, mv + 0.025)],
+            [(mu - 0.044, mv + 0.095), (mu - 0.014, mv + 0.072), (mu + 0.016, mv + 0.074), (mu + 0.042, mv + 0.098)],
             canvas_size=canvas_size,
             facing=facing,
             tf=tf,
@@ -899,7 +886,7 @@ def _draw_snout(
     elif state.mouth == "frown_small":
         _draw_line(
             canvas,
-            [(mu - 0.026, mv + 0.018), (top_u, top_v + 0.004), (mu + 0.024, mv + 0.020)],
+            [(mu - 0.028, mv + 0.092), (mu, mv + 0.078), (mu + 0.026, mv + 0.094)],
             canvas_size=canvas_size,
             facing=facing,
             tf=tf,
@@ -909,7 +896,7 @@ def _draw_snout(
     elif state.mouth == "pout":
         _draw_line(
             canvas,
-            [(mu - 0.024, mv + 0.006), (mu + 0.006, mv - 0.004), (mu + 0.032, mv + 0.014)],
+            [(mu - 0.028, mv + 0.082), (mu + 0.006, mv + 0.068), (mu + 0.036, mv + 0.088)],
             canvas_size=canvas_size,
             facing=facing,
             tf=tf,
@@ -922,11 +909,11 @@ def _draw_snout(
         _draw_line(
             canvas,
             [
-                (mu - 0.042 + tu, mv + 0.008 + tv),
-                (mu - 0.020 + tu, mv + 0.018 - tv),
-                (mu + tu, mv + 0.004 + tv),
-                (mu + 0.020 + tu, mv + 0.018 - tv),
-                (mu + 0.042 + tu, mv + 0.006 + tv),
+                (mu - 0.044 + tu, mv + 0.076 + tv),
+                (mu - 0.022 + tu, mv + 0.088 - tv),
+                (mu + tu, mv + 0.072 + tv),
+                (mu + 0.022 + tu, mv + 0.088 - tv),
+                (mu + 0.044 + tu, mv + 0.074 + tv),
             ],
             canvas_size=canvas_size,
             facing=facing,
@@ -935,16 +922,17 @@ def _draw_snout(
             width=seam_w,
         )
 
-    chin: list[geo.Point] = sn["chin"]  # type: ignore[assignment]
-    _draw_line(
-        canvas,
-        chin,
-        canvas_size=canvas_size,
-        facing=facing,
-        tf=tf,
-        fill=cfg.COLOR_OUTLINE,
-        width=max(2, seam_w - 1),
-    )
+    if state.mouth in ("neutral", "big_grin"):
+        chin: list[geo.Point] = sn["chin"]  # type: ignore[assignment]
+        _draw_line(
+            canvas,
+            chin,
+            canvas_size=canvas_size,
+            facing=facing,
+            tf=tf,
+            fill=cfg.COLOR_OUTLINE,
+            width=max(2, seam_w - 1),
+        )
 
 
 def draw_pet(
