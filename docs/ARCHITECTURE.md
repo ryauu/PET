@@ -18,8 +18,8 @@
 ```text
 +---------------------------------------------------------------+
 |  ui / sensors                                                 |
-|    main.py -> ui/pet_body.py (pet_canvas, debug_panel, ui_cfg)|
-|            -> ui/chat_window.py    cli.py                     |
+|    main.py -> ui/pet_body.py (pet_geometry, pet_canvas, ui_cfg|
+|            -> ui/chat_window.py, debug_panel.py    cli.py     |
 |    sensors/{mem_stats, screen_workarea}.py (ctypes, không SQL)|
 +------------------------------+--------------------------------+
                                | Engine.handle / get_body_state
@@ -52,12 +52,13 @@
 | `main.py` | Điểm vào GUI: bật DPI awareness, chọn `--ui body|chat` (mặc định `body`), chặn tua trên `mind.db` thật, tiêm `mem_stats` | `storage.db`, `core.*`, `sensors.*`, `ui.*` |
 | `cli.py` | Giao diện dòng lệnh REPL (hỗ trợ `--db`, `--debug`), gọi `record_session_open()`, tiêm `mem_stats.get_process_memory_mb`, giữ `handle_line` | `storage.db`, `core.engine`, `sensors.mem_stats` |
 | `ui/ui_config.py` | Tham số giao diện tập trung: màu thiết kế (`#8a8a8a`/`#6b6b6b`/`#b5b5b5`/`#111111`), key `#ff00fe`, kích thước, FPS, TTL | — |
-| `ui/pet_canvas.py` | Toán học vùng màn hình/bong bóng/DPI & bộ vẽ 6 lớp thuần code `tk.Canvas` (giọt nước nghiêng, mắt trắng-đen, `X`, 3 ngón, đuôi nhọn) | `core.body_state`, `ui.ui_config` |
-| `ui/pet_body.py` | Vật thể nổi tự do `-topmost` + `-transparentcolor`, bong bóng `Toplevel`, ô nhập `-toolwindow`, nút tròn gọi lại, `root.after()` | `tkinter`, `core.*`, `sensors.screen_workarea`, `ui.*` |
+| `ui/pet_geometry.py` | Tọa độ chuẩn hóa `0..1` cho hình Pebble (thân đá, 3 rãnh, họa tiết 4 thùy, 4 chân, đuôi dày, 2 mắt, mõm) & hàm biến đổi thuần (không `tkinter`, không SQL) | `ui.ui_config` |
+| `ui/pet_canvas.py` | Toán học vùng màn hình/bong bóng/tư thế & bộ vẽ đa giác phẳng `tk.Canvas` (không anti-alias) cho đủ 6 trường biểu cảm Pebble | `core.body_state`, `ui.pet_geometry`, `ui.ui_config` |
+| `ui/pet_body.py` | Vật thể nổi tự do `-topmost` + `-transparentcolor`, bong bóng `Toplevel`, ô nhập `-toolwindow`, nút tròn gọi lại, scale DPI 1 lần lúc mở, `root.after()` | `tkinter`, `core.*`, `sensors.screen_workarea`, `ui.*` |
 | `ui/debug_panel.py` | Cửa sổ debug (`debug=True`): bảng trạng thái, RAM, tua thời gian (`AdjustableClock`), đặt trạng thái mẫu chỉ trong RAM, reset | `tkinter`, `core.*`, `mind.expressions`, `ui.ui_config` |
 | `ui/chat_window.py` | Cửa sổ chat dự phòng (`--ui chat`), nút `Nhật ký`, nút ngữ cảnh, `root.after()` cập nhật debug, ghi `storage/error.log` | `tkinter`, `core.engine`, `mind.vitality` (`UI_ENERGY_REFRESH_MS`) |
 | `sensors/mem_stats.py` | Đọc `WorkingSetSize` và `PeakWorkingSetSize` qua Windows `ctypes` (`GetProcessMemoryInfo`), an toàn ngoài Windows, không SQL | `ctypes`, `os` |
-| `sensors/screen_workarea.py` | Kích hoạt `DPI awareness` và đọc vùng làm việc `SPI_GETWORKAREA` qua Windows `ctypes`, an toàn ngoài Windows, không SQL | `ctypes`, `os` |
+| `sensors/screen_workarea.py` | Kích hoạt `DPI awareness`, đọc `get_dpi_scale()` và vùng làm việc `SPI_GETWORKAREA` qua Windows `ctypes`, an toàn ngoài Windows, không SQL | `ctypes`, `os` |
 | `core/body_state.py` | Hợp đồng `BodyState` (6 trường + `bubble_text`) và `BodyRenderer` Protocol đẩy ra renderer (0 Tkinter, 0 SQL) | `dataclasses`, `typing` |
 | `core/clock.py` | `AdjustableClock` (tua thời gian ảo) và `is_real_db_path()` chuẩn hóa hoa/thường & dấu gạch bảo vệ `mind.db` thật | `storage.db` |
 | `core/text_norm.py` | Chuẩn hóa Unicode NFC/bỏ dấu, `has_accents()`, tách câu dạy/hỏi, cắt từ đệm | `re`, `unicodedata` |

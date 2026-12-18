@@ -168,10 +168,12 @@ Tài liệu liệt kê toàn bộ các hằng số điều chỉnh và tham số
 |---|---|---|
 | `PET_WINDOW_TITLE` | `"my_pet"` | Tiêu đề cửa sổ mặc định (tên pet do người dùng đặt) |
 | `TRANSPARENT_KEY` | `"#ff00fe"` | Màu nền trong suốt `-transparentcolor` (không dùng trong bảng màu vẽ) |
-| `COLOR_BODY_MAIN` / `DARK` / `LIGHT` / `OUTLINE` | `"#8a8a8a"` / `"#6b6b6b"` / `"#b5b5b5"` / `"#111111"` | Bảng màu thân xám, bóng, họa tiết `X` và viền |
+| `COLOR_BODY_MAIN` / `DARK` / `LIGHT` / `OUTLINE` | `"#8a8a8a"` / `"#6b6b6b"` / `"#b5b5b5"` / `"#111111"` | Bảng màu thân xám, bóng, họa tiết 4 thùy & 4 chân xám sáng, viền đậm |
 | `COLOR_EYE_WHITE` / `PUPIL` / `TEAR` / `AURA_WARM` / `SPARKLE` | `"#ffffff"` / `"#111111"` / `"#5fa8d3"` / `"#f7d774"` / `"#ffe066"` | Màu mắt, nước mắt, hào quang `yen_tam` và tia sáng `excited` |
 | `COLOR_BUBBLE_*`, `COLOR_RESTORE_*` | `"#fffdf7"` / `"#333333"` / `"#111111"`, `"#6b6b6b"` / `"#111111"` / `"#ffffff"` | Màu nền/viền/chữ bong bóng và nút tròn nổi gọi lại pet |
-| `PET_CANVAS_WIDTH` / `HEIGHT` / `OUTLINE_WIDTH` / `DRAG_THRESHOLD` | `160` / `160` / `2` / `4` | Kích thước canvas vẽ pet, độ dày viền và ngưỡng kéo chuột |
+| `PET_BASE_SIZE` / `PET_SCALE` / `MIN` / `MAX` | `200` / `1.0` / `0.5` / `2.0` | Kích thước gốc hình Pebble ở 100% DPI và hệ số phóng đại người dùng |
+| `PET_PADDING_RATIO` / `PET_OUTLINE_BASE_WIDTH` | `0.08` / `4` | Lề dự phòng xung quanh hình Pebble và độ dày viền gốc (tỉ lệ theo scale) |
+| `PET_CANVAS_WIDTH` / `HEIGHT` / `OUTLINE_WIDTH` / `DRAG_THRESHOLD` | `200` / `200` / `4` / `4` | Kích thước canvas chuẩn (= `PET_BASE_SIZE * PET_SCALE`), độ dày viền và ngưỡng kéo chuột |
 | `IDLE_FRAME_MS` / `ACTIVE_FRAME_MS` | `350` / `60` | Chu kỳ tick `root.after()` khi đứng yên (~3 FPS) và khi đi dạo/hoạt động (~16 FPS) |
 | `WALK_STEP_PX`, `WALK_PAUSE_*`, `WALK_MOVE_*`, `BLINK_EVERY_TICKS` | `3`, `10..26`, `18..45`, `12` | Bước di chuyển, thời gian nghỉ/đi và chu kỳ chớp mắt |
 | `BUBBLE_TTL_MS`, `BUBBLE_MAX_WIDTH`, `BUBBLE_GAP_PX` | `8000`, `260`, `8` | Thời gian ẩn bong bóng info, chiều rộng xuống dòng và khoảng hở |

@@ -14,7 +14,7 @@ from core.body_state import BodyState
 from core.clock import AdjustableClock
 from core.engine import CORRECTION_TTL_SECONDS, Engine, Reply
 from sensors import screen_workarea
-from ui import pet_canvas
+from ui import pet_canvas, pet_geometry
 from ui import ui_config as cfg
 from ui.debug_panel import DebugPanel, DebugPreviewController
 
@@ -53,7 +53,7 @@ class PetBodyWindow:
         self._closed = False
         self._hidden = False
         self._phase = 0
-        self._facing = 1
+        self._facing = -1
         self._is_moving = False
         self._walk_ticks_left = cfg.WALK_PAUSE_MIN_TICKS
         self._tilt_offset = 0.0
@@ -79,25 +79,28 @@ class PetBodyWindow:
             pass
         self.root.protocol("WM_DELETE_WINDOW", self.close)
 
+        self._dpi_scale = screen_workarea.get_dpi_scale()
+        self._canvas_size = pet_geometry.compute_canvas_size(cfg.PET_SCALE, self._dpi_scale)
+
         work_area = self._work_area()
         wa_l, wa_t, wa_r, wa_b = work_area
-        self._pet_x = wa_r - cfg.PET_CANVAS_WIDTH - 48
-        self._pet_y = wa_b - cfg.PET_CANVAS_HEIGHT - 24
+        self._pet_x = wa_r - self._canvas_size - 48
+        self._pet_y = wa_b - self._canvas_size - 24
         self._pet_x, self._pet_y = pet_canvas.clamp_position(
             self._pet_x,
             self._pet_y,
-            cfg.PET_CANVAS_WIDTH,
-            cfg.PET_CANVAS_HEIGHT,
+            self._canvas_size,
+            self._canvas_size,
             work_area,
         )
         self.root.geometry(
-            f"{cfg.PET_CANVAS_WIDTH}x{cfg.PET_CANVAS_HEIGHT}+{self._pet_x}+{self._pet_y}"
+            f"{self._canvas_size}x{self._canvas_size}+{self._pet_x}+{self._pet_y}"
         )
 
         self.canvas = tk.Canvas(
             self.root,
-            width=cfg.PET_CANVAS_WIDTH,
-            height=cfg.PET_CANVAS_HEIGHT,
+            width=self._canvas_size,
+            height=self._canvas_size,
             bg=cfg.TRANSPARENT_KEY,
             highlightthickness=0,
             bd=0,
@@ -362,8 +365,8 @@ class PetBodyWindow:
         bx, by = pet_canvas.compute_bubble_position(
             self._pet_x,
             self._pet_y,
-            cfg.PET_CANVAS_WIDTH,
-            cfg.PET_CANVAS_HEIGHT,
+            self._canvas_size,
+            self._canvas_size,
             bw,
             bh,
             self._work_area(),
@@ -407,8 +410,8 @@ class PetBodyWindow:
         ix, iy = pet_canvas.compute_input_position(
             self._pet_x,
             self._pet_y,
-            cfg.PET_CANVAS_WIDTH,
-            cfg.PET_CANVAS_HEIGHT,
+            self._canvas_size,
+            self._canvas_size,
             cfg.INPUT_POPUP_WIDTH,
             req_h,
             self._work_area(),
@@ -456,8 +459,8 @@ class PetBodyWindow:
             nx, ny = pet_canvas.clamp_position(
                 ox + dx,
                 oy + dy,
-                cfg.PET_CANVAS_WIDTH,
-                cfg.PET_CANVAS_HEIGHT,
+                self._canvas_size,
+                self._canvas_size,
                 self._work_area(),
             )
             self._pet_x, self._pet_y = nx, ny
@@ -468,8 +471,8 @@ class PetBodyWindow:
                 bx, by = pet_canvas.compute_bubble_position(
                     nx,
                     ny,
-                    cfg.PET_CANVAS_WIDTH,
-                    cfg.PET_CANVAS_HEIGHT,
+                    self._canvas_size,
+                    self._canvas_size,
                     bw,
                     bh,
                     self._work_area(),
@@ -616,8 +619,8 @@ class PetBodyWindow:
                 clamped_x, clamped_y = pet_canvas.clamp_position(
                     nx,
                     self._pet_y,
-                    cfg.PET_CANVAS_WIDTH,
-                    cfg.PET_CANVAS_HEIGHT,
+                    self._canvas_size,
+                    self._canvas_size,
                     wa,
                 )
                 if clamped_x != nx:

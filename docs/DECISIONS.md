@@ -41,12 +41,13 @@
 - **Công cụ debug cho slice 4 (chỉ khi bật cờ debug):** tua thời gian (`+10 phút`/`+6 giờ`/`+1 ngày`) dùng đồng hồ inject, bảng trạng thái, nút đặt trạng thái mẫu, nút đặt lại, dòng RAM tiến trình.
 
 - **Quy ước làm việc & thiết kế `slice 4`:**
-  - Chia giai đoạn: `slice-4a` (thân xác Tkinter Canvas nổi tự do + `BodyState` + `ui/ui_config.py` + `AdjustableClock` chặn tua trên `mind.db` thật + `DebugPanel`, chỉ lắc lư/di chuyển/nghiêng 1 góc nhìn) → `SPIKE B` trong `experiments/godot_spike/` (không merge, ngoại lệ tiến trình ngoài Godot chỉ trong thư mục này) → `slice-4b` (chán/cô đơn) → `slice-4c` (leo/treo cửa sổ, cắn rồi treo).
+  - Chia giai đoạn: `slice-4a` (thân xác Tkinter Canvas nổi tự do + `BodyState` + `ui/ui_config.py` + `AdjustableClock` chặn tua trên `mind.db` thật + `DebugPanel`, chỉ lắc lư/di chuyển/nghiêng 1 góc nhìn) → `slice-4a.1` (chỉnh hình Pebble chuẩn hóa trong `ui/pet_geometry.py`, `PET_BASE_SIZE = 200`, 4 chân xám sáng, đuôi đá vát dày, 3 rãnh thân, họa tiết 4 thùy, mắt chính to + mắt phụ ló mép trái vẽ dưới viền thân, cụm mũi-miệng Y ngược, biểu cảm đủ 6 trường; không vẫy đuôi liên tục hay hoạt ảnh chân) → `SPIKE B` trong `experiments/godot_spike/` (không merge, ngoại lệ tiến trình ngoài Godot chỉ trong thư mục này) → `slice-4b` (chán/cô đơn) → `slice-4c` (leo/treo cửa sổ, cắn rồi treo; backlog bổ sung hoạt ảnh vẫy đuôi liên tục & co/bước chân).
   - Tên pet do người dùng tự đặt; ảnh tham chiếu đặt trong `design/` (đã chặn ở `.gitignore`, không đưa lên repo public).
   - Nút tròn nổi nhỏ góc work area để gọi lại pet khi ẩn; nút bấm mở ô nhập là `Toplevel -toolwindow` để focus bàn phím & bộ gõ tiếng Việt ổn định; gọi `enable_dpi_awareness()` trước khi mở `Tk`.
+  - **DPI single-scaling (`4a.1`):** `enable_dpi_awareness()` bật `PER_MONITOR_AWARE_V2` trước `tk.Tk()`, nên Canvas làm việc theo pixel vật lý 1:1 (không nhân đôi với `tk scaling`, vì `tk scaling` chỉ ảnh hưởng cỡ chữ theo point). `PetBodyWindow` đọc `screen_workarea.get_dpi_scale()` (`dpi / 96.0`) **một lần lúc khởi động** để tính `canvas_size = round(PET_BASE_SIZE * PET_SCALE * dpi_scale)`. Khi kéo pet sang màn hình thứ hai có tỉ lệ DPI khác, pet giữ nguyên kích thước pixel lúc khởi động (chưa tự đổi size theo `WM_DPICHANGED`) và không bị Windows DWM phóng mờ bitmap.
 
 ## Thứ tự slice còn lại
-Đã xong đến `slice-4a` (`PetBodyWindow` Tkinter nổi tự do, `BodyState`, `DebugPanel`, schema v12, 200/200 test).
+Đã xong đến `slice-4a.1` (hình Pebble chuẩn hóa trên `PetBodyWindow` Tkinter nổi tự do, `BodyState`, `DebugPanel`, schema v12, 205/205 test).
 - **Thứ tự mới (ĐÃ CHỐT cho phần đầu):** `SPIKE B` (`experiments/godot_spike/`, đo & so sánh, không merge) → `slice-4b` (chán/cô đơn) → `slice-4c` (leo/treo cửa sổ) → lớp 1 (5 bước). Ghi chú: lớp 1 lùi sau `slice 4`, nên giữa hai giai đoạn pet chỉ hiểu chửi bằng luật.
 - **Phần sau (ĐỀ XUẤT, chưa duyệt):** nhận biết hoàn cảnh → trò nhỏ với pet → xem cùng → khung kỹ năng → thao tác bằng làm mẫu.
 

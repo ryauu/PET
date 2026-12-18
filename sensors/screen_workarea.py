@@ -75,3 +75,33 @@ def get_work_area() -> tuple[int, int, int, int] | None:
         return (left, top, right, bottom)
     except Exception:
         return None
+
+
+def get_dpi_scale(hwnd: int | None = None) -> float:
+    """Return physical DPI scale factor (dpi / 96.0, clamped 1.0..2.5) once on Windows."""
+    if os.name != "nt":
+        return 1.0
+    try:
+        import ctypes
+
+        user32 = ctypes.windll.user32
+        dpi = 0
+        if hwnd:
+            try:
+                user32.GetDpiForWindow.argtypes = [ctypes.c_void_p]
+                user32.GetDpiForWindow.restype = ctypes.c_uint
+                dpi = int(user32.GetDpiForWindow(ctypes.c_void_p(hwnd)))
+            except Exception:
+                dpi = 0
+        if dpi <= 0:
+            try:
+                user32.GetDpiForSystem.argtypes = []
+                user32.GetDpiForSystem.restype = ctypes.c_uint
+                dpi = int(user32.GetDpiForSystem())
+            except Exception:
+                dpi = 0
+        if dpi <= 0:
+            return 1.0
+        return max(1.0, min(2.5, dpi / 96.0))
+    except Exception:
+        return 1.0
