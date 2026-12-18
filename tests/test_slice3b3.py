@@ -507,6 +507,74 @@ class TestSlice3b3(unittest.TestCase):
             re.search(r"\b(SELECT|INSERT|UPDATE|DELETE|CREATE\s+TABLE)\b|\.execute\(", diary_src, re.IGNORECASE)
         )
 
+    def test_10_nhatky_voice_pools_and_boundary_around_affection_threshold(self) -> None:
+        """Verify /nhatky intro/empty voice selection at insult == threshold vs threshold + 1."""
+        threshold = vitality.DIARY_AFFECTION_MAX_INSULTS
+        day_yesterday = _ts_vn(2026, 6, 14, 15, 0)
+        day_today = _ts_vn(2026, 6, 15, 10, 0)
+        day_next = _ts_vn(2026, 6, 16, 10, 0)
+
+        for i in range(threshold):
+            diary.record_event(self.conn, "insult", day_yesterday + i, _TZ_VN)
+
+        # 1) insult == threshold, today has NO events -> DIARY_EMPTY_AFFECTIONATE
+        self.wall.now = day_today
+        engine = self._new_engine(debug=False)
+        first_empty_aff = engine.handle("/nhatky").text.splitlines()[0]
+        self.assertTrue(any(first_empty_aff.startswith(s) for s in vitality.DIARY_EMPTY_AFFECTIONATE))
+        self.assertFalse(any(first_empty_aff.startswith(s) for s in vitality.DIARY_EMPTY_NEUTRAL))
+
+        # 2) insult == threshold, today HAS an event -> DIARY_INTRO_AFFECTIONATE
+        diary.record_event(self.conn, "teach_concept", day_today + 5, _TZ_VN)
+        first_intro_aff = engine.handle("/nhatky").text.splitlines()[0]
+        self.assertTrue(any(first_intro_aff.startswith(s) for s in vitality.DIARY_INTRO_AFFECTIONATE))
+        self.assertFalse(any(first_intro_aff.startswith(s) for s in vitality.DIARY_INTRO_NEUTRAL))
+
+        # 3) insult == threshold + 1, today HAS an event -> DIARY_INTRO_NEUTRAL
+        diary.record_event(self.conn, "insult", day_yesterday + threshold + 10, _TZ_VN)
+        first_intro_neut = engine.handle("/nhatky").text.splitlines()[0]
+        self.assertTrue(any(first_intro_neut.startswith(s) for s in vitality.DIARY_INTRO_NEUTRAL))
+        self.assertFalse(any(first_intro_neut.startswith(s) for s in vitality.DIARY_INTRO_AFFECTIONATE))
+
+        # 4) insult == threshold + 1, today has NO events -> DIARY_EMPTY_NEUTRAL
+        self.wall.now = day_next
+        first_empty_neut = engine.handle("/nhatky").text.splitlines()[0]
+        self.assertTrue(any(first_empty_neut.startswith(s) for s in vitality.DIARY_EMPTY_NEUTRAL))
+        self.assertFalse(any(first_empty_neut.startswith(s) for s in vitality.DIARY_EMPTY_AFFECTIONATE))
+
+    def test_11_gap_seconds_computed_before_compaction_of_raw_40_day_old_event(self) -> None:
+        """record_session_open calculates gap from raw ~40d event before compacting it into summary."""
+        old_ts = _ts_vn(2026, 5, 6, 9, 30)
+        now_ts = _ts_vn(2026, 6, 15, 10, 0)
+        diary.record_event(self.conn, "teach_concept", old_ts, _TZ_VN)
+
+        self.assertEqual(queries.get_diary_event_count(self.conn, "teach_concept"), 1)
+        self.assertEqual(
+            self.conn.execute("SELECT COUNT(*) FROM diary_daily_summary").fetchone()[0],
+            0,
+        )
+
+        self.wall.now = now_ts
+        engine = self._new_engine()
+        engine.record_session_open()
+
+        app_row = self.conn.execute(
+            "SELECT num_value FROM diary_events WHERE kind = 'app_open' ORDER BY id DESC LIMIT 1"
+        ).fetchone()
+        self.assertAlmostEqual(float(app_row["num_value"]), now_ts - old_ts, places=3)
+
+        self.assertEqual(queries.get_diary_event_count(self.conn), 1)
+        self.assertEqual(queries.get_diary_event_count(self.conn, "teach_concept"), 0)
+
+        sum_row = self.conn.execute(
+            "SELECT local_date, kind, count, last_ts_utc FROM diary_daily_summary"
+        ).fetchone()
+        self.assertIsNotNone(sum_row)
+        self.assertEqual(sum_row["local_date"], "2026-05-06")
+        self.assertEqual(sum_row["kind"], "teach_concept")
+        self.assertEqual(int(sum_row["count"]), 1)
+        self.assertAlmostEqual(float(sum_row["last_ts_utc"]), old_ts, places=3)
+
 
 if __name__ == "__main__":
     unittest.main()
