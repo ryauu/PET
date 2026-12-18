@@ -156,7 +156,7 @@ Toàn bộ hằng số tuning (tên, giá trị, file, ý nghĩa) được tách
 
 - **Các slice đã xong theo `git tag`:** `slice-2` (gồm lát 1+2), `slice-2.1`, `slice-3a`, `slice-3a.1`, `slice-3a.2`, `slice-3a.3`, `slice-3a.4`, `slice-3a.5`, `slice-3a.6`, `slice-3a.7`, `slice-3b.1`, `slice-3b.2`, `slice-3b.2.1`, `slice-3b.2.2`, `slice-3b.2.2.1`, `slice-3b.2.3`, `slice-3b.2.3.1`, `slice-3b.4`, `slice-3b.4.1`, `slice-3b.5`, `slice-3b.5.1`, `slice-3b.5.2`, `slice-3b.3`.
 - **Trạng thái phiên bản:** tag `slice-3b.3` (182/182 test pass, schema version `11`, migration mới nhất: `011_diary.sql`).
-- **Thứ tự slice còn lại (ĐỀ XUẤT, chưa duyệt):** tính cách hình thành (lớp 0) → lớp 1 (5 bước) → `slice 4` (kèm công cụ debug) → nhận biết hoàn cảnh → trò nhỏ với pet → xem cùng → khung kỹ năng → thao tác bằng làm mẫu.
+- **Thứ tự slice còn lại:** lớp 0 (tính cách hình thành, `slice-3b.6`) → `slice 4` (vật thể nổi tự do, kèm công cụ debug) → lớp 1 (5 bước) *(đã chốt; lý do: muốn có thân xác desktop sớm; ghi chú: lớp 1 lùi sau `slice 4` nên giữa hai slice pet chỉ hiểu chửi bằng luật)* → phần sau (đề xuất, chưa duyệt): nhận biết hoàn cảnh → trò nhỏ với pet → xem cùng → khung kỹ năng → thao tác bằng làm mẫu.
 
 ## 9. Lệch / Rủi ro
 

@@ -15,7 +15,7 @@
 - **ĐÃ CHỐT cho slice 4 (thân xác desktop):** pet là một **VẬT THỂ nổi tự do trên màn hình**, có hitbox, **KHÔNG phải cửa sổ chat**.
   - *Hướng kỹ thuật (đề xuất, chưa duyệt chi tiết):* Tkinter chuẩn, cửa sổ không viền + topmost + `-transparentcolor` (hitbox = phần hình nhìn thấy); sprite PNG chuẩn bị sẵn, cạnh phẳng không anti-alias; di chuyển bằng `root.after()` đơn luồng; fps thấp khi đứng yên; không chìm sau taskbar (có thể cần xin ngoại lệ `ctypes` ở `sensors/` để lấy work area); cần nút ẩn pet; cách trò chuyện (bong bóng hoặc cửa sổ chat) quyết định khi làm PLAN slice 4.
   - *Backlog slice 4:* biểu cảm tách thành các lớp vẽ độc lập theo 6 trường `expression`/`eyes`/`mouth`/`posture`/`brow`/`aura`.
-  - *Thứ tự giữ nguyên:* lớp 0 (tính cách hình thành) → lớp 1 (hiểu câu) → slice 4.
+  - *Thứ tự mới (ĐÃ CHỐT, người dùng đổi):* lớp 0 (tính cách hình thành, `slice-3b.6`) → `slice 4` (vật thể nổi tự do, kèm công cụ debug) → lớp 1 (5 bước). Lý do: muốn có thân xác desktop sớm. Ghi chú: lớp 1 lùi sau `slice 4`, nên giữa hai slice pet chỉ hiểu chửi bằng luật.
 
 ## Stress, khen và chửi
 - "mày giỏi quá" và khen + trợ từ nhấn (quá/thật/ghê/thế/vậy/dữ) thường là mỉa: TRUNG LẬP, không đổi stress. Chỉ khen rõ nghĩa mới giảm stress. Lý do: chặn trò chửi rồi khen mỉa để xóa stress.
@@ -40,8 +40,10 @@
 - **Thao tác hệ thống kiểu "con trỏ thứ hai":** pet học kỹ năng bằng cách XEM người dùng làm mẫu; chỉ làm khi được yêu cầu; mỗi kỹ năng tốn năng lượng và có thành thạo; cắt bước thừa (bỏ chuyển động chuột, luật loại bước hủy/hoàn tác, so khớp 2-3 lần làm mẫu để tìm lõi và tham số, hỏi lại người dùng bằng `/dung` `/sai`); ghi sự kiện ngữ nghĩa qua UI Automation/COM, không ghi tọa độ; KHÔNG ghi chữ người dùng gõ; chỉ ghi khi bật chế độ dạy; danh sách ứng dụng cho phép; không hành động phá hủy ở giai đoạn đầu; xác nhận trước khi chạy kỹ năng mới; phím dừng khẩn; con trỏ ảo. Cần slice ĐO THỬ trước (ghi một buổi thao tác Word, xem bao nhiêu sự kiện hữu ích). Cần xin ngoại lệ thư viện ngoài khi tới lượt.
 - **Công cụ debug cho slice 4 (chỉ khi bật cờ debug):** tua thời gian (`+10 phút`/`+6 giờ`/`+1 ngày`) dùng đồng hồ inject, bảng trạng thái, nút đặt trạng thái mẫu, nút đặt lại, dòng RAM tiến trình.
 
-## Thứ tự slice còn lại (ĐỀ XUẤT, chưa duyệt)
-Đã xong đến `3b.3` (nhật ký 13 sự kiện không lưu chat, gộp 30 ngày, thói quen 7 ngày, chào gặp lại ấm áp/trung tính không trách móc, schema v11, 182/182 test). Đề xuất còn lại (chưa duyệt): tính cách hình thành (lớp 0) → lớp 1 (5 bước) → `slice 4` (kèm công cụ debug) → nhận biết hoàn cảnh → trò nhỏ với pet → xem cùng → khung kỹ năng → thao tác bằng làm mẫu.
+## Thứ tự slice còn lại
+Đã xong đến `3b.3` (nhật ký 13 sự kiện không lưu chat, gộp 30 ngày, thói quen 7 ngày, chào gặp lại ấm áp/trung tính không trách móc, schema v11, 184/184 test sau commit test-only `940e017`).
+- **Thứ tự mới (ĐÃ CHỐT cho phần đầu):** lớp 0 (tính cách hình thành, `slice-3b.6`) → `slice 4` (vật thể nổi tự do, kèm công cụ debug) → lớp 1 (5 bước). Lý do: muốn có thân xác desktop sớm. Ghi chú: lớp 1 lùi sau `slice 4`, nên giữa hai slice pet chỉ hiểu chửi bằng luật.
+- **Phần sau (ĐỀ XUẤT, chưa duyệt):** nhận biết hoàn cảnh → trò nhỏ với pet → xem cùng → khung kỹ năng → thao tác bằng làm mẫu.
 
 ## Quy ước làm việc với người dùng
 - Trước khi code mỗi slice: đọc code, chạy test, gửi PLAN và CHỜ người dùng duyệt. Không tự đổi hằng số khi chưa được duyệt.
