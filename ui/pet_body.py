@@ -338,9 +338,21 @@ class PetBodyWindow:
             w = data
             tk.Button(
                 self.bubble_actions,
-                text="Dạy con",
+                text="Dạy nghĩa",
                 font=("Segoe UI", 8),
                 command=lambda word=w: self._open_teach_box(f"{word} là:", mode="word", word=word),
+            ).pack(side=tk.LEFT, padx=(0, 4))
+            tk.Button(
+                self.bubble_actions,
+                text="Là lời khen",
+                font=("Segoe UI", 8),
+                command=lambda word=w: self._dispatch(f"/khen {word}"),
+            ).pack(side=tk.LEFT, padx=(0, 4))
+            tk.Button(
+                self.bubble_actions,
+                text="Là lời chửi",
+                font=("Segoe UI", 8),
+                command=lambda word=w: self._dispatch(f"/chui {word}"),
             ).pack(side=tk.LEFT)
         elif kind == "rule_reaction":
             has_actions = True

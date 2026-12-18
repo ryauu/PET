@@ -22,8 +22,8 @@ Tài liệu liệt kê toàn bộ các hằng số điều chỉnh và tham số
 | `TIRED_REPLY_TEXT` | `"Con mệt rồi, cho con nghỉ một chút rồi dạy tiếp nha."` | Câu từ chối khi bị mệt |
 | `VALENCE_NEGATIVE` | `-1.0` | Giá trị `concepts.valence` khi dạy là từ xúc phạm |
 | `VALENCE_POSITIVE` | `1.0` | Giá trị `concepts.valence` khi dạy là từ khen |
-| `NEGATIVE_VALENCE_KEYS` | `{"xuc pham", "tu xuc pham", "loi xuc pham"}` | Nhãn B kích hoạt valence âm khi dạy `"A là B"` |
-| `POSITIVE_VALENCE_KEYS` | `{"khen", "tu khen", "loi khen", "khen ngoi"}` | Nhãn B kích hoạt valence dương khi dạy `"A là B"` |
+| `NEGATIVE_VALENCE_KEYS` | `{"xuc pham", "tu xuc pham", "loi xuc pham", "tu chui", "loi chui", "chui the", "noi xau", "tu xau", "bat lich su", "tuc tiu", "thieu van hoa"}` | Nhãn B (khóa bỏ dấu) kích hoạt valence âm khi dạy `"A là B"` |
+| `POSITIVE_VALENCE_KEYS` | `{"khen", "tu khen", "loi khen", "khen ngoi", "tu khen ngoi", "khen thuong", "tu tot", "loi tot", "yeu thuong", "tich cuc"}` | Nhãn B (khóa bỏ dấu) kích hoạt valence dương khi dạy `"A là B"` |
 | `STRESS_MIN` | `0.0` | Sàn stress |
 | `STRESS_MAX` | `100.0` | Trần stress |
 | `STRESS_INITIAL` | `0.0` | Stress khởi tạo |

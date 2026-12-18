@@ -353,16 +353,22 @@ class Engine:
 
         self._maybe_sync_personality_on_day_change(float(self.wall_clock()))
 
-        if kind == "teach_meaning":
+        if kind in ("teach_meaning", "teach_insult", "teach_praise"):
             now_wall = self.wall_clock()
             if vitality.is_tired(self.conn, now_wall):
                 self._safe_record_diary("tired_refuse", now_wall)
                 return Reply(vitality.TIRED_REPLY_TEXT)
-            a_text, b_text = payload
+            if kind == "teach_meaning":
+                a_text, b_text = payload
+            elif kind == "teach_insult":
+                a_text, b_text = str(payload), "xúc phạm"
+            else:
+                a_text, b_text = str(payload), "khen"
             try:
                 result = concepts.teach(self.conn, a_text, b_text)
             except ValueError as exc:
                 return Reply(f"Không thể nhớ: {exc}")
+            self.asked_words.pop(text_norm.normalize_text(str(result["a_display"])), None)
             _lvl, now_tired, _cost = vitality.spend_study_energy(self.conn, now_wall)
             self._safe_record_diary("teach_concept", now_wall)
             if now_tired:
@@ -375,6 +381,10 @@ class Engine:
                     to_mo=vitality.POSITIVE_TO_MO_NEW_CONCEPT_GAIN,
                     phan_khich=vitality.POSITIVE_PHAN_KHICH_MILESTONE_GAIN,
                 )
+            if kind == "teach_insult":
+                return Reply(f"Dạ, con nhớ '{result['a_display']}' là từ xúc phạm rồi.")
+            if kind == "teach_praise":
+                return Reply(f"Dạ, con nhớ '{result['a_display']}' là lời khen rồi.")
             return Reply(f"Đã nhớ: {result['a_display']} là {result['b_display']}")
 
         if kind == "ask_know":

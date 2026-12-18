@@ -32,8 +32,35 @@ TIRED_REPLY_TEXT = "Con mệt rồi, cho con nghỉ một chút rồi dạy ti�
 
 VALENCE_NEGATIVE = -1.0
 VALENCE_POSITIVE = 1.0
-NEGATIVE_VALENCE_KEYS = frozenset({"xuc pham", "tu xuc pham", "loi xuc pham"})
-POSITIVE_VALENCE_KEYS = frozenset({"khen", "tu khen", "loi khen", "khen ngoi"})
+NEGATIVE_VALENCE_KEYS = frozenset(
+    {
+        "xuc pham",
+        "tu xuc pham",
+        "loi xuc pham",
+        "tu chui",
+        "loi chui",
+        "chui the",
+        "noi xau",
+        "tu xau",
+        "bat lich su",
+        "tuc tiu",
+        "thieu van hoa",
+    }
+)
+POSITIVE_VALENCE_KEYS = frozenset(
+    {
+        "khen",
+        "tu khen",
+        "loi khen",
+        "khen ngoi",
+        "tu khen ngoi",
+        "khen thuong",
+        "tu tot",
+        "loi tot",
+        "yeu thuong",
+        "tich cuc",
+    }
+)
 
 STRESS_MIN = 0.0
 STRESS_MAX = 100.0

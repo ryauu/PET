@@ -229,8 +229,18 @@ class ChatWindow:
             word = reply.data
             tk.Button(
                 self.context_frame,
-                text="Dạy con",
+                text="Dạy nghĩa",
                 command=lambda w=word: self._show_teach_box(f"{w} là:", mode="word", word=w),
+            ).pack(side=tk.LEFT, padx=(0, 6))
+            tk.Button(
+                self.context_frame,
+                text="Là lời khen",
+                command=lambda w=word: self._dispatch(f"/khen {w}", display_text=f"[Là lời khen] {w}"),
+            ).pack(side=tk.LEFT, padx=(0, 6))
+            tk.Button(
+                self.context_frame,
+                text="Là lời chửi",
+                command=lambda w=word: self._dispatch(f"/chui {w}", display_text=f"[Là lời chửi] {w}"),
             ).pack(side=tk.LEFT)
         elif reply.kind == "rule_reaction":
             tk.Button(

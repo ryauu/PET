@@ -10,6 +10,8 @@ _CORRECT_WRONG_RE = re.compile(r"^/sai\s+(.+)$", re.IGNORECASE)
 _SET_SITUATION_RE = re.compile(r"^/tinhhuong\s+(.+)$", re.IGNORECASE)
 _COMMAND_PET_RE = re.compile(r"^/bao\s+(.+)$", re.IGNORECASE)
 _FORGET_CONCEPT_RE = re.compile(r"^/quen\s+(.+)$", re.IGNORECASE)
+_TEACH_INSULT_RE = re.compile(r"^/chui\s+(.+)$", re.IGNORECASE)
+_TEACH_PRAISE_RE = re.compile(r"^/khen\s+(.+)$", re.IGNORECASE)
 _TEACH_PHRASE_RE = re.compile(r"^dạy\s+nói\s*:\s*(.+)$", re.IGNORECASE)
 _TEACH_RULE_RE = re.compile(r"^nếu\s+.+?\s+thì\s+.+$", re.IGNORECASE)
 _TRAILING_PUNCT_RE = re.compile(r"[\s.!?…]+$")
@@ -75,6 +77,18 @@ def classify(text: str) -> tuple[str, object]:
         payload = forget_match.group(1).strip()
         if payload:
             return ("forget_concept", payload)
+
+    insult_match = _TEACH_INSULT_RE.match(cleaned)
+    if insult_match:
+        payload = insult_match.group(1).strip()
+        if payload:
+            return ("teach_insult", payload)
+
+    praise_match = _TEACH_PRAISE_RE.match(cleaned)
+    if praise_match:
+        payload = praise_match.group(1).strip()
+        if payload:
+            return ("teach_praise", payload)
 
     # 3. teach_phrase: "dạy nói: <câu>"
     phrase_match = _TEACH_PHRASE_RE.match(cleaned)
