@@ -137,7 +137,7 @@ class TestSlice3b4(unittest.TestCase):
         for primary in emotion.EMOTION_PRIORITY:
             self.assertIn(primary, expressions.EMOTION_EXPRESSIONS)
             entry = expressions.EMOTION_EXPRESSIONS[primary]
-            for field in ("expression", "eyes", "mouth", "posture"):
+            for field in ("expression", "eyes", "mouth", "posture", "brow", "aura"):
                 self.assertIn(field, entry)
                 self.assertTrue(entry[field])
 
@@ -288,6 +288,25 @@ class TestSlice3b4(unittest.TestCase):
         init_src = inspect.getsource(chat_window.ChatWindow.__init__)
         self.assertIn("if self.engine.debug:", init_src)
         self.assertIn("format_debug_status", inspect.getsource(chat_window.ChatWindow._refresh_energy_label))
+
+    def test_10_canh_giac_and_met_overlay_priority_and_yen_tam_aura(self) -> None:
+        """Earlier tags win on conflicting fields via locked_fields; canh_giac keeps brow; yen_tam uses aura."""
+        wary_only = expressions.get_expression("binh_thuong", ["canh_giac"])
+        self.assertEqual(wary_only["brow"], "wary")
+        self.assertEqual(wary_only["posture"], "tense")
+        self.assertEqual(wary_only["eyes"], "normal")
+        self.assertEqual(wary_only["aura"], "none")
+
+        combined = expressions.get_expression("binh_thuong", ["met", "canh_giac"])
+        self.assertEqual(combined["eyes"], "droopy")
+        self.assertEqual(combined["posture"], "slouched")
+        self.assertEqual(combined["brow"], "wary")
+        self.assertEqual(combined["tags"], ["met", "canh_giac"])
+
+        calm = expressions.get_expression("binh_thuong", ["yen_tam"])
+        self.assertEqual(calm["aura"], "warm_calm")
+        self.assertEqual(calm["mouth"], "neutral")
+        self.assertEqual(calm["posture"], "upright")
 
 
 if __name__ == "__main__":

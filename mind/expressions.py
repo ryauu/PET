@@ -12,30 +12,40 @@ EMOTION_EXPRESSIONS: dict[str, dict[str, str]] = {
         "eyes": "wide_shaky",
         "mouth": "tremble",
         "posture": "cower",
+        "brow": "raised_fear",
+        "aura": "none",
     },
     "doi": {
         "expression": "sulking",
         "eyes": "glare_side",
         "mouth": "pout",
         "posture": "turned_away",
+        "brow": "furrowed_angry",
+        "aura": "none",
     },
     "tui": {
         "expression": "hurt",
         "eyes": "teary",
         "mouth": "frown_small",
         "posture": "hunched",
+        "brow": "upturned_sad",
+        "aura": "none",
     },
     "buon": {
         "expression": "sad",
         "eyes": "downcast",
         "mouth": "frown",
         "posture": "drooped",
+        "brow": "drooped",
+        "aura": "none",
     },
     "binh_thuong": {
         "expression": "neutral",
         "eyes": "normal",
         "mouth": "neutral",
         "posture": "upright",
+        "brow": "neutral",
+        "aura": "none",
     },
 }
 
@@ -45,15 +55,14 @@ EMOTION_TAG_OVERLAYS: dict[str, dict[str, str]] = {
         "posture": "slouched",
     },
     "canh_giac": {
-        "eyes": "wary",
+        "brow": "wary",
         "posture": "tense",
     },
     "dang_nguoi": {
         "mouth": "soft_sigh",
     },
     "yen_tam": {
-        "mouth": "soft_smile",
-        "posture": "relaxed",
+        "aura": "warm_calm",
     },
 }
 
@@ -64,13 +73,17 @@ def get_expression(primary: str, tags: Sequence[str] = ()) -> dict[str, object]:
     merged: dict[str, object] = dict(EMOTION_EXPRESSIONS[resolved_primary])
 
     applied_tags: list[str] = []
+    locked_fields: set[str] = set()
     for tag in tags:
         if len(applied_tags) >= EMOTION_MAX_TAGS:
             break
         overlay = EMOTION_TAG_OVERLAYS.get(tag)
         if overlay is None or tag in applied_tags:
             continue
-        merged.update(overlay)
+        for field, value in overlay.items():
+            if field not in locked_fields:
+                merged[field] = value
+                locked_fields.add(field)
         applied_tags.append(tag)
 
     merged["primary"] = resolved_primary
