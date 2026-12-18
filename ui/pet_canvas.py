@@ -153,9 +153,14 @@ def compute_restore_dot_position(
     return clamp_position(raw_x, raw_y, size, size, work_area)
 
 
-def select_frame_interval_ms(state: BodyState, is_moving: bool) -> int:
-    """Use high FPS only when moving or in lively/shaky postures; low FPS while idle."""
-    if is_moving or state.posture in ("bouncy",) or state.eyes == "wide_shaky":
+def select_frame_interval_ms(
+    state: BodyState,
+    is_moving: bool,
+    *,
+    is_preview: bool = False,
+) -> int:
+    """Use high FPS during movement, preview, or lively/shaky states; low FPS while idle."""
+    if is_preview or is_moving or state.posture in ("bouncy",) or state.eyes == "wide_shaky":
         return cfg.ACTIVE_FRAME_MS
     return cfg.IDLE_FRAME_MS
 
@@ -177,10 +182,10 @@ def compute_posture_transform(
     tail_dv = 0.0
 
     if posture == "cower":
-        dy += 8.0
-        squish_y = 0.86
+        dy += 6.0
+        squish_y = 0.91
         tilt_deg = -3.0 * dir_sign + float(tilt_offset)
-        shake_x = 2.0 if (phase % 2 == 0) else -2.0
+        shake_x = 1.5 if (phase % 2 == 0) else -1.5
         tail_dv = 0.032
     elif posture == "turned_away":
         tilt_deg = -9.0 * dir_sign + float(tilt_offset)
@@ -319,7 +324,8 @@ def _draw_secondary_eye(
     rx = se["rx"]
     ry = se["ry"]
     tilt_deg = se["tilt_deg"]
-    jitter_v = -0.008 if (state.eyes == "wide_shaky" and phase % 2 == 0) else 0.0
+    jitter_u = (0.006 if (phase % 2 == 0) else -0.006) if state.eyes == "wide_shaky" else 0.0
+    jitter_v = (-0.006 if ((phase // 2) % 2 == 0) else 0.006) if state.eyes == "wide_shaky" else 0.0
 
     if state.eyes in ("happy_arc", "confident_smile") or blink:
         # Slim cheek-hugging silhouette peeking gently past cheek (visible lid + arc without black blob)
@@ -362,7 +368,7 @@ def _draw_secondary_eye(
     scale_rx = rx * (1.10 if state.eyes in ("sparkle_wide", "wide_shaky") else 1.0)
     scale_ry = ry * (1.06 if state.eyes in ("sparkle_wide", "wide_shaky") else 1.0)
     sclera = geo.make_oval_poly(
-        cu,
+        cu + jitter_u,
         cv + jitter_v,
         scale_rx,
         scale_ry,
@@ -380,7 +386,7 @@ def _draw_secondary_eye(
         width=outline_w,
     )
 
-    p_ratio = 0.38 if state.eyes == "wide_shaky" else se["pupil_ratio"]
+    p_ratio = 0.36 if state.eyes == "wide_shaky" else se["pupil_ratio"]
     pdu = se["pupil_du"]
     pdv = se["pupil_dv"]
     if state.eyes == "glare_side":
@@ -391,7 +397,7 @@ def _draw_secondary_eye(
         pdv -= 0.020
 
     pupil = geo.make_oval_poly(
-        cu + pdu,
+        cu + pdu + jitter_u,
         cv + pdv + jitter_v,
         scale_rx * p_ratio,
         scale_ry * p_ratio * 0.92,
@@ -552,11 +558,12 @@ def _draw_main_eye(
         )
         return
 
-    jitter_v = -0.008 if (state.eyes == "wide_shaky" and phase % 2 == 0) else 0.0
+    jitter_u = (0.008 if (phase % 2 == 0) else -0.008) if state.eyes == "wide_shaky" else 0.0
+    jitter_v = (-0.008 if ((phase // 2) % 2 == 0) else 0.008) if state.eyes == "wide_shaky" else 0.0
     scale_rx = rx * (1.07 if state.eyes in ("sparkle_wide", "wide_shaky") else 1.0)
     scale_ry = ry * (1.07 if state.eyes in ("sparkle_wide", "wide_shaky") else 1.0)
 
-    sclera = geo.make_oval_poly(cu, cv + jitter_v, scale_rx, scale_ry, steps=22)
+    sclera = geo.make_oval_poly(cu + jitter_u, cv + jitter_v, scale_rx, scale_ry, steps=22)
     _draw_poly(
         canvas,
         sclera,
@@ -582,14 +589,14 @@ def _draw_main_eye(
     elif state.eyes == "wide_shaky":
         pdu = 0.0
         pdv = 0.0
-        p_ratio = 0.34
+        p_ratio = 0.36
     elif state.eyes == "wide_tilt":
         pdu = -0.030
         pdv = -0.018
         p_ratio = 0.58
 
     pupil = geo.make_oval_poly(
-        cu + pdu,
+        cu + pdu + jitter_u,
         cv + pdv + jitter_v,
         scale_rx * p_ratio,
         scale_ry * p_ratio,
@@ -755,6 +762,7 @@ def _draw_snout(
     facing: int,
     tf: dict[str, float],
     outline_w: int,
+    phase: int = 0,
 ) -> None:
     """Render Pebble's horizontal oval nose, philtrum, mouth expression, and chin tick."""
     sn = geo.SNOUT
@@ -909,14 +917,16 @@ def _draw_snout(
             width=seam_w,
         )
     elif state.mouth == "tremble":
+        tu = 0.007 if (phase % 2 == 0) else -0.007
+        tv = 0.005 if ((phase // 2) % 2 == 0) else -0.005
         _draw_line(
             canvas,
             [
-                (mu - 0.042, mv + 0.008),
-                (mu - 0.020, mv + 0.018),
-                (mu, mv + 0.004),
-                (mu + 0.020, mv + 0.018),
-                (mu + 0.042, mv + 0.006),
+                (mu - 0.042 + tu, mv + 0.008 + tv),
+                (mu - 0.020 + tu, mv + 0.018 - tv),
+                (mu + tu, mv + 0.004 + tv),
+                (mu + 0.020 + tu, mv + 0.018 - tv),
+                (mu + 0.042 + tu, mv + 0.006 + tv),
             ],
             canvas_size=canvas_size,
             facing=facing,
@@ -1118,6 +1128,7 @@ def draw_pet(
         facing=facing,
         tf=tf,
         outline_w=outline_w,
+        phase=phase,
     )
 
     # 11. Subtle expression motifs

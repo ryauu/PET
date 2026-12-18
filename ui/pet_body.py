@@ -272,6 +272,7 @@ class PetBodyWindow:
             self._show_bubble(shown.bubble_text, shown.bubble_kind, shown.bubble_data)
         if self.debug_panel is not None:
             self.debug_panel.refresh()
+        self._reschedule_tick()
 
     def _refresh_from_engine(self, *, clear_bubble: bool = False) -> None:
         bubble_text = None if clear_bubble else self._current_state.bubble_text
@@ -590,70 +591,97 @@ class PetBodyWindow:
             return
         self._phase = (self._phase + 1) % 10000
 
-        if not self._hidden and self._drag_origin is None and not self.preview.is_active:
-            self._walk_ticks_left -= 1
-            if self._walk_ticks_left <= 0:
-                if self._is_moving:
-                    self._is_moving = False
-                    self._tilt_offset = 0.0
-                    self._walk_ticks_left = self._rng.randint(
-                        cfg.WALK_PAUSE_MIN_TICKS,
-                        cfg.WALK_PAUSE_MAX_TICKS,
-                    )
-                else:
-                    # Only stroll when calm enough (not cowering or sleeping/tired)
-                    if self._current_state.posture not in ("cower", "turned_away"):
-                        self._is_moving = True
-                        self._facing = self._rng.choice((-1, 1))
+        if not self._hidden and self._drag_origin is None:
+            if self.preview.is_active:
+                shown = self.preview.resolve(self._current_state)
+                blink = (self._phase % cfg.BLINK_EVERY_TICKS) == 0
+                pet_canvas.draw_pet(
+                    self.canvas,
+                    shown,
+                    phase=self._phase,
+                    facing=self._facing,
+                    blink=blink,
+                    tilt_offset=0.0,
+                )
+                if self.debug_panel is not None and (self._phase % 5 == 0):
+                    self.debug_panel.refresh()
+            else:
+                self._walk_ticks_left -= 1
+                if self._walk_ticks_left <= 0:
+                    if self._is_moving:
+                        self._is_moving = False
+                        self._tilt_offset = 0.0
                         self._walk_ticks_left = self._rng.randint(
-                            cfg.WALK_MOVE_MIN_TICKS,
-                            cfg.WALK_MOVE_MAX_TICKS,
+                            cfg.WALK_PAUSE_MIN_TICKS,
+                            cfg.WALK_PAUSE_MAX_TICKS,
                         )
                     else:
-                        self._walk_ticks_left = cfg.WALK_PAUSE_MAX_TICKS
+                        # Only stroll when calm enough (not cowering or sleeping/tired)
+                        if self._current_state.posture not in ("cower", "turned_away"):
+                            self._is_moving = True
+                            self._facing = self._rng.choice((-1, 1))
+                            self._walk_ticks_left = self._rng.randint(
+                                cfg.WALK_MOVE_MIN_TICKS,
+                                cfg.WALK_MOVE_MAX_TICKS,
+                            )
+                        else:
+                            self._walk_ticks_left = cfg.WALK_PAUSE_MAX_TICKS
 
-            if self._is_moving:
-                wa = self._work_area()
-                step = cfg.WALK_STEP_PX * self._facing
-                nx = self._pet_x + step
-                clamped_x, clamped_y = pet_canvas.clamp_position(
-                    nx,
-                    self._pet_y,
-                    self._canvas_size,
-                    self._canvas_size,
-                    wa,
+                if self._is_moving:
+                    wa = self._work_area()
+                    step = cfg.WALK_STEP_PX * self._facing
+                    nx = self._pet_x + step
+                    clamped_x, clamped_y = pet_canvas.clamp_position(
+                        nx,
+                        self._pet_y,
+                        self._canvas_size,
+                        self._canvas_size,
+                        wa,
+                    )
+                    if clamped_x != nx:
+                        self._facing *= -1
+                    self._pet_x, self._pet_y = clamped_x, clamped_y
+                    self._tilt_offset = 5.0 * self._facing
+                    self.root.geometry(f"+{clamped_x}+{clamped_y}")
+
+                shown = self.engine.get_body_state(
+                    bubble_text=self._current_state.bubble_text,
+                    bubble_kind=self._current_state.bubble_kind,
+                    bubble_data=self._current_state.bubble_data,
                 )
-                if clamped_x != nx:
-                    self._facing *= -1
-                self._pet_x, self._pet_y = clamped_x, clamped_y
-                self._tilt_offset = 5.0 * self._facing
-                self.root.geometry(f"+{clamped_x}+{clamped_y}")
+                self._current_state = shown
+                blink = (self._phase % cfg.BLINK_EVERY_TICKS) == 0
+                pet_canvas.draw_pet(
+                    self.canvas,
+                    shown,
+                    phase=self._phase,
+                    facing=self._facing,
+                    blink=blink,
+                    tilt_offset=self._tilt_offset,
+                )
+                if self.debug_panel is not None and (self._phase % 5 == 0):
+                    self.debug_panel.refresh()
 
-            shown = self.preview.resolve(self.engine.get_body_state(
-                bubble_text=self._current_state.bubble_text,
-                bubble_kind=self._current_state.bubble_kind,
-                bubble_data=self._current_state.bubble_data,
-            ))
-            self._current_state = shown
-            blink = (self._phase % cfg.BLINK_EVERY_TICKS) == 0
-            pet_canvas.draw_pet(
-                self.canvas,
-                shown,
-                phase=self._phase,
-                facing=self._facing,
-                blink=blink,
-                tilt_offset=self._tilt_offset,
-            )
-            if self.debug_panel is not None and (self._phase % 5 == 0):
-                self.debug_panel.refresh()
+        self._schedule_tick()
 
+    def _reschedule_tick(self) -> None:
+        if self._anim_timer_id is not None:
+            try:
+                self.root.after_cancel(self._anim_timer_id)
+            except tk.TclError:
+                pass
+            self._anim_timer_id = None
         self._schedule_tick()
 
     def _schedule_tick(self) -> None:
         if self._closed:
             return
         shown = self.preview.resolve(self._current_state)
-        delay = pet_canvas.select_frame_interval_ms(shown, self._is_moving)
+        delay = pet_canvas.select_frame_interval_ms(
+            shown,
+            self._is_moving,
+            is_preview=self.preview.is_active,
+        )
         self._anim_timer_id = self.root.after(delay, self._step_animation)
 
     def close(self) -> None:
