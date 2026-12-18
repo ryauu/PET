@@ -469,6 +469,118 @@ class TestSlice3b6(unittest.TestCase):
             re.search(r"\b(SELECT|INSERT|UPDATE|DELETE|CREATE\s+TABLE)\b|\.execute\(", pers_src, re.IGNORECASE)
         )
 
+    def test_8_behavioral_integration_sensitivity_praise_curiosity_and_answers(self) -> None:
+        """End-to-end checks: caution -> sensitivity (capped), openness -> praise vui, low curiosity -> ask_word x2 + Q&A intact."""
+        # 1a: SENSITIVITY_CAP respected + end-to-end stress delta scales with caution
+        self.assertEqual(
+            vitality.compute_eff_sensitivity(90.0, 40.0, caution=100.0),
+            vitality.SENSITIVITY_CAP,
+        )
+
+        def _measure_insult_stress(caution_val: float) -> float:
+            p = self.tmp_path / f"ins_{caution_val}.db"
+            c = db.connect(p)
+            try:
+                db.init_schema(c, wall_clock=self.wall, local_tz=_TZ_VN)
+                with c:
+                    c.execute("UPDATE pet_traits SET sensitivity = 60.0 WHERE id = 1")
+                queries.update_pet_personality(
+                    c, warmth=65.0, caution=caution_val, caution_peak=caution_val,
+                    curiosity_habit=50.0, last_synced_date="2026-06-30", updated_ts=self.wall(),
+                )
+                eng = Engine(c, clock=self.mono, wall_clock=self.wall, local_tz=_TZ_VN)
+                eng.handle("ngu là xúc phạm")
+                eng.handle("mày ngu")
+                return eng.get_stress()
+            finally:
+                c.close()
+
+        s_zero = _measure_insult_stress(0.0)
+        s_caut = _measure_insult_stress(50.0)
+        self.assertAlmostEqual(
+            s_caut / s_zero,
+            1.0 + 50.0 / vitality.PERSONALITY_SENSITIVITY_DIV,
+            places=4,
+        )
+
+        # 1b: End-to-end praise vui gain scales with openness [0.75..1.15]
+        def _measure_praise_vui(warmth_val: float, caution_val: float) -> float:
+            p = self.tmp_path / f"pr_{warmth_val}_{caution_val}.db"
+            c = db.connect(p)
+            try:
+                db.init_schema(c, wall_clock=self.wall, local_tz=_TZ_VN)
+                queries.update_pet_personality(
+                    c, warmth=warmth_val, caution=caution_val, caution_peak=caution_val,
+                    curiosity_habit=50.0, last_synced_date="2026-06-30", updated_ts=self.wall(),
+                )
+                eng = Engine(c, clock=self.mono, wall_clock=self.wall, local_tz=_TZ_VN)
+                eng.handle("giỏi là khen")
+                queries.update_positive_emotions(
+                    c, vui=0.0, to_mo=0.0, hanh_dien=0.0, phan_khich=0.0,
+                    updated_ts=self.wall(), last_ask_word_ts=None,
+                )
+                eng.handle("con giỏi lắm")
+                return float(eng.get_emotion_state()["vui"])
+            finally:
+                c.close()
+
+        vui_guarded = _measure_praise_vui(15.0, 60.0)  # openness = 0.0 -> 0.75x
+        vui_warm = _measure_praise_vui(100.0, 0.0)    # openness = 1.0 -> 1.15x
+        self.assertGreater(vui_warm, vui_guarded)
+        self.assertAlmostEqual(
+            vui_warm / vui_guarded,
+            vitality.PERSONALITY_PRAISE_GAIN_MAX / vitality.PERSONALITY_PRAISE_GAIN_MIN,
+            places=4,
+        )
+
+        # 1c: curiosity_habit < PERSONALITY_ASK_WORD_MIN_CURIOSITY (even with high openness) doubles cooldown; Q&A still works
+        queries.update_pet_personality(
+            self.conn, warmth=80.0, caution=0.0, caution_peak=0.0,
+            curiosity_habit=vitality.PERSONALITY_ASK_WORD_MIN_CURIOSITY - 5.0,
+            last_synced_date="2026-06-30", updated_ts=self.wall(),
+        )
+        eng_low_cur = self._new_engine()
+        eng_low_cur._last_personality_sync_date = "2026-07-01"
+        self.assertEqual(eng_low_cur.handle("càphê").kind, "ask_word")
+        self.mono.advance(ASK_WORD_COOLDOWN_SECONDS)
+        self.assertEqual(eng_low_cur.handle("càphê").kind, "chat_unknown")
+        self.mono.advance(ASK_WORD_COOLDOWN_SECONDS)
+        self.assertEqual(eng_low_cur.handle("càphê").kind, "ask_word")
+
+        # Deeply guarded pet still answers normal knowledge questions
+        queries.update_pet_personality(
+            self.conn, warmth=15.0, caution=60.0, caution_peak=60.0,
+            curiosity_habit=20.0, last_synced_date="2026-06-30", updated_ts=self.wall(),
+        )
+        eng_low_cur.handle("mèo là động vật")
+        ans = eng_low_cur.handle("mèo là gì?")
+        self.assertIn("động vật", ans.text)
+
+    def test_9_absent_14_days_and_caution_floor_clamp_from_above(self) -> None:
+        """14 absent days keep warmth/curiosity intact, heal caution passively down to floor, then heal peak."""
+        queries.update_pet_personality(
+            self.conn, warmth=45.0, caution=10.0, caution_peak=40.0,
+            curiosity_habit=42.0, last_synced_date="2026-07-01", updated_ts=self.wall(),
+        )
+        # After 5 absent days: caution drops 2.5 -> 7.5 (still above floor 6.0, peak stays 40.0)
+        p_5 = personality.sync_personality(self.conn, _ts_vn(2026, 7, 7, 10, 0), _TZ_VN)
+        self.assertAlmostEqual(float(p_5["warmth"]), 45.0, places=5)
+        self.assertAlmostEqual(float(p_5["curiosity_habit"]), 42.0, places=5)
+        self.assertAlmostEqual(float(p_5["caution"]), 7.5, places=5)
+        self.assertAlmostEqual(float(p_5["caution_peak"]), 40.0, places=5)
+
+        # After 14 absent days total: hits caution_floor on day 8 and heals peak on days 8..14 (7 days)
+        p_14 = personality.sync_personality(self.conn, _ts_vn(2026, 7, 16, 10, 0), _TZ_VN)
+        self.assertAlmostEqual(float(p_14["warmth"]), 45.0, places=5)
+        self.assertAlmostEqual(float(p_14["curiosity_habit"]), 42.0, places=5)
+        expected_peak = 40.0 - 7 * vitality.PERSONALITY_PEAK_HEAL_PER_DAY
+        self.assertAlmostEqual(float(p_14["caution_peak"]), expected_peak, places=5)
+        self.assertAlmostEqual(
+            float(p_14["caution"]),
+            expected_peak * vitality.PERSONALITY_CAUTION_FLOOR_RATIO,
+            places=5,
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
