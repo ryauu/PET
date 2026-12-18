@@ -63,7 +63,7 @@
 | `core/clock.py` | `AdjustableClock` (tua thời gian ảo) và `is_real_db_path()` chuẩn hóa hoa/thường & dấu gạch bảo vệ `mind.db` thật | `storage.db` |
 | `core/text_norm.py` | Chuẩn hóa Unicode NFC/bỏ dấu, `has_accents()`, tách câu dạy/hỏi, cắt từ đệm | `re`, `unicodedata` |
 | `core/router.py` | Phân loại thuần câu nhập thành `(kind, payload)` theo thứ tự ưu tiên | `core.text_norm` |
-| `core/engine.py` | Điều phối lượt chat, TTL 60s, cooldown 600s, getter chỉ-đọc `get_emotion*` & `get_body_state()`, `format_debug_status()`, trả `Reply` | `core.*`, `mind.*`, `storage.db` |
+| `core/engine.py` | Điều phối lượt chat, TTL 60s, cooldown 600s, getter chỉ-đọc `get_emotion*` & `get_body_state()`, nhãn RAM `last_classification_label` trong `format_debug_status()`, trả `Reply` | `core.*`, `mind.*`, `storage.db` |
 | `mind/concepts.py` | Dạy theo `norm_key`, tra cứu 2 tầng `resolve_concept()`, hỏi/quên `is_a`, gán `valence` | `core.text_norm`, `mind.vitality`, `storage.queries` |
 | `mind/language.py` | Học câu theo `input_norm`/`input_key`, khớp 2 tầng + fuzzy, n-gram, tìm từ lạ 2 tầng | `core.text_norm`, `storage.queries` |
 | `mind/rules.py` | Parse/lưu luật, cập nhật `/giu` & `/chieu`, trừ `vital_state` và ghi log | `core.text_norm`, `mind.will`, `storage.queries` |

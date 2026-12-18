@@ -394,6 +394,11 @@ def analyze_utterance(conn: sqlite3.Connection, text: str) -> tuple[float, float
     return neg_total, pos_total
 
 
+def has_positive_concepts(conn: sqlite3.Connection) -> bool:
+    """Return True if at least one concept with positive valence exists in DB."""
+    return any(float(row[3]) > 0.0 for row in queries.get_all_concepts_for_matching(conn))
+
+
 def compute_emotion(
     state: Mapping[str, object],
     now: float | None = None,

@@ -17,6 +17,27 @@ from storage import db
 CORRECTION_TTL_SECONDS = 60.0
 ASK_WORD_COOLDOWN_SECONDS = 600.0
 
+_KIND_DEBUG_LABELS: dict[str, str] = {
+    "system": "system",
+    "personality_reset": "personality_reset",
+    "teach_meaning": "teach_meaning",
+    "teach_insult": "teach_insult (/chui)",
+    "teach_praise": "teach_praise (/khen)",
+    "ask_know": "ask_know",
+    "ask_meaning": "ask_meaning",
+    "ask_instances": "ask_instances",
+    "forget_concept": "forget (/quen)",
+    "teach_phrase": "teach_phrase",
+    "teach_rule": "teach_rule",
+    "set_situation": "set_situation (/tinhhuong)",
+    "command_pet": "command_pet (/bao)",
+    "rule_keep": "rule_keep (/giu)",
+    "rule_break": "rule_break (/chieu)",
+    "list_rules": "list_rules (/luat)",
+    "correct_wrong": "correct_wrong (/sai)",
+    "correct_right": "correct_right (/dung)",
+}
+
 
 def _format_knowledge_chain(
     subject: str,
@@ -77,6 +98,7 @@ class Engine:
         self._emotion_turn_idx: int = 0
         self._reunion_shown: bool = False
         self._last_personality_sync_date: str | None = None
+        self.last_classification_label: str = "chưa có"
 
     def _safe_record_diary(
         self,
@@ -292,6 +314,7 @@ class Engine:
                     status += f" | RAM: {rss_mb:.1f} MB (đỉnh {peak_mb:.1f} MB){ram_flag}"
             except Exception:
                 pass
+        status += f" | Câu cuối: {self.last_classification_label}"
         return status
 
     def handle(self, text: str) -> Reply:
@@ -300,6 +323,8 @@ class Engine:
             return Reply("")
 
         kind, payload = router.classify(text)
+        if kind not in ("chat", "diary", "personality_show"):
+            self.last_classification_label = _KIND_DEBUG_LABELS.get(kind, str(kind))
 
         if kind == "system":
             if payload == "thoát":
@@ -562,6 +587,20 @@ class Engine:
                 self.conn,
                 str(payload),
             )
+            if neg_strength > 0.0 and pos_strength > 0.0:
+                self.last_classification_label = "chat | hỗn hợp chửi+khen (khen bị vô hiệu, chửi 0.6x)"
+            elif neg_strength > 0.0 and ambig_praise > 0:
+                self.last_classification_label = "chat | chửi + khen mơ hồ (khen bị vô hiệu, chửi 1.0x)"
+            elif neg_strength > 0.0:
+                self.last_classification_label = "chat | chửi (1.0x)"
+            elif pos_strength > 0.0:
+                self.last_classification_label = "chat | khen rõ"
+            elif ambig_praise > 0:
+                self.last_classification_label = "chat | khen mơ hồ (trợ từ nhấn)"
+            elif not emotion.has_positive_concepts(self.conn):
+                self.last_classification_label = "chat | chưa học từ khen"
+            else:
+                self.last_classification_label = "chat | trung tính"
             now_wall = self.wall_clock()
             praise_res: dict[str, object] | None = None
             if neg_strength > 0.0:
