@@ -103,10 +103,13 @@ POSITIVE_TO_MO_ASK_GAP_SEC = 120.0
 POSITIVE_HANH_DIEN_RULE_KEEP_GAIN = 30.0
 POSITIVE_HANH_DIEN_REINFORCE_GAIN = 22.0
 POSITIVE_HANH_DIEN_KNOWLEDGE_GAIN = 20.0
+POSITIVE_HANH_DIEN_KNOWLEDGE_GAP_SEC = 600.0
+KNOWLEDGE_PRAISED_MAX_ENTRIES = 256
 
 POSITIVE_PHAN_KHICH_PRAISE_GAIN = 22.0
 POSITIVE_PHAN_KHICH_MILESTONE_GAIN = 18.0
 POSITIVE_INSULT_DAMPING = 0.25
+MIXED_INSULT_FACTOR = 0.6
 
 STRESS_REPLIES: dict[str, tuple[str, ...]] = {
     "buon": (
@@ -652,9 +655,11 @@ def apply_insult_event(
     now_ts: float,
     negative_strength: float,
     local_tz: datetime.tzinfo | None = None,
+    impact_scale: float = 1.0,
 ) -> dict[str, object]:
     """Apply an insult event: increase stress & hurt, handle threshold/startle scar, and mark day."""
     now_val = float(now_ts)
+    scale = float(impact_scale)
     state = sync_stress_state(conn, now_val, local_tz=local_tz)
 
     level = float(state["level"])
@@ -668,7 +673,7 @@ def apply_insult_event(
 
     sensitivity = get_traits(conn)["sensitivity"]
     eff_sens = compute_eff_sensitivity(sensitivity, scar)
-    delta = float(negative_strength) * STRESS_BASE_INCREASE * (eff_sens / STRESS_SENSITIVITY_BASE)
+    delta = float(negative_strength) * scale * STRESS_BASE_INCREASE * (eff_sens / STRESS_SENSITIVITY_BASE)
 
     old_hurt = hurt
     level = min(STRESS_MAX, level + delta)
@@ -676,13 +681,13 @@ def apply_insult_event(
 
     # (1) Vượt ngưỡng từ dưới HURT_SCAR_THRESHOLD lên >= HURT_SCAR_THRESHOLD
     if old_hurt < HURT_SCAR_THRESHOLD and hurt >= HURT_SCAR_THRESHOLD:
-        scar = min(SCAR_MAX, scar + SCAR_GAIN * (eff_sens / STRESS_SENSITIVITY_BASE))
+        scar = min(SCAR_MAX, scar + SCAR_GAIN * scale * (eff_sens / STRESS_SENSITIVITY_BASE))
         scar_peak = max(scar_peak, scar)
         hurt = max(hurt, scar)
 
     # (2) Giật mình khi đang có safe_streak > 0
     if safe_streak > 0:
-        scar = min(SCAR_MAX, scar + SCAR_STARTLE_GAIN * (eff_sens / STRESS_SENSITIVITY_BASE))
+        scar = min(SCAR_MAX, scar + SCAR_STARTLE_GAIN * scale * (eff_sens / STRESS_SENSITIVITY_BASE))
         safe_streak = 0
         scar_peak = max(scar_peak, scar)
         hurt = max(hurt, scar)

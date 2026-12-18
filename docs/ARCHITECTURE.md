@@ -135,9 +135,9 @@ Toàn bộ hằng số tuning (tên, giá trị, file, ý nghĩa) được tách
 
 ## 8. Trạng thái hiện tại
 
-- **Các slice đã xong theo `git tag`:** `slice-2` (gồm lát 1+2), `slice-2.1`, `slice-3a`, `slice-3a.1`, `slice-3a.2`, `slice-3a.3`, `slice-3a.4`, `slice-3a.5`, `slice-3a.6`, `slice-3a.7`, `slice-3b.1`, `slice-3b.2`, `slice-3b.2.1`, `slice-3b.2.2`, `slice-3b.2.2.1`, `slice-3b.2.3`, `slice-3b.2.3.1`, `slice-3b.4`, `slice-3b.4.1`, `slice-3b.5`.
-- **Trạng thái phiên bản:** tag `slice-3b.5` (162/162 test pass, schema version `10`, migration mới nhất: `010_positive_emotions.sql`).
-- **Thứ tự slice còn lại (ĐỀ XUẤT, chưa duyệt):** `3b.5.1` → `3b.5.2` (đo RAM) → `3b.3` → tính cách hình thành (lớp 0) → lớp 1 (5 bước) → `slice 4` (kèm công cụ debug) → nhận biết hoàn cảnh → trò nhỏ với pet → xem cùng → khung kỹ năng → thao tác bằng làm mẫu.
+- **Các slice đã xong theo `git tag`:** `slice-2` (gồm lát 1+2), `slice-2.1`, `slice-3a`, `slice-3a.1`, `slice-3a.2`, `slice-3a.3`, `slice-3a.4`, `slice-3a.5`, `slice-3a.6`, `slice-3a.7`, `slice-3b.1`, `slice-3b.2`, `slice-3b.2.1`, `slice-3b.2.2`, `slice-3b.2.2.1`, `slice-3b.2.3`, `slice-3b.2.3.1`, `slice-3b.4`, `slice-3b.4.1`, `slice-3b.5`, `slice-3b.5.1`.
+- **Trạng thái phiên bản:** tag `slice-3b.5.1` (166/166 test pass, schema version `10`, migration mới nhất: `010_positive_emotions.sql`).
+- **Thứ tự slice còn lại (ĐỀ XUẤT, chưa duyệt):** `3b.5.2` (đo RAM) → `3b.3` → tính cách hình thành (lớp 0) → lớp 1 (5 bước) → `slice 4` (kèm công cụ debug) → nhận biết hoàn cảnh → trò nhỏ với pet → xem cùng → khung kỹ năng → thao tác bằng làm mẫu.
 
 ## 9. Lệch / Rủi ro
 
@@ -148,12 +148,12 @@ Toàn bộ hằng số tuning (tên, giá trị, file, ý nghĩa) được tách
 5. ~~**Xung đột khóa khái niệm không dấu (`concepts.key` UNIQUE):**~~ **Đã vá ở `slice-3b.2.3`** (`norm_key`/`input_norm` + tra cứu 2 tầng `2a/2b/2c`); mở rộng chửi không dấu ngoài cổng 3b.2 (vd `"do khon nan"`) để backlog.
 6. **Ngoại lệ chiều phụ thuộc `storage/db.py -> mind/vitality.py` (và `text_norm`):** `storage/db.py` / `storage/queries.py` import lười `mind.vitality` (seed traits/energy/stress) và `core.text_norm` (backfill `norm_key` & tương thích ngược `<v9`).
 7. **Trùng lặp & phân tán hằng số:** từ đệm, từ phủ định, dấu câu được định nghĩa lặp lại ở nhiều nơi (`_TRAILING_FILLERS` trong `core/text_norm.py`, `_EDGE_PUNCT_RE` lặp ở 3 file, tập phủ định ở `mind/language.py` và `mind/emotion.py`, `IGNORED_WORDS` tự lặp giữa không dấu và có dấu); một phần hằng số nằm ngoài `mind/vitality.py` (như ngưỡng `will.py`, `rules.py`, `engine.py`, `language.py`).
-8. **Khoảng trống kiểm thử:** `ui/chat_window.py` và `main.py` chưa có test GUI thực tế (mới test import, không SQL và helper ghi log ở `test_slice3a5.py`/`test_slice3a6.py`); `cli.py` chỉ có `test_slice1.py` kiểm `handle_line`, chưa test hàm `main()`; chưa có test cho câu pha trộn cả từ khen và từ chửi cùng lúc. *(Các test kiểm tra version mới nhất đã chuyển sang `db.get_latest_schema_version()` ở `slice-3b.2.3`.)*
+8. **Khoảng trống kiểm thử:** `ui/chat_window.py` và `main.py` chưa có test GUI thực tế (mới test import, không SQL và helper ghi log ở `test_slice3a5.py`/`test_slice3a6.py`); `cli.py` chỉ có `test_slice1.py` kiểm `handle_line`, chưa test hàm `main()`. *(Các test kiểm tra version mới nhất đã chuyển sang `db.get_latest_schema_version()` ở `slice-3b.2.3`.)*
 9. **Môi trường git & TODO:** chưa có `TODO`/`FIXME` nào bị bỏ quên trong code; tuy nhiên lệnh `git push` từ sandbox gặp lỗi chứng chỉ Schannel (`SEC_E_UNTRUSTED_ROOT`), cần user tự push ở máy ngoài khi cần đồng bộ remote.
 
 ## 10. Câu hỏi còn mở
 
 1. **Đã quyết (Q2):** giữ nguyên `vital_state` đến `slice 4`.
 2. **Đã quyết (Q4):** giữ nguyên `phrase_memory`.
-3. **Q5 — câu vừa khen vừa chửi nhắm vào pet:** đề xuất **chửi thắng** (khen trong cùng câu bị bỏ qua — CHƯA triển khai, chờ người dùng chốt).
+3. **Đã quyết (Q5 — `slice-3b.5.1`):** câu vừa khen vừa chửi nhắm vào pet được coi là **chửi nhẹ** — nhân `MIXED_INSULT_FACTOR = 0.6` lên stress, hurt và sẹo; phần khen bị vô hiệu hoàn toàn; đáp theo nhánh chửi.
 4. **Backlog chửi không dấu mở rộng:** tạm hoãn ở `3b.2.3` (ví dụ `"do khon nan"` xung đột `"do"` = `"vì"`), chờ thiết kế riêng nếu muốn mở rộng sau.

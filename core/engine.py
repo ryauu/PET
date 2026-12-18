@@ -70,7 +70,39 @@ class Engine:
         self.current_situation: str | None = None
         self.last_command_context: tuple[int, str, str, str, float] | None = None
         self.asked_words: dict[str, float] = {}
+        self.knowledge_praised: dict[str, float] = {}
         self._emotion_turn_idx: int = 0
+
+    def _maybe_reward_knowledge(self, target_text: str) -> bool:
+        """Reward hanh_dien at most once per concept within POSITIVE_HANH_DIEN_KNOWLEDGE_GAP_SEC."""
+        row = concepts.resolve_concept(self.conn, target_text)
+        key = str(row["norm_key"]) if row is not None else text_norm.normalize_text(target_text)
+        if not key:
+            return False
+
+        now = self.clock()
+        expired = [
+            k
+            for k, ts in self.knowledge_praised.items()
+            if (now - ts) >= vitality.POSITIVE_HANH_DIEN_KNOWLEDGE_GAP_SEC
+        ]
+        for k in expired:
+            del self.knowledge_praised[k]
+
+        if key in self.knowledge_praised:
+            return False
+
+        while len(self.knowledge_praised) >= vitality.KNOWLEDGE_PRAISED_MAX_ENTRIES:
+            oldest_key = min(self.knowledge_praised, key=self.knowledge_praised.__getitem__)
+            del self.knowledge_praised[oldest_key]
+
+        self.knowledge_praised[key] = now
+        vitality.apply_positive_delta(
+            self.conn,
+            self.wall_clock(),
+            hanh_dien=vitality.POSITIVE_HANH_DIEN_KNOWLEDGE_GAIN,
+        )
+        return True
 
     def get_study_energy(self) -> float:
         """Return current study energy in [0.0, 100.0] after time-based recovery."""
@@ -198,11 +230,7 @@ class Engine:
             items = concepts.ask_what_is(self.conn, target_a)
             if not items:
                 return Reply(f"Con chưa biết {target_a}, dạy con đi")
-            vitality.apply_positive_delta(
-                self.conn,
-                self.wall_clock(),
-                hanh_dien=vitality.POSITIVE_HANH_DIEN_KNOWLEDGE_GAIN,
-            )
+            self._maybe_reward_knowledge(target_a)
             return Reply(_format_knowledge_chain(target_a, items, prefix="Dạ biết, "))
 
         if kind == "ask_meaning":
@@ -210,11 +238,7 @@ class Engine:
             items = concepts.ask_what_is(self.conn, target_a)
             if not items:
                 return Reply(f"Con chưa biết {target_a}, dạy con đi")
-            vitality.apply_positive_delta(
-                self.conn,
-                self.wall_clock(),
-                hanh_dien=vitality.POSITIVE_HANH_DIEN_KNOWLEDGE_GAIN,
-            )
+            self._maybe_reward_knowledge(target_a)
             return Reply(_format_knowledge_chain(target_a, items))
 
         if kind == "ask_instances":
@@ -222,11 +246,7 @@ class Engine:
             items = concepts.ask_instances(self.conn, target_b)
             if not items:
                 return Reply(f"Con chưa biết thứ gì là {target_b}.")
-            vitality.apply_positive_delta(
-                self.conn,
-                self.wall_clock(),
-                hanh_dien=vitality.POSITIVE_HANH_DIEN_KNOWLEDGE_GAIN,
-            )
+            self._maybe_reward_knowledge(target_b)
             formatted = ", ".join(name for name, _ in items)
             return Reply(f"Những thứ là {target_b}: {formatted} ạ.")
 
@@ -367,11 +387,13 @@ class Engine:
             now_wall = self.wall_clock()
             praise_res: dict[str, object] | None = None
             if neg_strength > 0.0:
+                scale = vitality.MIXED_INSULT_FACTOR if pos_strength > 0.0 else 1.0
                 stress_state = vitality.apply_insult_event(
                     self.conn,
                     now_wall,
                     neg_strength,
                     local_tz=self.local_tz,
+                    impact_scale=scale,
                 )
             elif pos_strength > 0.0:
                 praise_res = vitality.apply_praise_event(
@@ -416,7 +438,7 @@ class Engine:
                 self.last_turn_context = ([], self.clock(), fear_reply, input_key)
                 return Reply(fear_reply, kind="chat_reply")
 
-            if neg_strength > pos_strength:
+            if neg_strength > 0.0:
                 emo_reply = emotion.pick_stress_reply(
                     stress_level,
                     self._emotion_turn_idx,
@@ -426,7 +448,7 @@ class Engine:
                 self.last_turn_context = ([], self.clock(), emo_reply, input_key)
                 return Reply(emo_reply, kind="chat_reply")
 
-            if pos_strength > neg_strength:
+            if pos_strength > 0.0:
                 ratio = float(praise_res["ratio"]) if praise_res is not None else 1.0
                 if ratio >= vitality.PRAISE_HIGH_RATIO_THRESHOLD:
                     praise_reply = emotion.pick_happy_reply(self._emotion_turn_idx)

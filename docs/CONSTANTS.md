@@ -1,6 +1,6 @@
 # Bảng hằng số cấu hình ProjectPet (`my_pet`)
 
-Tài liệu liệt kê toàn bộ các hằng số điều chỉnh và tham số mặc định có trong code tại thời điểm `slice-3b.5` (bổ sung hệ thống cảm xúc dương `POSITIVE_*` và `POSITIVE_REPLIES`).
+Tài liệu liệt kê toàn bộ các hằng số điều chỉnh và tham số mặc định có trong code tại thời điểm `slice-3b.5.1` (bổ sung `POSITIVE_HANH_DIEN_KNOWLEDGE_GAP_SEC`, `KNOWLEDGE_PRAISED_MAX_ENTRIES`, `MIXED_INSULT_FACTOR`).
 
 ## 1. Chỉ số bẩm sinh, năng lượng học, cảm xúc và stress (`mind/vitality.py`)
 
@@ -81,9 +81,12 @@ Tài liệu liệt kê toàn bộ các hằng số điều chỉnh và tham số
 | `POSITIVE_HANH_DIEN_RULE_KEEP_GAIN` | `30.0` | Mức cộng `hanh_dien` khi giữ luật (`/giu`) |
 | `POSITIVE_HANH_DIEN_REINFORCE_GAIN` | `22.0` | Mức cộng `hanh_dien` khi xác nhận đúng (`/dung`) |
 | `POSITIVE_HANH_DIEN_KNOWLEDGE_GAIN` | `20.0` | Mức cộng `hanh_dien` khi trả lời được câu hỏi kiến thức |
+| `POSITIVE_HANH_DIEN_KNOWLEDGE_GAP_SEC` | `600.0` | Cooldown (giây, `clock`) cộng `hanh_dien` dùng chung cho 3 hook hỏi kiến thức trên cùng khái niệm |
+| `KNOWLEDGE_PRAISED_MAX_ENTRIES` | `256` | Trần cứng số khóa lưu trong RAM `Engine.knowledge_praised` |
 | `POSITIVE_PHAN_KHICH_PRAISE_GAIN` | `22.0` | Mức cộng `phan_khich` khi khen rõ nghĩa (`ratio >= 0.6`, nhân giảm lặp & `ratio`) |
 | `POSITIVE_PHAN_KHICH_MILESTONE_GAIN` | `18.0` | Mức cộng `phan_khich` khi `/giu`, `/dung`, dạy luật/khái niệm/câu mới |
 | `POSITIVE_INSULT_DAMPING` | `0.25` | Hệ số dập 4 mức cảm xúc dương khi bị chửi |
+| `MIXED_INSULT_FACTOR` | `0.6` | Hệ số chửi nhẹ cho câu vừa khen vừa chửi (nhân lên stress, hurt và sẹo) |
 | `POSITIVE_REPLIES` | 4 cảm xúc × 3 mẫu câu | Câu thay chữ `chat_unknown` khi đang ở trạng thái dương (giữ `kind="chat_unknown"`) |
 | `HAPPY_REPLIES` | 3 mẫu câu vui | Câu phản hồi mặc định khi nhận lời khen rõ nghĩa (`ratio >= 0.6`) |
 | `LOW_RATIO_PRAISE_REPLIES` | 3 mẫu câu còn giận | Câu phản hồi khi nhận khen rõ nghĩa nhưng `ratio < 0.6` |
