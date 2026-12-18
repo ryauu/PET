@@ -189,14 +189,14 @@ MAIN_EYE: dict[str, float] = {
 }
 
 SECONDARY_EYE: dict[str, float] = {
-    "cu": 0.098,
-    "cv": 0.228,
-    "rx": 0.084,
-    "ry": 0.122,
-    "pupil_ratio": 0.62,
-    "pupil_du": -0.008,
-    "pupil_dv": 0.004,
-    "tilt_deg": 22.0,
+    "cu": 0.088,
+    "cv": 0.218,
+    "rx": 0.074,
+    "ry": 0.120,
+    "pupil_ratio": 0.54,
+    "pupil_du": -0.022,
+    "pupil_dv": -0.012,
+    "tilt_deg": 20.0,
 }
 
 # Snout cluster: flat horizontal oval nose, vertical philtrum, inverted-Y mouth, chin tick

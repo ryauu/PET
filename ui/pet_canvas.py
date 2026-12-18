@@ -322,13 +322,14 @@ def _draw_secondary_eye(
     jitter_v = -0.008 if (state.eyes == "wide_shaky" and phase % 2 == 0) else 0.0
 
     if state.eyes in ("happy_arc", "confident_smile") or blink:
-        # Slim cheek-hugging silhouette + closed/happy arc notch (never a protruding ear)
+        # Slim cheek-hugging silhouette peeking gently past cheek (visible lid + arc without black blob)
+        lid_w = max(2, round(outline_w * 0.72))
         bulge = geo.make_oval_poly(
-            cu + 0.030,
-            cv + 0.008,
-            rx * 0.72,
-            ry * 0.82,
-            steps=16,
+            cu - 0.002,
+            cv + 0.002,
+            rx * 0.94,
+            ry * 0.86,
+            steps=18,
             tilt_deg=tilt_deg,
         )
         _draw_poly(
@@ -339,14 +340,14 @@ def _draw_secondary_eye(
             tf=tf,
             fill=cfg.COLOR_BODY_MAIN,
             outline=cfg.COLOR_OUTLINE,
-            width=outline_w,
+            width=lid_w,
         )
         if state.eyes == "happy_arc":
-            arc_pts = [(cu - 0.048, cv + 0.015), (cu - 0.022, cv - 0.010), (cu + 0.012, cv + 0.008)]
+            arc_pts = [(cu - rx * 0.92, cv + 0.016), (cu - rx * 0.45, cv - 0.018), (cu - 0.004, cv + 0.008)]
         elif state.eyes == "confident_smile":
-            arc_pts = [(cu - 0.048, cv + 0.008), (cu - 0.018, cv - 0.006), (cu + 0.012, cv + 0.008)]
+            arc_pts = [(cu - rx * 0.90, cv + 0.008), (cu - rx * 0.42, cv - 0.010), (cu - 0.004, cv + 0.008)]
         else:
-            arc_pts = [(cu - 0.048, cv + 0.004), (cu + 0.012, cv + 0.004)]
+            arc_pts = [(cu - rx * 0.90, cv + 0.002), (cu - 0.004, cv + 0.002)]
         _draw_line(
             canvas,
             arc_pts,
@@ -354,7 +355,7 @@ def _draw_secondary_eye(
             facing=facing,
             tf=tf,
             fill=cfg.COLOR_OUTLINE,
-            width=max(2, round(outline_w * 0.85)),
+            width=lid_w,
         )
         return
 
