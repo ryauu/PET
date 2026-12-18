@@ -1,6 +1,6 @@
 # Bảng hằng số cấu hình ProjectPet (`my_pet`)
 
-Tài liệu liệt kê toàn bộ các hằng số điều chỉnh và tham số mặc định có trong code tại thời điểm `slice-3b.6` (bỏ `DIARY_AFFECTION_MAX_INSULTS`, bổ sung bộ hằng số tính cách hình thành `PERSONALITY_*`).
+Tài liệu liệt kê toàn bộ các hằng số điều chỉnh và tham số mặc định có trong code tại thời điểm `slice-3b.6` (bộ hằng số tính cách hình thành `PERSONALITY_*`, đã bỏ ngưỡng cứng giọng nhật ký cũ).
 
 ## 1. Chỉ số bẩm sinh, năng lượng học, cảm xúc và stress (`mind/vitality.py`)
 
