@@ -5,7 +5,8 @@
 `my_pet` là ứng dụng desktop pet bằng Python 3 sử dụng bộ nhớ SQLite cục bộ, hướng tới mô hình pet được **nuôi và dạy như người**: học khái niệm, học cách đáp lời theo ngữ cảnh, học luật có lý do/mức độ, có ý chí phản biện theo mức độ thấm luật, có chỉ số bẩm sinh, năng lượng học (mệt) và stress cảm xúc.
 
 **Các ràng buộc cứng (kiểm chứng trong code hiện tại):**
-- Chỉ dùng thư viện chuẩn Python (`sqlite3`, `tkinter`, `unicodedata`, `re`, `json`, `pathlib`, `argparse`, `traceback`, `random`, `math`, `time`), không cài gói ngoài.
+- Chỉ dùng thư viện chuẩn Python (`sqlite3`, `tkinter`, `unicodedata`, `re`, `json`, `pathlib`, `argparse`, `traceback`, `random`, `math`, `time`), không cài gói ngoài. Mọi slice muốn dùng thư viện ngoài hoặc thread đều phải xin duyệt riêng kèm lý do và đo tải (xem [docs/DECISIONS.md](file:///c:/Users/duy/OneDrive/Desktop/PET/my_pet/docs/DECISIONS.md)).
+- **Ngân sách RAM `< 500MB` toàn tiến trình** (mức mềm `~350MB`, xem [docs/DECISIONS.md](file:///c:/Users/duy/OneDrive/Desktop/PET/my_pet/docs/DECISIONS.md)).
 - **Đơn luồng (`single-threaded`):** không tạo thread; mọi lịch cập nhật/ẩn nút UI chạy qua `root.after()` trong [ui/chat_window.py](file:///c:/Users/duy/OneDrive/Desktop/PET/my_pet/ui/chat_window.py).
 - **SQL thuần chỉ nằm trong `storage/`:** chỉ [storage/db.py](file:///c:/Users/duy/OneDrive/Desktop/PET/my_pet/storage/db.py), [storage/queries.py](file:///c:/Users/duy/OneDrive/Desktop/PET/my_pet/storage/queries.py), [storage/schema.sql](file:///c:/Users/duy/OneDrive/Desktop/PET/my_pet/storage/schema.sql) và `storage/migrations/` chứa SQL.
 - **Bảo vệ dữ liệu cục bộ:** [.gitignore](file:///c:/Users/duy/OneDrive/Desktop/PET/my_pet/.gitignore) chặn `storage/mind.db`, `*.db`, `*.db-wal`, `*.db-shm`, `storage/backups/`, `*.bak*`, `storage/error.log`.

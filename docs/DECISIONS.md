@@ -4,7 +4,12 @@
 - Pet là một đứa trẻ được nuôi/dạy; cảm xúc ĐA DẠNG (dương và âm).
 - Cảm xúc hiển thị bằng BIỂU CẢM CỦA HÌNH PET (slice 4), không phải chữ trên UI. Nhãn chữ chỉ hiện khi bật cờ debug.
 - Chán/cô đơn (lâu không tương tác): bỏ khỏi slice 3b, để slice 4.
-- Muốn có: nhật ký tính cách/thói quen (3b.3), pet ốm + thuốc (junk file cho ăn từ desktop), giải trí chung có thể gây nghiện (chưa xếp slice). Ý phụ chưa chốt: dạy pet chơi Anime Adventures (Roblox).
+- Muốn có: nhật ký tính cách/thói quen (3b.3), pet ốm + thuốc (junk file cho ăn từ desktop), giải trí chung có thể gây nghiện (chưa xếp slice).
+- **Mục tiêu sản phẩm (ĐÃ CHỐT):** bạn đồng hành/trợ lý ảo được nuôi như con, có thể tương tác; mở rộng dần nhiều chức năng đồng hành.
+- **NGÂN SÁCH RAM (ĐÃ CHỐT):** toàn bộ tiến trình pet `< 500MB` (mức cứng); mức mềm `~350MB` (vượt thì xem lại slice vừa thêm). Mỗi slice có thành phần mới phải nêu ước lượng và số đo RAM trong PLAN/báo cáo.
+- **Ràng buộc công nghệ (ĐÃ CHỐT):** các ràng buộc ở [docs/ARCHITECTURE.md](file:///c:/Users/duy/OneDrive/Desktop/PET/my_pet/docs/ARCHITECTURE.md) §1 (chỉ thư viện chuẩn, đơn luồng, không ML trong RAM) VẪN GIỮ. Slice nào cần thư viện ngoài (vd `psutil`, `pywin32`, `scikit-learn`, `onnxruntime`) hoặc thread phải xin duyệt riêng và nêu rõ lý do/đo tải. Lớp 1 ưu tiên bản thuần Python stdlib (TF-IDF n-gram ký tự + hồi quy logistic tự viết).
+- **Lớp 1 (bộ phân loại hiểu câu — ĐÃ DUYỆT hướng):** thuần Python stdlib, hồi quy logistic + n-gram ký tự băm đặc trưng, chỉ lưu trọng số, không lưu câu, đặt sau giao diện `Understanding` (có bản giả cho test), chạy qua cờ `config.json`. Kết hợp bất đối xứng với luật hiện có (luật thắng khi bắt được; model chỉ bổ sung bắt chửi với ngưỡng cao; không dùng model để giảm stress/khen; có cả khen và chửi thì chửi thắng nếu người dùng chốt Q5). Ngân sách lớp 1 `< ~20MB`.
+- **Lộ trình lớp 1 (ĐÃ CHỐT):** (1) giao diện + tập câu mẫu, (2) huấn luyện và so sánh luật vs model ngoại tuyến (cổng quyết định), (3) chạy bóng chỉ đếm bất đồng, (4) bật thật qua cờ, (5) học từ sửa sai của người dùng với nút đặt lại trọng số.
 
 ## Stress, khen và chửi
 - "mày giỏi quá" và khen + trợ từ nhấn (quá/thật/ghê/thế/vậy/dữ) thường là mỉa: TRUNG LẬP, không đổi stress. Chỉ khen rõ nghĩa mới giảm stress. Lý do: chặn trò chửi rồi khen mỉa để xóa stress.
@@ -19,7 +24,7 @@
 - **Vòng lặp `/dung` ở `3b.5` (CHẤP NHẬN):** lặp `/dung` nhiều lần có thể bật `phan_khich`; không thêm cơ chế chặn riêng vì chỉ ảnh hưởng biểu cảm và `phan_khich` phai nhanh `4.0`/phút.
 
 ## Thứ tự slice còn lại
-Đã xong đến `3b.5` (cảm xúc dương dựa trên sự kiện: `vui`, `to_mo`, `hanh_dien`, `phan_khich`, schema v10, 162/162 test). Còn lại: `3b.3` (nhật ký, lưu loại sự kiện + thời điểm UTC kèm ngày địa phương, không lưu nội dung chat) → `slice 4` (thân xác desktop).
+Đã xong đến `3b.5` (cảm xúc dương dựa trên sự kiện: `vui`, `to_mo`, `hanh_dien`, `phan_khich`, schema v10, 162/162 test). Còn lại: slice nhỏ đo RAM nền (`GetProcessMemoryInfo`, debug only) → `3b.3` (nhật ký, lưu loại sự kiện + thời điểm UTC kèm ngày địa phương, không lưu nội dung chat) → `slice 4` (thân xác desktop) → lộ trình Lớp 1 (`Understanding`).
 
 ## Quy ước làm việc với người dùng
 - Trước khi code mỗi slice: đọc code, chạy test, gửi PLAN và CHỜ người dùng duyệt. Không tự đổi hằng số khi chưa được duyệt.
