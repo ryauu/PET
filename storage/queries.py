@@ -1291,3 +1291,111 @@ def get_diary_event_count(conn: sqlite3.Connection, kind: str | None = None) -> 
             (kind,),
         ).fetchone()
     return int(row["cnt"]) if row is not None else 0
+
+
+def get_pet_personality(conn: sqlite3.Connection) -> sqlite3.Row | None:
+    """Return the single pet_personality row (id=1), or None if missing."""
+    return conn.execute("SELECT * FROM pet_personality WHERE id = 1").fetchone()
+
+
+def init_pet_personality_if_missing(
+    conn: sqlite3.Connection,
+    warmth: float,
+    caution: float,
+    caution_peak: float,
+    curiosity_habit: float,
+    last_synced_date: str,
+    updated_ts: float,
+) -> sqlite3.Row | None:
+    """Insert default pet_personality row (id=1) once if missing and return it."""
+    with conn:
+        conn.execute(
+            """
+            INSERT OR IGNORE INTO pet_personality (
+                id, warmth, caution, caution_peak, curiosity_habit, last_synced_date, updated_ts
+            ) VALUES (1, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                float(warmth),
+                float(caution),
+                float(caution_peak),
+                float(curiosity_habit),
+                str(last_synced_date),
+                float(updated_ts),
+            ),
+        )
+    return get_pet_personality(conn)
+
+
+def update_pet_personality(
+    conn: sqlite3.Connection,
+    warmth: float,
+    caution: float,
+    caution_peak: float,
+    curiosity_habit: float,
+    last_synced_date: str,
+    updated_ts: float,
+) -> None:
+    """Persist all pet_personality fields for id=1."""
+    with conn:
+        conn.execute(
+            """
+            UPDATE pet_personality
+            SET warmth = ?,
+                caution = ?,
+                caution_peak = ?,
+                curiosity_habit = ?,
+                last_synced_date = ?,
+                updated_ts = ?
+            WHERE id = 1
+            """,
+            (
+                float(warmth),
+                float(caution),
+                float(caution_peak),
+                float(curiosity_habit),
+                str(last_synced_date),
+                float(updated_ts),
+            ),
+        )
+
+
+def get_diary_day_counts_by_date(
+    conn: sqlite3.Connection,
+    start_date: str,
+    end_date: str,
+) -> dict[str, dict[str, int]]:
+    """Return {local_date: {kind: count}} using max(raw, summary) to avoid double counting."""
+    merged: dict[str, dict[str, int]] = {}
+    raw_rows = conn.execute(
+        """
+        SELECT local_date, kind, COUNT(*) AS cnt
+        FROM diary_events
+        WHERE local_date BETWEEN ? AND ?
+        GROUP BY local_date, kind
+        """,
+        (start_date, end_date),
+    ).fetchall()
+    for row in raw_rows:
+        d = str(row["local_date"])
+        k = str(row["kind"])
+        cnt = int(row["cnt"])
+        bucket = merged.setdefault(d, {})
+        bucket[k] = max(bucket.get(k, 0), cnt)
+
+    sum_rows = conn.execute(
+        """
+        SELECT local_date, kind, COALESCE(SUM(count), 0) AS cnt
+        FROM diary_daily_summary
+        WHERE local_date BETWEEN ? AND ?
+        GROUP BY local_date, kind
+        """,
+        (start_date, end_date),
+    ).fetchall()
+    for row in sum_rows:
+        d = str(row["local_date"])
+        k = str(row["kind"])
+        cnt = int(row["cnt"])
+        bucket = merged.setdefault(d, {})
+        bucket[k] = max(bucket.get(k, 0), cnt)
+    return merged

@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from core import router, text_norm
-from mind import concepts, diary, emotion, expressions, language, rules, vitality, will
+from mind import concepts, diary, emotion, expressions, language, personality, rules, vitality, will
 from storage import db
 
 CORRECTION_TTL_SECONDS = 60.0
@@ -75,6 +75,7 @@ class Engine:
         self.knowledge_praised: dict[str, float] = {}
         self._emotion_turn_idx: int = 0
         self._reunion_shown: bool = False
+        self._last_personality_sync_date: str | None = None
 
     def _safe_record_diary(
         self,
@@ -97,18 +98,44 @@ class Engine:
 
     def record_session_open(self) -> str | None:
         """Record app_open (only called by main/cli startup) and return reunion greeting once."""
+        now_wall = float(self.wall_clock())
         try:
             _gap, greeting = diary.record_session_open(
                 self.conn,
-                float(self.wall_clock()),
+                now_wall,
                 local_tz=self.local_tz,
             )
         except Exception:
             return None
+        try:
+            self._last_personality_sync_date = diary.local_date_and_hour(
+                now_wall,
+                local_tz=self.local_tz,
+            )[0]
+        except Exception:
+            pass
         if self._reunion_shown or greeting is None:
             return None
         self._reunion_shown = True
         return greeting
+
+    def _maybe_sync_personality_on_day_change(self, now_wall: float) -> None:
+        """Sync completed days when local date advances between turns (idempotent, best-effort)."""
+        try:
+            today_str = diary.local_date_and_hour(now_wall, local_tz=self.local_tz)[0]
+        except Exception:
+            return
+        if self._last_personality_sync_date == today_str:
+            return
+        try:
+            personality.sync_personality(self.conn, now_wall, local_tz=self.local_tz)
+        except Exception:
+            pass
+        self._last_personality_sync_date = today_str
+
+    def get_personality(self) -> dict[str, object]:
+        """Return read-only formed personality snapshot (zero DB writes)."""
+        return personality.peek_personality(self.conn)
 
     def _maybe_reward_knowledge(self, target_text: str) -> bool:
         """Reward hanh_dien at most once per concept within POSITIVE_HANH_DIEN_KNOWLEDGE_GAP_SEC."""
@@ -222,11 +249,15 @@ class Engine:
         hurt = float(state["hurt"])
         scar = float(state["scar"])
         tag_suffix = f" [{', '.join(tags)}]" if tags else ""
+        pers = personality.peek_personality(self.conn)
         status = (
             f"Năng lượng: {energy:.1f}/100{tired_suffix} | "
             f"Stress: {stress:.1f}/100 | "
             f"Hurt: {hurt:.1f} | Scar: {scar:.1f} | "
-            f"Cảm xúc: {primary}{tag_suffix}"
+            f"Cảm xúc: {primary}{tag_suffix} | "
+            f"Tính cách: mở={float(pers['openness']):.2f} "
+            f"(ấm={float(pers['warmth']):.1f}, dè={float(pers['caution']):.1f}, "
+            f"tò={float(pers['curiosity_habit']):.1f})"
         )
         if self.memory_reader is not None:
             try:
@@ -272,6 +303,39 @@ class Engine:
             except Exception:
                 report = "Con chưa đọc được nhật ký lúc này ạ."
             return Reply(report)
+
+        if kind == "personality_show":
+            if not self.debug:
+                return Reply("Lệnh này chỉ dùng khi bật chế độ debug.")
+            pers = personality.peek_personality(self.conn)
+            traits = vitality.get_traits(self.conn)
+            return Reply(
+                f"Tính cách hình thành: mở={float(pers['openness']):.2f}, "
+                f"ấm={float(pers['warmth']):.1f}, dè={float(pers['caution']):.1f} "
+                f"(đỉnh={float(pers['caution_peak']):.1f}, sàn={float(pers['caution_floor']):.1f}), "
+                f"tò={float(pers['curiosity_habit']):.1f}, "
+                f"ngày đồng bộ={pers['last_synced_date'] or 'chưa'} | "
+                f"Bẩm sinh: trí nhớ={traits['memory']}, tập trung={traits['focus']}, "
+                f"bướng={traits['stubbornness']}, nhạy cảm={traits['sensitivity']}"
+            )
+
+        if kind == "personality_reset":
+            if not self.debug:
+                return Reply("Lệnh này chỉ dùng khi bật chế độ debug.")
+            now_wall = float(self.wall_clock())
+            try:
+                personality.reset_personality(self.conn, now_wall, local_tz=self.local_tz)
+                self._last_personality_sync_date = diary.local_date_and_hour(
+                    now_wall,
+                    local_tz=self.local_tz,
+                )[0]
+            except Exception:
+                return Reply("Con chưa đặt lại được chỉ số tính cách lúc này.")
+            return Reply(
+                "Đã đặt lại chỉ số tính cách hình thành về mặc định (giữ nguyên nhật ký và sẹo)."
+            )
+
+        self._maybe_sync_personality_on_day_change(float(self.wall_clock()))
 
         if kind == "teach_meaning":
             now_wall = self.wall_clock()
@@ -559,8 +623,17 @@ class Engine:
 
             self.last_turn_context = ([], now, None, input_key)
             if primary != "tui" and not vitality.is_tired(self.conn, self.wall_clock()):
+                pers_now = personality.peek_personality(self.conn)
+                ask_cooldown = ASK_WORD_COOLDOWN_SECONDS * (
+                    vitality.PERSONALITY_ASK_COOLDOWN_MULT
+                    if personality.is_guarded(
+                        float(pers_now["openness"]),
+                        float(pers_now["curiosity_habit"]),
+                    )
+                    else 1.0
+                )
                 expired_keys = [
-                    k for k, ts in self.asked_words.items() if (now - ts) >= ASK_WORD_COOLDOWN_SECONDS
+                    k for k, ts in self.asked_words.items() if (now - ts) >= ask_cooldown
                 ]
                 for k in expired_keys:
                     del self.asked_words[k]

@@ -125,7 +125,6 @@ DIARY_AFTERNOON_HOURS = (12, 17)
 DIARY_EVENING_HOURS = (18, 22)
 DIARY_NIGHT_HOURS = (23, 4)
 DIARY_REUNION_MIN_GAP_SEC = 86400.0
-DIARY_AFFECTION_MAX_INSULTS = 2
 DIARY_EVENT_KINDS = frozenset(
     {
         "teach_concept",
@@ -170,6 +169,49 @@ DIARY_EMPTY_NEUTRAL: tuple[str, ...] = (
     "Hôm nay chưa có sự kiện nào được ghi lại ạ.",
     "Hôm nay vẫn yên ắng, chưa có việc gì mới ạ.",
 )
+
+PERSONALITY_MIN = 0.0
+PERSONALITY_MAX = 100.0
+PERSONALITY_WARMTH_INIT = 65.0
+PERSONALITY_WARMTH_FLOOR = 10.0
+PERSONALITY_CAUTION_INIT = 0.0
+PERSONALITY_CURIOSITY_INIT = 50.0
+PERSONALITY_CURIOSITY_FLOOR = 20.0
+PERSONALITY_CAUTION_FLOOR_RATIO = 0.15
+PERSONALITY_OPENNESS_CAUTION_WEIGHT = 0.8
+
+PERSONALITY_MAX_DAILY_WARMTH_GAIN = 4.0
+PERSONALITY_MAX_DAILY_WARMTH_DROP = 6.0
+PERSONALITY_MAX_DAILY_CAUTION_GAIN = 6.0
+PERSONALITY_MAX_DAILY_CAUTION_HEAL = 3.0
+PERSONALITY_MAX_DAILY_CURIOSITY_DELTA = 3.0
+PERSONALITY_MAX_SYNC_DAYS = 365
+
+PERSONALITY_INSULT_CAUTION_STEP = 3.0
+PERSONALITY_INSULT_WARMTH_STEP = 3.0
+PERSONALITY_PRAISE_WARMTH_STEP = 1.2
+PERSONALITY_TEACH_WARMTH_STEP = 0.8
+PERSONALITY_REINFORCE_WARMTH_STEP = 0.6
+PERSONALITY_CORRECT_WARMTH_STEP = 0.4
+PERSONALITY_RULE_KEEP_WARMTH_STEP = 0.6
+PERSONALITY_CARE_CAUTION_HEAL_BASE = 1.5
+PERSONALITY_CARE_CAUTION_HEAL_SCALE = 0.5
+PERSONALITY_CAUTION_PASSIVE_HEAL = 0.5
+PERSONALITY_PEAK_HEAL_PER_DAY = 0.5
+PERSONALITY_MIXED_DAY_KIND_FACTOR = 0.5
+
+PERSONALITY_CURIOSITY_TEACH_STEP = 1.0
+PERSONALITY_CURIOSITY_REINFORCE_STEP = 0.5
+PERSONALITY_CURIOSITY_INSULT_DROP = 1.5
+PERSONALITY_CURIOSITY_TIRED_REFUSE_DROP = 1.0
+
+PERSONALITY_WARM_THRESHOLD = 0.55
+PERSONALITY_NEUTRAL_THRESHOLD = 0.30
+PERSONALITY_SENSITIVITY_DIV = 200.0
+PERSONALITY_PRAISE_GAIN_MIN = 0.75
+PERSONALITY_PRAISE_GAIN_MAX = 1.15
+PERSONALITY_ASK_WORD_MIN_CURIOSITY = 30.0
+PERSONALITY_ASK_COOLDOWN_MULT = 2.0
 
 STRESS_REPLIES: dict[str, tuple[str, ...]] = {
     "buon": (
@@ -390,10 +432,25 @@ def _local_date(ts: float, local_tz: datetime.tzinfo | None) -> datetime.date:
     return datetime.datetime.fromtimestamp(float(ts), tz=_resolve_tz(local_tz)).date()
 
 
-def compute_eff_sensitivity(sensitivity: float, scar: float) -> float:
-    """Compute scar-amplified sensitivity capped at SENSITIVITY_CAP."""
-    eff = float(sensitivity) * (1.0 + float(scar) / SCAR_SENSITIVITY_DIV)
+def compute_eff_sensitivity(sensitivity: float, scar: float, caution: float = 0.0) -> float:
+    """Compute scar- and caution-amplified sensitivity capped at SENSITIVITY_CAP."""
+    eff = float(sensitivity) * (
+        1.0
+        + float(scar) / SCAR_SENSITIVITY_DIV
+        + max(0.0, float(caution)) / PERSONALITY_SENSITIVITY_DIV
+    )
     return min(SENSITIVITY_CAP, eff)
+
+
+def _read_personality_factors(conn: sqlite3.Connection) -> tuple[float, float]:
+    """Read (warmth, caution) safely without failing when table pet_personality is absent."""
+    try:
+        row = queries.get_pet_personality(conn)
+    except sqlite3.OperationalError:
+        row = None
+    if row is None:
+        return PERSONALITY_WARMTH_INIT, PERSONALITY_CAUTION_INIT
+    return float(row["warmth"]), float(row["caution"])
 
 
 def compute_heal_capacity(scar: float) -> float:
@@ -732,7 +789,8 @@ def apply_insult_event(
     last_care_ts = float(state["last_care_ts"])
 
     sensitivity = get_traits(conn)["sensitivity"]
-    eff_sens = compute_eff_sensitivity(sensitivity, scar)
+    _warmth_p, caution_p = _read_personality_factors(conn)
+    eff_sens = compute_eff_sensitivity(sensitivity, scar, caution=caution_p)
     delta = float(negative_strength) * scale * STRESS_BASE_INCREASE * (eff_sens / STRESS_SENSITIVITY_BASE)
 
     old_hurt = hurt
@@ -863,12 +921,20 @@ def apply_praise_event(
         last_scar_day=last_scar_day,
     )
     praise_factor = (praise_strength / PRAISE_BASE_STRENGTH) * ratio if PRAISE_BASE_STRENGTH > 0.0 else 0.0
+    warmth_p, caution_p = _read_personality_factors(conn)
+    openness_p = max(
+        0.0,
+        min(1.0, (warmth_p - PERSONALITY_OPENNESS_CAUTION_WEIGHT * caution_p) / 100.0),
+    )
+    praise_mult = PERSONALITY_PRAISE_GAIN_MIN + (
+        PERSONALITY_PRAISE_GAIN_MAX - PERSONALITY_PRAISE_GAIN_MIN
+    ) * openness_p
     apply_positive_delta(
         conn,
         now_val,
-        vui=POSITIVE_VUI_PRAISE_GAIN * praise_factor,
+        vui=POSITIVE_VUI_PRAISE_GAIN * praise_factor * praise_mult,
         phan_khich=(
-            POSITIVE_PHAN_KHICH_PRAISE_GAIN * praise_factor
+            POSITIVE_PHAN_KHICH_PRAISE_GAIN * praise_factor * praise_mult
             if ratio >= PRAISE_HIGH_RATIO_THRESHOLD
             else 0.0
         ),

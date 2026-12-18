@@ -229,6 +229,7 @@ def init_schema(
     backup_dir: Path | str | None = None,
     wall_clock: Callable[[], float] | None = None,
     rng: random.Random | None = None,
+    local_tz: datetime.tzinfo | None = None,
 ) -> int:
     """Initialize schema, run pending migrations (backing up existing DBs first), and return version."""
     version = get_schema_version(conn)
@@ -276,5 +277,9 @@ def init_schema(
             vitality.ensure_stress_initialized(conn, now_ts=now_ts)
         if resolved_version >= 10:
             vitality.ensure_positive_initialized(conn, now_ts=now_ts)
+        if resolved_version >= 12:
+            from mind import personality
+
+            personality.ensure_personality_initialized(conn, now_ts=now_ts, local_tz=local_tz)
 
     return resolved_version

@@ -33,7 +33,7 @@
   - Nguyên tắc: người hay chửi → pet dè dặt, ít nũng, không đối đầu, không đáp trả; người hay khen/dạy → thân thiết hơn; MỌI trường hợp không trách móc người dùng; pet không thao túng người đang bạo hành nó.
   - Chỉ số hình thành trôi chậm (ngày/tuần) chồng lên chỉ số bẩm sinh, chỉ chỉnh các hệ số có sẵn, có trần/sàn, có hồi phục (cùng triết lý với sẹo), cho xem và đặt lại ở debug. Chỉ lưu số, loại sự kiện, thời điểm.
 - **Quy tắc giọng nhật ký & gặp lại (`slice-3b.3`):** ấm áp, được nũng nịu nhẹ và chỉ nói về cảm xúc của chính pet khi ít bị nặng lời (`insult` 7 ngày `<= DIARY_AFFECTION_MAX_INSULTS`); khi bị nặng lời nhiều hơn chuyển sang giọng trung tính, dè dặt. **Cấm tuyệt đối** mọi câu trách móc, gây áy náy hoặc thúc giục người dùng (kể cả lúc vắng lâu); câu chào gặp lại chỉ xuất hiện tối đa 1 lần lúc mở phiên (`gap_seconds >= 86400s`) và không nêu số ngày vắng.
-- **Backlog nhật ký (`3b.3`):** (1) lệnh xóa/đặt lại nhật ký (chưa làm ở `3b.3`); (2) khi `slice 4` có thân xác desktop chạy nền, câu "gặp lại" cần cơ chế `last-seen` riêng (hiện dựa vào sự kiện cuối trong nhật ký, nên mở app mà không tương tác sẽ vẫn tính là vắng); (3) ngưỡng `DIARY_AFFECTION_MAX_INSULTS` (hiện `2`) là ngưỡng đột ngột, sẽ được làm mượt khi làm tính cách hình thành (lớp 0).
+- **Backlog nhật ký (`3b.3`):** (1) lệnh xóa/đặt lại nhật ký (chưa làm ở `3b.3`); (2) khi `slice 4` có thân xác desktop chạy nền, câu "gặp lại" cần cơ chế `last-seen` riêng (hiện dựa vào sự kiện cuối trong nhật ký, nên mở app mà không tương tác sẽ vẫn tính là vắng); ~~(3) ngưỡng `DIARY_AFFECTION_MAX_INSULTS` (hiện `2`) là ngưỡng đột ngột~~ **đã làm mượt bằng `openness` liên tục ở `slice-3b.6`**.
 
 ## Ý tưởng, chưa xếp slice (CHƯA duyệt)
 - **Học "phong cách nói" của người dùng:** cần xử lý nội dung chat, mâu thuẫn nguyên tắc không lưu chat; chỉ làm khi người dùng duyệt riêng.
@@ -41,8 +41,8 @@
 - **Công cụ debug cho slice 4 (chỉ khi bật cờ debug):** tua thời gian (`+10 phút`/`+6 giờ`/`+1 ngày`) dùng đồng hồ inject, bảng trạng thái, nút đặt trạng thái mẫu, nút đặt lại, dòng RAM tiến trình.
 
 ## Thứ tự slice còn lại
-Đã xong đến `3b.3` (nhật ký 13 sự kiện không lưu chat, gộp 30 ngày, thói quen 7 ngày, chào gặp lại ấm áp/trung tính không trách móc, schema v11, 184/184 test sau commit test-only `940e017`).
-- **Thứ tự mới (ĐÃ CHỐT cho phần đầu):** lớp 0 (tính cách hình thành, `slice-3b.6`) → `slice 4` (vật thể nổi tự do, kèm công cụ debug) → lớp 1 (5 bước). Lý do: muốn có thân xác desktop sớm. Ghi chú: lớp 1 lùi sau `slice 4`, nên giữa hai slice pet chỉ hiểu chửi bằng luật.
+Đã xong đến `3b.6` (lớp 0 tính cách hình thành `warmth`/`caution`/`curiosity_habit`/`openness`, trôi chậm theo ngày địa phương có trần ngày & sàn hồi phục, không replay lịch sử cũ, lệnh debug `/tinhcach`, schema v12, 191/191 test).
+- **Thứ tự mới (ĐÃ CHỐT cho phần đầu):** `slice 4` (vật thể nổi tự do, kèm công cụ debug) → lớp 1 (5 bước). Lý do: muốn có thân xác desktop sớm. Ghi chú: lớp 1 lùi sau `slice 4`, nên giữa hai slice pet chỉ hiểu chửi bằng luật.
 - **Phần sau (ĐỀ XUẤT, chưa duyệt):** nhận biết hoàn cảnh → trò nhỏ với pet → xem cùng → khung kỹ năng → thao tác bằng làm mẫu.
 
 ## Quy ước làm việc với người dùng

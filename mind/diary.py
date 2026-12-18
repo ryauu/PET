@@ -5,7 +5,7 @@ from __future__ import annotations
 import datetime
 import sqlite3
 
-from mind import vitality
+from mind import personality, vitality
 from storage import queries
 
 
@@ -74,31 +74,45 @@ def compact_old_events(
     return queries.compact_diary_events_before(conn, cutoff)
 
 
-def get_recent_insult_count(
+def get_today_insult_count(
     conn: sqlite3.Connection,
     now_ts: float,
     local_tz: datetime.tzinfo | None = None,
 ) -> int:
-    """Return total 'insult' events within DIARY_HABIT_WINDOW_DAYS ending today."""
+    """Return 'insult' count for today without double counting raw vs summary."""
     today_str, _ = local_date_and_hour(now_ts, local_tz=local_tz)
-    today = datetime.date.fromisoformat(today_str)
-    start_str = (today - datetime.timedelta(days=vitality.DIARY_HABIT_WINDOW_DAYS - 1)).isoformat()
-    counts = queries.get_diary_counts_in_range(conn, start_str, today_str)
-    return int(counts.get("insult", 0))
+    try:
+        by_day = queries.get_diary_day_counts_by_date(conn, today_str, today_str)
+    except sqlite3.OperationalError:
+        return 0
+    return int(by_day.get(today_str, {}).get("insult", 0))
+
+
+def is_affectionate_tone(
+    conn: sqlite3.Connection,
+    now_ts: float,
+    local_tz: datetime.tzinfo | None = None,
+) -> bool:
+    """Warm tone only when openness >= threshold AND no insult occurred today (read-only)."""
+    pers = personality.peek_personality(conn)
+    if float(pers["openness"]) < vitality.PERSONALITY_WARM_THRESHOLD:
+        return False
+    return get_today_insult_count(conn, now_ts, local_tz=local_tz) == 0
 
 
 def pick_reunion_greeting(
     gap_seconds: float | None,
-    recent_insults: int,
+    affectionate: bool,
     seed_idx: int = 0,
 ) -> str | None:
     """Return warm or neutral startup greeting when absent >= DIARY_REUNION_MIN_GAP_SEC."""
     if gap_seconds is None or float(gap_seconds) < vitality.DIARY_REUNION_MIN_GAP_SEC:
         return None
-    if recent_insults <= vitality.DIARY_AFFECTION_MAX_INSULTS:
-        pool = vitality.DIARY_REUNION_AFFECTIONATE
-    else:
-        pool = vitality.DIARY_REUNION_NEUTRAL
+    pool = (
+        vitality.DIARY_REUNION_AFFECTIONATE
+        if affectionate
+        else vitality.DIARY_REUNION_NEUTRAL
+    )
     return pool[seed_idx % len(pool)]
 
 
@@ -107,14 +121,18 @@ def record_session_open(
     now_ts: float,
     local_tz: datetime.tzinfo | None = None,
 ) -> tuple[float | None, str | None]:
-    """Compute gap before compaction, compact old events, log app_open, and pick greeting."""
+    """Compute gap before compaction, sync personality, compact old events, log app_open, pick greeting."""
     gap_seconds = compute_last_gap_seconds(conn, now_ts)
-    recent_insults = get_recent_insult_count(conn, now_ts, local_tz=local_tz)
+    try:
+        personality.sync_personality(conn, now_ts, local_tz=local_tz)
+    except Exception:
+        pass
+    affectionate = is_affectionate_tone(conn, now_ts, local_tz=local_tz)
     compact_old_events(conn, now_ts, local_tz=local_tz)
     record_event(conn, "app_open", now_ts, local_tz=local_tz, num_value=gap_seconds)
     today_str, _ = local_date_and_hour(now_ts, local_tz=local_tz)
     seed_idx = datetime.date.fromisoformat(today_str).toordinal()
-    greeting = pick_reunion_greeting(gap_seconds, recent_insults, seed_idx=seed_idx)
+    greeting = pick_reunion_greeting(gap_seconds, affectionate, seed_idx=seed_idx)
     return gap_seconds, greeting
 
 
@@ -135,7 +153,7 @@ def format_diary_report(
     week_hours = queries.get_diary_hours_in_range(conn, start_str, today_str)
 
     recent_insults = int(week_counts.get("insult", 0))
-    affectionate = recent_insults <= vitality.DIARY_AFFECTION_MAX_INSULTS
+    affectionate = is_affectionate_tone(conn, now_ts, local_tz=local_tz)
     seed_idx = today.toordinal()
 
     today_teach = (

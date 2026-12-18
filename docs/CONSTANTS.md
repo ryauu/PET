@@ -1,6 +1,6 @@
 # Bảng hằng số cấu hình ProjectPet (`my_pet`)
 
-Tài liệu liệt kê toàn bộ các hằng số điều chỉnh và tham số mặc định có trong code tại thời điểm `slice-3b.3` (bổ sung bộ hằng số và mẫu câu nhật ký `DIARY_*`).
+Tài liệu liệt kê toàn bộ các hằng số điều chỉnh và tham số mặc định có trong code tại thời điểm `slice-3b.6` (bỏ `DIARY_AFFECTION_MAX_INSULTS`, bổ sung bộ hằng số tính cách hình thành `PERSONALITY_*`).
 
 ## 1. Chỉ số bẩm sinh, năng lượng học, cảm xúc và stress (`mind/vitality.py`)
 
@@ -106,9 +106,27 @@ Tài liệu liệt kê toàn bộ các hằng số điều chỉnh và tham số
 | `DIARY_EVENING_HOURS` | `(18, 22)` | Biên giờ đóng buổi `"tối"` (`18..22`) |
 | `DIARY_NIGHT_HOURS` | `(23, 4)` | Biên giờ đóng buổi `"khuya"` (`23` hoặc `0..4`) |
 | `DIARY_REUNION_MIN_GAP_SEC` | `86400.0` | Thời gian vắng tối thiểu (giây) để chào gặp lại lúc mở phiên |
-| `DIARY_AFFECTION_MAX_INSULTS` | `2` | Số lần `insult` tối đa trong 7 ngày để dùng giọng ấm áp/nũng nhẹ (`> 2` chuyển trung tính) |
 | `DIARY_EVENT_KINDS` | `frozenset` 13 loại | `teach_concept`, `teach_rule`, `teach_reply`, `reinforce`, `correct`, `praise_clear`, `praise_ambiguous`, `insult`, `rule_keep`, `rule_break`, `tired_enter`, `tired_refuse`, `app_open` |
 | `DIARY_REUNION_*`, `DIARY_INTRO_*`, `DIARY_EMPTY_*` | 3/2/2 mẫu × 2 giọng | Các mẫu câu chào gặp lại & nhật ký giọng ấm áp/trung tính (tuyệt đối không trách móc) |
+| `PERSONALITY_MIN` / `PERSONALITY_MAX` | `0.0` / `100.0` | Sàn/trần chuẩn của 3 chỉ số hình thành (`warmth`, `caution`, `curiosity_habit`) |
+| `PERSONALITY_WARMTH_INIT` / `PERSONALITY_WARMTH_FLOOR` | `65.0` / `10.0` | Độ ấm áp ban đầu (`openness=0.65`) và sàn tối thiểu khi bị mắng dài ngày |
+| `PERSONALITY_CAUTION_INIT` / `PERSONALITY_CAUTION_FLOOR_RATIO` | `0.0` / `0.15` | Mức dè dặt ban đầu và tỉ lệ sàn `caution_floor = caution_peak * 0.15` |
+| `PERSONALITY_CURIOSITY_INIT` / `PERSONALITY_CURIOSITY_FLOOR` | `50.0` / `20.0` | Mức tò mò quen ban đầu và sàn tối thiểu |
+| `PERSONALITY_OPENNESS_CAUTION_WEIGHT` | `0.8` | Trọng số trừ của `caution` trong `openness = clamp((warmth - 0.8*caution)/100, 0, 1)` |
+| `PERSONALITY_MAX_DAILY_WARMTH_GAIN` / `DROP` | `4.0` / `6.0` | Trần tăng/giảm `warmth` mỗi ngày địa phương |
+| `PERSONALITY_MAX_DAILY_CAUTION_GAIN` / `HEAL` | `6.0` / `3.0` | Trần tăng/hạ `caution` mỗi ngày địa phương |
+| `PERSONALITY_MAX_DAILY_CURIOSITY_DELTA` | `3.0` | Trần tăng và trần giảm `curiosity_habit` mỗi ngày địa phương |
+| `PERSONALITY_MAX_SYNC_DAYS` | `365` | Chặn trên số ngày duyệt mỗi lần đồng bộ |
+| `PERSONALITY_INSULT_CAUTION_STEP` / `WARMTH_STEP` | `3.0` / `3.0` | Độ tăng `caution` và giảm `warmth` mỗi lượt `insult` trong ngày (bị trần ngày) |
+| `PERSONALITY_PRAISE_WARMTH_STEP` / `TEACH_` / `REINFORCE_` / `CORRECT_` / `RULE_KEEP_` | `1.2` / `0.8` / `0.6` / `0.4` / `0.6` | Trọng số đóng góp vào `kind_raw` trên từng loại sự kiện tử tế |
+| `PERSONALITY_CARE_CAUTION_HEAL_BASE` / `SCALE` | `1.5` / `0.5` | Công thức hồi `caution`: `min(3.0, 1.5 + 0.5 * kind_raw)` ở ngày sạch tử tế |
+| `PERSONALITY_CAUTION_PASSIVE_HEAL` / `PEAK_HEAL_PER_DAY` | `0.5` / `0.5` | Hồi `caution` ở ngày vắng/không tử tế; giảm chậm `caution_peak` khi ở sàn trên ngày sạch |
+| `PERSONALITY_MIXED_DAY_KIND_FACTOR` | `0.5` | Hệ số nhân lên `kind_raw` & phần tò mò tích cực ở ngày có cả `insult` |
+| `PERSONALITY_CURIOSITY_TEACH_STEP` / `REINFORCE_` / `INSULT_DROP` / `TIRED_REFUSE_DROP` | `1.0` / `0.5` / `1.5` / `1.0` | Bước tăng/giảm `curiosity_habit` trong ngày |
+| `PERSONALITY_WARM_THRESHOLD` / `NEUTRAL_THRESHOLD` | `0.55` / `0.30` | Ngưỡng `openness` phân 3 vùng: ấm áp (`>= 0.55`), bình thường (`0.30..0.55`), dè dặt (`< 0.30`) |
+| `PERSONALITY_SENSITIVITY_DIV` | `200.0` | Mẫu số khuếch đại nhạy cảm từ `caution` trong `compute_eff_sensitivity` |
+| `PERSONALITY_PRAISE_GAIN_MIN` / `MAX` | `0.75` / `1.15` | Khoảng nhân độ tăng `vui`/`phan_khich` khi khen theo `openness` |
+| `PERSONALITY_ASK_WORD_MIN_CURIOSITY` / `ASK_COOLDOWN_MULT` | `30.0` / `2.0` | Ngưỡng tò mò dè dặt & hệ số nhân giãn cooldown `ask_word` |
 
 ## 2. Luật, ý chí và phản ứng (`mind/rules.py`, `mind/will.py`)
 

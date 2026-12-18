@@ -65,6 +65,10 @@ def classify(text: str) -> tuple[str, object]:
         return ("list_rules", "")
     if lowered == "/nhatky":
         return ("diary", "")
+    if lowered == "/tinhcach":
+        return ("personality_show", "")
+    if " ".join(lowered.split()) == "/tinhcach reset":
+        return ("personality_reset", "")
 
     forget_match = _FORGET_CONCEPT_RE.match(cleaned)
     if forget_match:
