@@ -171,7 +171,7 @@ def compute_posture_transform(
     sway = math.sin(phase * 0.45) * 1.4
     dx = 0.0
     dy = sway * 0.45
-    tilt_deg = 1.5 * dir_sign + float(tilt_offset) + math.sin(phase * 0.35) * 1.5
+    tilt_deg = float(tilt_offset) + math.sin(phase * 0.35) * 1.2
     squish_y = 1.0
     shake_x = 0.0
     tail_dv = 0.0
@@ -322,8 +322,15 @@ def _draw_secondary_eye(
     jitter_v = -0.008 if (state.eyes == "wide_shaky" and phase % 2 == 0) else 0.0
 
     if state.eyes in ("happy_arc", "confident_smile") or blink:
-        # Subtle cheek bulge behind body outline + peeking closed/happy arc notch
-        bulge = geo.make_oval_poly(cu + 0.006, cv, rx * 0.85, ry * 0.88, steps=16, tilt_deg=tilt_deg)
+        # Slim cheek-hugging silhouette + closed/happy arc notch (never a protruding ear)
+        bulge = geo.make_oval_poly(
+            cu + 0.030,
+            cv + 0.008,
+            rx * 0.72,
+            ry * 0.82,
+            steps=16,
+            tilt_deg=tilt_deg,
+        )
         _draw_poly(
             canvas,
             bulge,
@@ -335,11 +342,11 @@ def _draw_secondary_eye(
             width=outline_w,
         )
         if state.eyes == "happy_arc":
-            arc_pts = [(cu - rx * 0.85, cv + 0.012), (cu - rx * 0.42, cv - 0.018), (cu + rx * 0.15, cv + 0.005)]
+            arc_pts = [(cu - 0.048, cv + 0.015), (cu - 0.022, cv - 0.010), (cu + 0.012, cv + 0.008)]
         elif state.eyes == "confident_smile":
-            arc_pts = [(cu - rx * 0.85, cv + 0.005), (cu - rx * 0.35, cv - 0.012), (cu + rx * 0.15, cv + 0.006)]
+            arc_pts = [(cu - 0.048, cv + 0.008), (cu - 0.018, cv - 0.006), (cu + 0.012, cv + 0.008)]
         else:
-            arc_pts = [(cu - rx * 0.85, cv), (cu + rx * 0.15, cv)]
+            arc_pts = [(cu - 0.048, cv + 0.004), (cu + 0.012, cv + 0.004)]
         _draw_line(
             canvas,
             arc_pts,
@@ -422,8 +429,8 @@ def _draw_secondary_eye(
             tilt_deg=tilt_deg,
         )
         lid_top = [pt for pt in oval if pt[1] <= cv - 0.004]
-        lid = [(cu - scale_rx * 0.95, cv - 0.005)] + sorted(lid_top, key=lambda p: p[0]) + [
-            (cu + scale_rx * 0.92, cv - 0.005)
+        lid = [(cu - scale_rx * 0.82, cv - 0.005)] + sorted(lid_top, key=lambda p: p[0]) + [
+            (cu + scale_rx * 0.72, cv - 0.005)
         ]
         _draw_poly(
             canvas,
@@ -445,8 +452,8 @@ def _draw_secondary_eye(
             tilt_deg=tilt_deg,
         )
         lid_top = [pt for pt in oval if pt[1] <= cv + 0.006]
-        lid = [(cu - scale_rx * 0.95, cv - 0.024)] + sorted(lid_top, key=lambda p: p[0]) + [
-            (cu + scale_rx * 0.90, cv + 0.012)
+        lid = [(cu - scale_rx * 0.82, cv - 0.020)] + sorted(lid_top, key=lambda p: p[0]) + [
+            (cu + scale_rx * 0.72, cv + 0.012)
         ]
         _draw_poly(
             canvas,
@@ -686,6 +693,29 @@ def _draw_main_eye(
         )
 
 
+def _brow_points(brow: str) -> list[geo.Point]:
+    """Return normalized brow polyline strictly inside BODY_POLY."""
+    if brow == "neutral":
+        return []
+    if brow == "relaxed":
+        return [(0.478, 0.132), (0.515, 0.120), (0.556, 0.134)]
+    if brow == "confident":
+        return [(0.405, 0.124), (0.472, 0.105), (0.540, 0.122)]
+    if brow == "furrowed_angry":
+        return [(0.392, 0.150), (0.475, 0.132), (0.556, 0.128)]
+    if brow == "wary":
+        return [(0.402, 0.134), (0.476, 0.124), (0.548, 0.132)]
+    if brow == "upturned_sad":
+        return [(0.388, 0.105), (0.468, 0.120), (0.542, 0.140)]
+    if brow == "drooped":
+        return [(0.396, 0.118), (0.470, 0.128), (0.542, 0.146)]
+    if brow == "one_raised":
+        return [(0.395, 0.118), (0.455, 0.092), (0.525, 0.108)]
+    if brow in ("raised_fear", "raised_excited"):
+        return [(0.392, 0.106), (0.462, 0.088), (0.532, 0.110)]
+    return []
+
+
 def _draw_brow(
     canvas: tk.Canvas,
     state: BodyState,
@@ -695,91 +725,25 @@ def _draw_brow(
     tf: dict[str, float],
     outline_w: int,
 ) -> None:
-    """Render brow above main eye; neutral leaves Pebble's forehead clean."""
-    me = geo.MAIN_EYE
-    cu = me["cu"]
-    cv = me["cv"] - me["ry"] - 0.026
-    span = 0.088
-    brow_w = max(2, round(outline_w * 0.75))
-
-    if state.brow == "neutral":
+    """Render brow strictly inside BODY_POLY; neutral leaves Pebble's forehead clean."""
+    pts = _brow_points(state.brow)
+    if not pts:
         return
-    if state.brow == "relaxed":
-        _draw_line(
-            canvas,
-            [(cu - span * 0.35, cv + 0.002), (cu + 0.025, cv - 0.010), (cu + span * 0.78, cv + 0.004)],
-            canvas_size=canvas_size,
-            facing=facing,
-            tf=tf,
-            fill=cfg.COLOR_OUTLINE,
-            width=max(2, brow_w - 1),
-        )
-    elif state.brow == "confident":
-        _draw_line(
-            canvas,
-            [(cu - span * 0.8, cv + 0.012), (cu + 0.01, cv - 0.012), (cu + span * 0.85, cv - 0.004)],
-            canvas_size=canvas_size,
-            facing=facing,
-            tf=tf,
-            fill=cfg.COLOR_OUTLINE,
-            width=brow_w,
-        )
-    elif state.brow == "furrowed_angry":
-        _draw_line(
-            canvas,
-            [(cu - span, cv + 0.030), (cu + span * 0.9, cv - 0.016)],
-            canvas_size=canvas_size,
-            facing=facing,
-            tf=tf,
-            fill=cfg.COLOR_OUTLINE,
-            width=max(3, outline_w),
-        )
-    elif state.brow == "wary":
-        _draw_line(
-            canvas,
-            [(cu - span * 0.9, cv + 0.014), (cu + span * 0.9, cv - 0.004)],
-            canvas_size=canvas_size,
-            facing=facing,
-            tf=tf,
-            fill=cfg.COLOR_OUTLINE,
-            width=brow_w,
-        )
-    elif state.brow == "upturned_sad":
-        _draw_line(
-            canvas,
-            [(cu - span * 0.85, cv - 0.016), (cu + span * 0.85, cv + 0.022)],
-            canvas_size=canvas_size,
-            facing=facing,
-            tf=tf,
-            fill=cfg.COLOR_OUTLINE,
-            width=brow_w,
-        )
-    elif state.brow == "drooped":
-        _draw_line(
-            canvas,
-            [(cu - span * 0.8, cv + 0.005), (cu + span * 0.85, cv + 0.026)],
-            canvas_size=canvas_size,
-            facing=facing,
-            tf=tf,
-            fill=cfg.COLOR_OUTLINE,
-            width=brow_w,
-        )
-    elif state.brow in ("raised_fear", "raised_excited", "one_raised"):
-        lift = -0.022 if state.brow != "one_raised" else -0.016
-        tilt = 0.0 if state.brow != "one_raised" else -0.016
-        _draw_line(
-            canvas,
-            [
-                (cu - span * 0.85, cv + 0.010 + lift + tilt),
-                (cu, cv - 0.016 + lift),
-                (cu + span * 0.85, cv + 0.010 + lift - tilt),
-            ],
-            canvas_size=canvas_size,
-            facing=facing,
-            tf=tf,
-            fill=cfg.COLOR_OUTLINE,
-            width=brow_w,
-        )
+    if state.brow == "furrowed_angry":
+        brow_w = max(3, outline_w)
+    elif state.brow == "relaxed":
+        brow_w = max(2, round(outline_w * 0.65))
+    else:
+        brow_w = max(2, round(outline_w * 0.78))
+    _draw_line(
+        canvas,
+        pts,
+        canvas_size=canvas_size,
+        facing=facing,
+        tf=tf,
+        fill=cfg.COLOR_OUTLINE,
+        width=brow_w,
+    )
 
 
 def _draw_snout(
