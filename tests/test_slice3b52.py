@@ -103,8 +103,8 @@ class TestSlice3b52(unittest.TestCase):
         eng_hard_both = Engine(self.conn, debug=True, memory_reader=lambda: (520.0, 520.0))
         self.assertIn("[VƯỢT CỨNG]", eng_hard_both.format_debug_status())
 
-    def test_6_zero_db_writes_and_schema_v10(self) -> None:
-        self.assertEqual(db.get_schema_version(self.conn), 10)
+    def test_6_zero_db_writes_and_latest_schema(self) -> None:
+        self.assertEqual(db.get_schema_version(self.conn), db.get_latest_schema_version())
         engine = Engine(
             self.conn,
             debug=True,

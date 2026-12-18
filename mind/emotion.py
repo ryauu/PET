@@ -267,15 +267,18 @@ def _is_directed_at_pet(
     return (not other_content_seen), False
 
 
-def analyze_utterance(conn: sqlite3.Connection, text: str) -> tuple[float, float]:
-    """Return (negative_strength, positive_strength) for valenced words aimed at the pet."""
+def analyze_utterance_detailed(
+    conn: sqlite3.Connection,
+    text: str,
+) -> tuple[float, float, int]:
+    """Return (negative_strength, positive_strength, ambiguous_praise_count) aimed at the pet."""
     all_concepts = queries.get_all_concepts_for_matching(conn)
     if not all_concepts:
-        return 0.0, 0.0
+        return 0.0, 0.0, 0
 
     normalized = text_norm.normalize_text(text)
     if not normalized:
-        return 0.0, 0.0
+        return 0.0, 0.0, 0
 
     by_norm_toks: dict[tuple[str, ...], float] = {}
     by_key_toks: dict[tuple[str, ...], list[tuple[str, float]]] = {}
@@ -293,12 +296,13 @@ def analyze_utterance(conn: sqlite3.Connection, text: str) -> tuple[float, float
         by_key_toks.setdefault(key_toks, []).append((norm_key, val))
 
     if not has_any_valenced or not by_norm_toks:
-        return 0.0, 0.0
+        return 0.0, 0.0, 0
 
     span_lengths = sorted({len(toks) for toks in by_norm_toks}, reverse=True)
     is_accentless = text_norm.strip_accents(normalized) == normalized
     neg_total = 0.0
     pos_total = 0.0
+    ambiguous_praise_count = 0
 
     for clause in _CLAUSE_SPLIT_RE.split(normalized):
         clause_tokens = _tokenize_clause(clause)
@@ -373,6 +377,7 @@ def analyze_utterance(conn: sqlite3.Connection, text: str) -> tuple[float, float
                             else clause_tokens[next_idx] in vitality.AMBIGUOUS_PRAISE_PARTICLES
                         )
                         if is_ambiguous:
+                            ambiguous_praise_count += 1
                             continue
 
                 if resolved_valence < 0.0:
@@ -380,6 +385,12 @@ def analyze_utterance(conn: sqlite3.Connection, text: str) -> tuple[float, float
                 elif resolved_valence > 0.0:
                     pos_total += resolved_valence
 
+    return neg_total, pos_total, ambiguous_praise_count
+
+
+def analyze_utterance(conn: sqlite3.Connection, text: str) -> tuple[float, float]:
+    """Return (negative_strength, positive_strength) for valenced words aimed at the pet."""
+    neg_total, pos_total, _ambig = analyze_utterance_detailed(conn, text)
     return neg_total, pos_total
 
 

@@ -114,6 +114,63 @@ MIXED_INSULT_FACTOR = 0.6
 RAM_SOFT_LIMIT_MB = 350.0
 RAM_HARD_LIMIT_MB = 500.0
 
+DIARY_RAW_RETENTION_DAYS = 30
+DIARY_HABIT_WINDOW_DAYS = 7
+DIARY_MIN_EVENTS_FOR_HABITS = 5
+DIARY_MIN_DAYS_FOR_HABITS = 2
+DIARY_MAX_HABITS = 3
+DIARY_HABIT_MIN_COUNT = 3
+DIARY_MORNING_HOURS = (5, 11)
+DIARY_AFTERNOON_HOURS = (12, 17)
+DIARY_EVENING_HOURS = (18, 22)
+DIARY_NIGHT_HOURS = (23, 4)
+DIARY_REUNION_MIN_GAP_SEC = 86400.0
+DIARY_AFFECTION_MAX_INSULTS = 2
+DIARY_EVENT_KINDS = frozenset(
+    {
+        "teach_concept",
+        "teach_rule",
+        "teach_reply",
+        "reinforce",
+        "correct",
+        "praise_clear",
+        "praise_ambiguous",
+        "insult",
+        "rule_keep",
+        "rule_break",
+        "tired_enter",
+        "tired_refuse",
+        "app_open",
+    }
+)
+
+DIARY_REUNION_AFFECTIONATE: tuple[str, ...] = (
+    "Bạn đến rồi! Con vui quá nè.",
+    "Lâu rồi mới gặp, con nhớ bạn nè.",
+    "A, bạn về rồi! Con mừng lắm ạ.",
+)
+DIARY_REUNION_NEUTRAL: tuple[str, ...] = (
+    "Con chào bạn ạ.",
+    "Bạn mới mở lên ạ. Con vẫn ở đây.",
+    "Chào bạn, có chuyện gì cứ nói với con ạ.",
+)
+DIARY_INTRO_AFFECTIONATE: tuple[str, ...] = (
+    "Hôm nay con học được và trải qua mấy chuyện, kể bạn nghe nha.",
+    "Hôm nay con có mấy việc nhớ được nè, để con kể lại cho bạn nghe nha.",
+)
+DIARY_INTRO_NEUTRAL: tuple[str, ...] = (
+    "Hôm nay con ghi lại vài việc đã diễn ra ạ.",
+    "Đây là những việc đã diễn ra với con hôm nay ạ.",
+)
+DIARY_EMPTY_AFFECTIONATE: tuple[str, ...] = (
+    "Hôm nay chưa có chuyện gì nhiều, nhưng được nói chuyện với bạn là con vui rồi nè.",
+    "Hôm nay con vẫn đang thảnh thơi, nghỉ ngơi một chút nè.",
+)
+DIARY_EMPTY_NEUTRAL: tuple[str, ...] = (
+    "Hôm nay chưa có sự kiện nào được ghi lại ạ.",
+    "Hôm nay vẫn yên ắng, chưa có việc gì mới ạ.",
+)
+
 STRESS_REPLIES: dict[str, tuple[str, ...]] = {
     "buon": (
         "Con hơi buồn khi nghe vậy...",

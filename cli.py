@@ -55,7 +55,10 @@ def main(argv: list[str] | None = None) -> None:
             debug=debug,
             memory_reader=mem_stats.get_process_memory_mb,
         )
+        reunion_greeting = engine.record_session_open()
         print("my_pet sẵn sàng. Nhập 'thoát' để dừng.")
+        if reunion_greeting:
+            print(reunion_greeting)
         if engine.debug:
             print(_format_debug_status(engine))
         while True:

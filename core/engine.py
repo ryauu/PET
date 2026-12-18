@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from core import router, text_norm
-from mind import concepts, emotion, expressions, language, rules, vitality, will
+from mind import concepts, diary, emotion, expressions, language, rules, vitality, will
 from storage import db
 
 CORRECTION_TTL_SECONDS = 60.0
@@ -74,6 +74,41 @@ class Engine:
         self.asked_words: dict[str, float] = {}
         self.knowledge_praised: dict[str, float] = {}
         self._emotion_turn_idx: int = 0
+        self._reunion_shown: bool = False
+
+    def _safe_record_diary(
+        self,
+        kind: str,
+        now_ts: float | None = None,
+        num_value: float | None = None,
+    ) -> None:
+        """Best-effort diary event insert; failures must never disrupt chat flow."""
+        try:
+            ts = float(now_ts) if now_ts is not None else float(self.wall_clock())
+            diary.record_event(
+                self.conn,
+                kind,
+                ts,
+                local_tz=self.local_tz,
+                num_value=num_value,
+            )
+        except Exception:
+            pass
+
+    def record_session_open(self) -> str | None:
+        """Record app_open (only called by main/cli startup) and return reunion greeting once."""
+        try:
+            _gap, greeting = diary.record_session_open(
+                self.conn,
+                float(self.wall_clock()),
+                local_tz=self.local_tz,
+            )
+        except Exception:
+            return None
+        if self._reunion_shown or greeting is None:
+            return None
+        self._reunion_shown = True
+        return greeting
 
     def _maybe_reward_knowledge(self, target_text: str) -> bool:
         """Reward hanh_dien at most once per concept within POSITIVE_HANH_DIEN_KNOWLEDGE_GAP_SEC."""
@@ -226,19 +261,36 @@ class Engine:
                 backup_path = db.backup_db(self.conn, dest_dir=self.backup_dir)
                 return Reply(f"Đã sao lưu tại: {backup_path}")
 
+        if kind == "diary":
+            try:
+                report = diary.format_diary_report(
+                    self.conn,
+                    float(self.wall_clock()),
+                    local_tz=self.local_tz,
+                    debug=self.debug,
+                )
+            except Exception:
+                report = "Con chưa đọc được nhật ký lúc này ạ."
+            return Reply(report)
+
         if kind == "teach_meaning":
-            if vitality.is_tired(self.conn, self.wall_clock()):
+            now_wall = self.wall_clock()
+            if vitality.is_tired(self.conn, now_wall):
+                self._safe_record_diary("tired_refuse", now_wall)
                 return Reply(vitality.TIRED_REPLY_TEXT)
             a_text, b_text = payload
             try:
                 result = concepts.teach(self.conn, a_text, b_text)
             except ValueError as exc:
                 return Reply(f"Không thể nhớ: {exc}")
-            vitality.spend_study_energy(self.conn, self.wall_clock())
+            _lvl, now_tired, _cost = vitality.spend_study_energy(self.conn, now_wall)
+            self._safe_record_diary("teach_concept", now_wall)
+            if now_tired:
+                self._safe_record_diary("tired_enter", now_wall)
             if result.get("is_new_concept") and result["b_key"] not in vitality.NEGATIVE_VALENCE_KEYS:
                 vitality.apply_positive_delta(
                     self.conn,
-                    self.wall_clock(),
+                    now_wall,
                     vui=vitality.POSITIVE_VUI_TEACH_GAIN,
                     to_mo=vitality.POSITIVE_TO_MO_NEW_CONCEPT_GAIN,
                     phan_khich=vitality.POSITIVE_PHAN_KHICH_MILESTONE_GAIN,
@@ -278,35 +330,45 @@ class Engine:
             return Reply(f"Đã quên các liên kết của {target_a}.")
 
         if kind == "teach_phrase":
-            if vitality.is_tired(self.conn, self.wall_clock()):
+            now_wall = self.wall_clock()
+            if vitality.is_tired(self.conn, now_wall):
+                self._safe_record_diary("tired_refuse", now_wall)
                 return Reply(vitality.TIRED_REPLY_TEXT)
             phrase_text = str(payload)
             is_new_phrase = language.has_new_phrase_pair(self.conn, phrase_text)
             pairs = language.learn_sentence(self.conn, phrase_text, weight=1)
             if pairs:
-                vitality.spend_study_energy(self.conn, self.wall_clock())
+                _lvl, now_tired, _cost = vitality.spend_study_energy(self.conn, now_wall)
+                self._safe_record_diary("teach_reply", now_wall)
+                if now_tired:
+                    self._safe_record_diary("tired_enter", now_wall)
                 if is_new_phrase:
                     vitality.apply_positive_delta(
                         self.conn,
-                        self.wall_clock(),
+                        now_wall,
                         vui=vitality.POSITIVE_VUI_TEACH_GAIN,
                         phan_khich=vitality.POSITIVE_PHAN_KHICH_MILESTONE_GAIN,
                     )
             return Reply(f"Đã học câu: {phrase_text}")
 
         if kind == "teach_rule":
-            if vitality.is_tired(self.conn, self.wall_clock()):
+            now_wall = self.wall_clock()
+            if vitality.is_tired(self.conn, now_wall):
+                self._safe_record_diary("tired_refuse", now_wall)
                 return Reply(vitality.TIRED_REPLY_TEXT)
             is_new_rule = not rules.rule_exists(self.conn, str(payload))
             try:
                 rule = rules.teach_rule(self.conn, str(payload))
             except ValueError as exc:
                 return Reply(f"Không thể học luật: {exc}")
-            vitality.spend_study_energy(self.conn, self.wall_clock())
+            _lvl, now_tired, _cost = vitality.spend_study_energy(self.conn, now_wall)
+            self._safe_record_diary("teach_rule", now_wall)
+            if now_tired:
+                self._safe_record_diary("tired_enter", now_wall)
             if is_new_rule:
                 vitality.apply_positive_delta(
                     self.conn,
-                    self.wall_clock(),
+                    now_wall,
                     to_mo=vitality.POSITIVE_TO_MO_TEACH_RULE_GAIN,
                     phan_khich=vitality.POSITIVE_PHAN_KHICH_MILESTONE_GAIN,
                 )
@@ -356,11 +418,13 @@ class Engine:
                 return Reply("Không có lệnh nào gần đây để ghi nhận.")
 
             self.last_command_context = None
+            now_wall = self.wall_clock()
             if kind == "rule_keep":
                 updated = rules.record_keep(self.conn, rule_id, situation, cmd)
+                self._safe_record_diary("rule_keep", now_wall)
                 vitality.apply_positive_delta(
                     self.conn,
-                    self.wall_clock(),
+                    now_wall,
                     hanh_dien=vitality.POSITIVE_HANH_DIEN_RULE_KEEP_GAIN,
                     phan_khich=vitality.POSITIVE_PHAN_KHICH_MILESTONE_GAIN,
                 )
@@ -375,6 +439,7 @@ class Engine:
                 )
 
             updated, penalty = rules.record_break(self.conn, rule_id, situation, cmd)
+            self._safe_record_diary("rule_break", now_wall)
             if not self.debug:
                 return Reply("Dạ, lần này con nghe theo ạ.")
             strength = will.compute_strength(updated)
@@ -403,11 +468,15 @@ class Engine:
             return Reply("\n".join(lines))
 
         if kind == "chat":
-            neg_strength, pos_strength = emotion.analyze_utterance(self.conn, str(payload))
+            neg_strength, pos_strength, ambig_praise = emotion.analyze_utterance_detailed(
+                self.conn,
+                str(payload),
+            )
             now_wall = self.wall_clock()
             praise_res: dict[str, object] | None = None
             if neg_strength > 0.0:
                 scale = vitality.MIXED_INSULT_FACTOR if pos_strength > 0.0 else 1.0
+                self._safe_record_diary("insult", now_wall)
                 stress_state = vitality.apply_insult_event(
                     self.conn,
                     now_wall,
@@ -416,6 +485,7 @@ class Engine:
                     impact_scale=scale,
                 )
             elif pos_strength > 0.0:
+                self._safe_record_diary("praise_clear", now_wall)
                 praise_res = vitality.apply_praise_event(
                     self.conn,
                     now_wall,
@@ -424,6 +494,8 @@ class Engine:
                 )
                 stress_state = praise_res
             else:
+                if ambig_praise > 0:
+                    self._safe_record_diary("praise_ambiguous", now_wall)
                 stress_state = vitality.sync_stress_state(
                     self.conn,
                     now_wall,
@@ -525,7 +597,9 @@ class Engine:
 
             if kind == "correct_wrong":
                 right_text = str(payload)
-                if spoken_text is None and vitality.is_tired(self.conn, self.wall_clock()):
+                now_wall = self.wall_clock()
+                if spoken_text is None and vitality.is_tired(self.conn, now_wall):
+                    self._safe_record_diary("tired_refuse", now_wall)
                     return Reply(vitality.TIRED_REPLY_TEXT)
                 is_new_link = (
                     spoken_text is None
@@ -534,24 +608,30 @@ class Engine:
                 self.last_turn_context = None
                 language.correct_for_input(self.conn, input_key, spoken_text, right_text)
                 if spoken_text is None:
-                    vitality.spend_study_energy(self.conn, self.wall_clock())
+                    _lvl, now_tired, _cost = vitality.spend_study_energy(self.conn, now_wall)
+                    self._safe_record_diary("teach_reply", now_wall)
+                    if now_tired:
+                        self._safe_record_diary("tired_enter", now_wall)
                     if is_new_link:
                         vitality.apply_positive_delta(
                             self.conn,
-                            self.wall_clock(),
+                            now_wall,
                             vui=vitality.POSITIVE_VUI_TEACH_GAIN,
                             phan_khich=vitality.POSITIVE_PHAN_KHICH_MILESTONE_GAIN,
                         )
                     return Reply("Dạ, con nhớ rồi.")
+                self._safe_record_diary("correct", now_wall)
                 return Reply("Đã sửa! Con sẽ không nói câu kia nữa.")
 
             self.last_turn_context = None
             if spoken_text is None:
                 return Reply("Con không nhớ vừa nói gì.")
+            now_wall = self.wall_clock()
             language.reinforce_for_input(self.conn, input_key, spoken_text, used_pairs)
+            self._safe_record_diary("reinforce", now_wall)
             vitality.apply_positive_delta(
                 self.conn,
-                self.wall_clock(),
+                now_wall,
                 vui=vitality.POSITIVE_VUI_REINFORCE_GAIN,
                 hanh_dien=vitality.POSITIVE_HANH_DIEN_REINFORCE_GAIN,
                 phan_khich=vitality.POSITIVE_PHAN_KHICH_MILESTONE_GAIN,

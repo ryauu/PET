@@ -1119,3 +1119,175 @@ def update_positive_emotions(
             """,
             (vui, to_mo, hanh_dien, phan_khich, updated_ts, last_ask_word_ts),
         )
+
+
+def insert_diary_event(
+    conn: sqlite3.Connection,
+    kind: str,
+    ts_utc: float,
+    local_date: str,
+    local_hour: int,
+    num_value: float | None = None,
+) -> int:
+    """Insert one behavioral diary event (without chat text) and return row id."""
+    with conn:
+        cur = conn.execute(
+            """
+            INSERT INTO diary_events (kind, ts_utc, local_date, local_hour, num_value)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (kind, float(ts_utc), local_date, int(local_hour), num_value),
+        )
+        return int(cur.lastrowid)
+
+
+def get_latest_diary_event_ts(conn: sqlite3.Connection) -> float | None:
+    """Return latest ts_utc from diary_events, or None when empty."""
+    row = conn.execute("SELECT MAX(ts_utc) AS max_ts FROM diary_events").fetchone()
+    if row is None or row["max_ts"] is None:
+        return None
+    return float(row["max_ts"])
+
+
+def get_latest_diary_summary_ts(conn: sqlite3.Connection) -> float | None:
+    """Return latest last_ts_utc from diary_daily_summary, or None when empty."""
+    row = conn.execute("SELECT MAX(last_ts_utc) AS max_ts FROM diary_daily_summary").fetchone()
+    if row is None or row["max_ts"] is None:
+        return None
+    return float(row["max_ts"])
+
+
+def compact_diary_events_before(conn: sqlite3.Connection, cutoff_local_date: str) -> int:
+    """Atomically fold diary_events older than cutoff_local_date into diary_daily_summary."""
+    with conn:
+        conn.execute(
+            """
+            INSERT INTO diary_daily_summary (local_date, kind, count, last_ts_utc)
+            SELECT local_date, kind, COUNT(*), MAX(ts_utc)
+            FROM diary_events
+            WHERE local_date < ?
+            GROUP BY local_date, kind
+            ON CONFLICT(local_date, kind) DO UPDATE SET
+                count = diary_daily_summary.count + excluded.count,
+                last_ts_utc = CASE
+                    WHEN diary_daily_summary.last_ts_utc IS NULL THEN excluded.last_ts_utc
+                    WHEN excluded.last_ts_utc IS NULL THEN diary_daily_summary.last_ts_utc
+                    WHEN excluded.last_ts_utc > diary_daily_summary.last_ts_utc THEN excluded.last_ts_utc
+                    ELSE diary_daily_summary.last_ts_utc
+                END
+            """,
+            (cutoff_local_date,),
+        )
+        cur = conn.execute(
+            "DELETE FROM diary_events WHERE local_date < ?",
+            (cutoff_local_date,),
+        )
+        return int(cur.rowcount)
+
+
+def get_diary_counts_in_range(
+    conn: sqlite3.Connection,
+    start_date: str,
+    end_date: str,
+) -> dict[str, int]:
+    """Return summed counts per event kind across raw events and daily summaries in range."""
+    counts: dict[str, int] = {}
+    raw_rows = conn.execute(
+        """
+        SELECT kind, COUNT(*) AS cnt
+        FROM diary_events
+        WHERE local_date BETWEEN ? AND ?
+        GROUP BY kind
+        """,
+        (start_date, end_date),
+    ).fetchall()
+    for row in raw_rows:
+        k = str(row["kind"])
+        counts[k] = counts.get(k, 0) + int(row["cnt"])
+
+    sum_rows = conn.execute(
+        """
+        SELECT kind, COALESCE(SUM(count), 0) AS cnt
+        FROM diary_daily_summary
+        WHERE local_date BETWEEN ? AND ?
+        GROUP BY kind
+        """,
+        (start_date, end_date),
+    ).fetchall()
+    for row in sum_rows:
+        k = str(row["kind"])
+        counts[k] = counts.get(k, 0) + int(row["cnt"])
+    return counts
+
+
+def get_diary_active_days_in_range(
+    conn: sqlite3.Connection,
+    start_date: str,
+    end_date: str,
+    exclude_kinds: tuple[str, ...] = ("app_open",),
+) -> int:
+    """Return number of distinct local_date values in range excluding exclude_kinds."""
+    if exclude_kinds:
+        placeholders = ", ".join("?" for _ in exclude_kinds)
+        sql = f"""
+            SELECT COUNT(*) AS cnt FROM (
+                SELECT local_date FROM diary_events
+                WHERE local_date BETWEEN ? AND ? AND kind NOT IN ({placeholders})
+                UNION
+                SELECT local_date FROM diary_daily_summary
+                WHERE local_date BETWEEN ? AND ? AND kind NOT IN ({placeholders})
+            )
+        """
+        params: tuple[object, ...] = (start_date, end_date, *exclude_kinds, start_date, end_date, *exclude_kinds)
+    else:
+        sql = """
+            SELECT COUNT(*) AS cnt FROM (
+                SELECT local_date FROM diary_events WHERE local_date BETWEEN ? AND ?
+                UNION
+                SELECT local_date FROM diary_daily_summary WHERE local_date BETWEEN ? AND ?
+            )
+        """
+        params = (start_date, end_date, start_date, end_date)
+    row = conn.execute(sql, params).fetchone()
+    return int(row["cnt"]) if row is not None else 0
+
+
+def get_diary_hours_in_range(
+    conn: sqlite3.Connection,
+    start_date: str,
+    end_date: str,
+    exclude_kinds: tuple[str, ...] = ("app_open",),
+) -> list[int]:
+    """Return raw local_hour values recorded in range excluding exclude_kinds."""
+    if exclude_kinds:
+        placeholders = ", ".join("?" for _ in exclude_kinds)
+        rows = conn.execute(
+            f"""
+            SELECT local_hour FROM diary_events
+            WHERE local_date BETWEEN ? AND ? AND kind NOT IN ({placeholders})
+            ORDER BY ts_utc ASC
+            """,
+            (start_date, end_date, *exclude_kinds),
+        ).fetchall()
+    else:
+        rows = conn.execute(
+            """
+            SELECT local_hour FROM diary_events
+            WHERE local_date BETWEEN ? AND ?
+            ORDER BY ts_utc ASC
+            """,
+            (start_date, end_date),
+        ).fetchall()
+    return [int(row["local_hour"]) for row in rows]
+
+
+def get_diary_event_count(conn: sqlite3.Connection, kind: str | None = None) -> int:
+    """Return total row count in diary_events (optionally filtered by kind)."""
+    if kind is None:
+        row = conn.execute("SELECT COUNT(*) AS cnt FROM diary_events").fetchone()
+    else:
+        row = conn.execute(
+            "SELECT COUNT(*) AS cnt FROM diary_events WHERE kind = ?",
+            (kind,),
+        ).fetchone()
+    return int(row["cnt"]) if row is not None else 0

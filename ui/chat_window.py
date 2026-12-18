@@ -34,6 +34,7 @@ class ChatWindow:
         engine: Engine,
         on_close: Callable[[], None] | None = None,
         error_log_path: Path | str | None = None,
+        initial_greeting: str | None = None,
     ) -> None:
         self.engine = engine
         self.on_close = on_close
@@ -114,7 +115,18 @@ class ChatWindow:
         )
         self.send_button.pack(side=tk.LEFT, padx=(6, 0))
 
-        self._append_line("Con: Con chào bạn! Nhập tin nhắn hoặc 'thoát' để dừng.")
+        self.diary_button = tk.Button(
+            self.input_frame,
+            text="Nhật ký",
+            command=lambda: self._dispatch("/nhatky", display_text="[Nhật ký]"),
+            width=8,
+        )
+        self.diary_button.pack(side=tk.LEFT, padx=(4, 0))
+
+        if initial_greeting:
+            self._append_line(f"Con: {initial_greeting}")
+        else:
+            self._append_line("Con: Con chào bạn! Nhập tin nhắn hoặc 'thoát' để dừng.")
         self._refresh_energy_label()
         self._schedule_energy_refresh()
         self.entry.focus_set()

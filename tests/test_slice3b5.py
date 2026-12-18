@@ -374,7 +374,7 @@ class TestSlice3b5(unittest.TestCase):
 
     def test_8_ensure_positive_idempotent_fresh_v10_and_migrate_v9_to_v10(self) -> None:
         """ensure_positive_initialized is idempotent; fresh DB is v10; v9->v10 creates bak-v9-* and keeps rows."""
-        self.assertEqual(db.get_schema_version(self.conn), 10)
+        self.assertEqual(db.get_schema_version(self.conn), db.get_latest_schema_version())
         self._set_positive(vui=42.0, to_mo=15.0)
         vitality.ensure_positive_initialized(self.conn, now_ts=self.wall_clock() + 999.0)
         row = queries.get_positive_emotions_row(self.conn)
@@ -397,8 +397,9 @@ class TestSlice3b5(unittest.TestCase):
             cnt_stress = v9_conn.execute("SELECT COUNT(*) FROM pet_stress").fetchone()[0]
 
             new_ver = db.init_schema(v9_conn, backup_dir=v9_backup, wall_clock=self.wall_clock)
-            self.assertEqual(new_ver, 10)
-            self.assertEqual(db.get_schema_version(v9_conn), 10)
+            latest = db.get_latest_schema_version()
+            self.assertEqual(new_ver, latest)
+            self.assertEqual(db.get_schema_version(v9_conn), latest)
             self.assertEqual(v9_conn.execute("PRAGMA foreign_key_check").fetchall(), [])
 
             backups = list(v9_backup.glob("old_v9.db.bak-v9-*"))

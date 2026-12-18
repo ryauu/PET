@@ -43,7 +43,12 @@ def main(argv: list[str] | None = None) -> None:
             debug=debug,
             memory_reader=mem_stats.get_process_memory_mb,
         )
-        window = ChatWindow(engine, on_close=_close_db)
+        reunion_greeting = engine.record_session_open()
+        window = ChatWindow(
+            engine,
+            on_close=_close_db,
+            initial_greeting=reunion_greeting,
+        )
         window.run()
     finally:
         _close_db()

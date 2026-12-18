@@ -63,6 +63,8 @@ def classify(text: str) -> tuple[str, object]:
         return ("rule_break", "")
     if lowered == "/luat":
         return ("list_rules", "")
+    if lowered == "/nhatky":
+        return ("diary", "")
 
     forget_match = _FORGET_CONCEPT_RE.match(cleaned)
     if forget_match:

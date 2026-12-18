@@ -1,6 +1,6 @@
 # Bảng hằng số cấu hình ProjectPet (`my_pet`)
 
-Tài liệu liệt kê toàn bộ các hằng số điều chỉnh và tham số mặc định có trong code tại thời điểm `slice-3b.5.2` (bổ sung `RAM_SOFT_LIMIT_MB`, `RAM_HARD_LIMIT_MB`).
+Tài liệu liệt kê toàn bộ các hằng số điều chỉnh và tham số mặc định có trong code tại thời điểm `slice-3b.3` (bổ sung bộ hằng số và mẫu câu nhật ký `DIARY_*`).
 
 ## 1. Chỉ số bẩm sinh, năng lượng học, cảm xúc và stress (`mind/vitality.py`)
 
@@ -95,6 +95,20 @@ Tài liệu liệt kê toàn bộ các hằng số điều chỉnh và tham số
 | `AMBIGUOUS_PRAISE_PARTICLE_KEYS` | `{"qua", "that", "ghe", "the", "vay", "du"}` | Bản không dấu của `AMBIGUOUS_PRAISE_PARTICLES` |
 | `RAM_SOFT_LIMIT_MB` | `350.0` | Ngưỡng mềm RAM working set (MB) gắn cờ `[CAO]` / `[ĐỈNH CAO]` ở dòng debug |
 | `RAM_HARD_LIMIT_MB` | `500.0` | Ngưỡng cứng RAM working set (MB) gắn cờ `[VƯỢT CỨNG]` khi `peak >= 500.0` |
+| `DIARY_RAW_RETENTION_DAYS` | `30` | Số ngày giữ dòng sự kiện thô `diary_events` trước khi gộp vào `diary_daily_summary` |
+| `DIARY_HABIT_WINDOW_DAYS` | `7` | Cửa sổ ngày gần nhất để rút ra nhận xét thói quen (`<= DIARY_RAW_RETENTION_DAYS`) |
+| `DIARY_MIN_EVENTS_FOR_HABITS` | `5` | Tổng sự kiện tương tác tối thiểu trong 7 ngày để rút ra thói quen |
+| `DIARY_MIN_DAYS_FOR_HABITS` | `2` | Số ngày có hoạt động tối thiểu trong 7 ngày để rút ra thói quen |
+| `DIARY_MAX_HABITS` | `3` | Số nhận xét thói quen tối đa hiển thị trong `/nhatky` |
+| `DIARY_HABIT_MIN_COUNT` | `3` | Số lần tối thiểu của một khung giờ/hành vi để nêu thành thói quen |
+| `DIARY_MORNING_HOURS` | `(5, 11)` | Biên giờ đóng buổi `"sáng"` (`5..11`) |
+| `DIARY_AFTERNOON_HOURS` | `(12, 17)` | Biên giờ đóng buổi `"chiều"` (`12..17`) |
+| `DIARY_EVENING_HOURS` | `(18, 22)` | Biên giờ đóng buổi `"tối"` (`18..22`) |
+| `DIARY_NIGHT_HOURS` | `(23, 4)` | Biên giờ đóng buổi `"khuya"` (`23` hoặc `0..4`) |
+| `DIARY_REUNION_MIN_GAP_SEC` | `86400.0` | Thời gian vắng tối thiểu (giây) để chào gặp lại lúc mở phiên |
+| `DIARY_AFFECTION_MAX_INSULTS` | `2` | Số lần `insult` tối đa trong 7 ngày để dùng giọng ấm áp/nũng nhẹ (`> 2` chuyển trung tính) |
+| `DIARY_EVENT_KINDS` | `frozenset` 13 loại | `teach_concept`, `teach_rule`, `teach_reply`, `reinforce`, `correct`, `praise_clear`, `praise_ambiguous`, `insult`, `rule_keep`, `rule_break`, `tired_enter`, `tired_refuse`, `app_open` |
+| `DIARY_REUNION_*`, `DIARY_INTRO_*`, `DIARY_EMPTY_*` | 3/2/2 mẫu × 2 giọng | Các mẫu câu chào gặp lại & nhật ký giọng ấm áp/trung tính (tuyệt đối không trách móc) |
 
 ## 2. Luật, ý chí và phản ứng (`mind/rules.py`, `mind/will.py`)
 

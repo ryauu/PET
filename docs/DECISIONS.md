@@ -25,14 +25,19 @@
 - **Thay đổi hành vi ở `3b.5` (`so_set` + khen):** khi pet nhận lời khen rõ nghĩa nhưng sau đó `primary` **vẫn còn `so_set`**, pet tiếp tục đáp bằng giọng sợ sệt `STRESS_REPLIES["so_set"]` (thay vì `LOW_RATIO_PRAISE_REPLIES`/`HAPPY_REPLIES` như ở `3b.4`); chỉ khi lời khen kéo pet thoát khỏi `so_set` mới dùng câu đáp khen.
 - **Vòng lặp `/dung` ở `3b.5` (CHẤP NHẬN):** lặp `/dung` nhiều lần có thể bật `phan_khich`; không thêm cơ chế chặn riêng vì chỉ ảnh hưởng biểu cảm và `phan_khich` phai nhanh `4.0`/phút.
 
+- **Tính cách hình thành từ cách đối xử (ĐÃ DUYỆT HƯỚNG — xếp sau `3b.3` ở lớp 0, chưa xếp slice cụ thể, cần PLAN riêng):**
+  - Nguyên tắc: người hay chửi → pet dè dặt, ít nũng, không đối đầu, không đáp trả; người hay khen/dạy → thân thiết hơn; MỌI trường hợp không trách móc người dùng; pet không thao túng người đang bạo hành nó.
+  - Chỉ số hình thành trôi chậm (ngày/tuần) chồng lên chỉ số bẩm sinh, chỉ chỉnh các hệ số có sẵn, có trần/sàn, có hồi phục (cùng triết lý với sẹo), cho xem và đặt lại ở debug. Chỉ lưu số, loại sự kiện, thời điểm.
+- **Quy tắc giọng nhật ký & gặp lại (`slice-3b.3`):** ấm áp, được nũng nịu nhẹ và chỉ nói về cảm xúc của chính pet khi ít bị nặng lời (`insult` 7 ngày `<= DIARY_AFFECTION_MAX_INSULTS`); khi bị nặng lời nhiều hơn chuyển sang giọng trung tính, dè dặt. **Cấm tuyệt đối** mọi câu trách móc, gây áy náy hoặc thúc giục người dùng (kể cả lúc vắng lâu); câu chào gặp lại chỉ xuất hiện tối đa 1 lần lúc mở phiên (`gap_seconds >= 86400s`) và không nêu số ngày vắng.
+- **Backlog nhật ký (`3b.3`):** (1) lệnh xóa/đặt lại nhật ký (chưa làm ở `3b.3`); (2) khi `slice 4` có thân xác desktop chạy nền, câu "gặp lại" cần cơ chế `last-seen` riêng (hiện dựa vào sự kiện cuối trong nhật ký, nên mở app mà không tương tác sẽ vẫn tính là vắng); (3) ngưỡng `DIARY_AFFECTION_MAX_INSULTS` (hiện `2`) là ngưỡng đột ngột, sẽ được làm mượt khi làm tính cách hình thành (lớp 0).
+
 ## Ý tưởng, chưa xếp slice (CHƯA duyệt)
-- **Tính cách hình thành từ cách đối xử (khen/chửi/dạy/giữ luật/nhịp giờ giấc):** chỉ số hình thành trôi chậm (ngày/tuần) chồng lên chỉ số bẩm sinh, chỉ chỉnh các hệ số có sẵn, có trần/sàn, có hồi phục (cùng triết lý với sẹo), cho xem và đặt lại ở debug. Chỉ lưu số, loại sự kiện, thời điểm.
 - **Học "phong cách nói" của người dùng:** cần xử lý nội dung chat, mâu thuẫn nguyên tắc không lưu chat; chỉ làm khi người dùng duyệt riêng.
 - **Thao tác hệ thống kiểu "con trỏ thứ hai":** pet học kỹ năng bằng cách XEM người dùng làm mẫu; chỉ làm khi được yêu cầu; mỗi kỹ năng tốn năng lượng và có thành thạo; cắt bước thừa (bỏ chuyển động chuột, luật loại bước hủy/hoàn tác, so khớp 2-3 lần làm mẫu để tìm lõi và tham số, hỏi lại người dùng bằng `/dung` `/sai`); ghi sự kiện ngữ nghĩa qua UI Automation/COM, không ghi tọa độ; KHÔNG ghi chữ người dùng gõ; chỉ ghi khi bật chế độ dạy; danh sách ứng dụng cho phép; không hành động phá hủy ở giai đoạn đầu; xác nhận trước khi chạy kỹ năng mới; phím dừng khẩn; con trỏ ảo. Cần slice ĐO THỬ trước (ghi một buổi thao tác Word, xem bao nhiêu sự kiện hữu ích). Cần xin ngoại lệ thư viện ngoài khi tới lượt.
 - **Công cụ debug cho slice 4 (chỉ khi bật cờ debug):** tua thời gian (`+10 phút`/`+6 giờ`/`+1 ngày`) dùng đồng hồ inject, bảng trạng thái, nút đặt trạng thái mẫu, nút đặt lại, dòng RAM tiến trình.
 
 ## Thứ tự slice còn lại (ĐỀ XUẤT, chưa duyệt)
-Đã xong đến `3b.5.2` (đo RAM nền Working Set qua `sensors/mem_stats.py`, hiển thị ở `format_debug_status`, schema v10, 173/173 test). Đề xuất còn lại (chưa duyệt): `3b.3` (nhật ký) → tính cách hình thành (lớp 0) → lớp 1 (5 bước) → `slice 4` (kèm công cụ debug) → nhận biết hoàn cảnh → trò nhỏ với pet → xem cùng → khung kỹ năng → thao tác bằng làm mẫu.
+Đã xong đến `3b.3` (nhật ký 13 sự kiện không lưu chat, gộp 30 ngày, thói quen 7 ngày, chào gặp lại ấm áp/trung tính không trách móc, schema v11, 182/182 test). Đề xuất còn lại (chưa duyệt): tính cách hình thành (lớp 0) → lớp 1 (5 bước) → `slice 4` (kèm công cụ debug) → nhận biết hoàn cảnh → trò nhỏ với pet → xem cùng → khung kỹ năng → thao tác bằng làm mẫu.
 
 ## Quy ước làm việc với người dùng
 - Trước khi code mỗi slice: đọc code, chạy test, gửi PLAN và CHỜ người dùng duyệt. Không tự đổi hằng số khi chưa được duyệt.
