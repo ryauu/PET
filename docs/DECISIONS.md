@@ -12,6 +12,10 @@
 - **Lộ trình lớp 1 (ĐÃ CHỐT):** (1) giao diện + tập câu mẫu, (2) huấn luyện và so sánh luật vs model ngoại tuyến (cổng quyết định), (3) chạy bóng chỉ đếm bất đồng, (4) bật thật qua cờ, (5) học từ sửa sai của người dùng với nút đặt lại trọng số.
 - **ĐÃ BỎ:** pet tự chơi game ngoài (Roblox/Anime Adventures), vì cần nhận diện hình ảnh, nặng máy và rủi ro vi phạm điều khoản.
 - **ĐÃ CHỐT hướng giải trí (chưa xếp slice):** (a) xem phim/video cùng: nhận biết hoàn cảnh bằng tên tiến trình/cửa sổ qua API Windows thông thường (không hook, không chụp màn hình), phản ứng theo độ lớn âm thanh, phụ đề `.srt` tùy chọn; chỉ ánh xạ sang LOẠI hoạt động rồi bỏ tên cửa sổ, nhật ký chỉ ghi loại sự kiện và thời lượng; (b) trò nhỏ với pet trong app (oẳn tù tì, ca-rô, đoán số, nối từ...), tốn năng lượng, học thói quen bằng thống kê; (c) xem người dùng chơi game ngoài: chỉ biết tên tiến trình và thời lượng. Có cờ tắt. Không thiết kế cơ chế gây nghiện: năng lượng là giới hạn thật, pet không thúc giục, không phạt khi vắng.
+- **ĐÃ CHỐT cho slice 4 (thân xác desktop):** pet là một **VẬT THỂ nổi tự do trên màn hình**, có hitbox, **KHÔNG phải cửa sổ chat**.
+  - *Hướng kỹ thuật (đề xuất, chưa duyệt chi tiết):* Tkinter chuẩn, cửa sổ không viền + topmost + `-transparentcolor` (hitbox = phần hình nhìn thấy); sprite PNG chuẩn bị sẵn, cạnh phẳng không anti-alias; di chuyển bằng `root.after()` đơn luồng; fps thấp khi đứng yên; không chìm sau taskbar (có thể cần xin ngoại lệ `ctypes` ở `sensors/` để lấy work area); cần nút ẩn pet; cách trò chuyện (bong bóng hoặc cửa sổ chat) quyết định khi làm PLAN slice 4.
+  - *Backlog slice 4:* biểu cảm tách thành các lớp vẽ độc lập theo 6 trường `expression`/`eyes`/`mouth`/`posture`/`brow`/`aura`.
+  - *Thứ tự giữ nguyên:* lớp 0 (tính cách hình thành) → lớp 1 (hiểu câu) → slice 4.
 
 ## Stress, khen và chửi
 - "mày giỏi quá" và khen + trợ từ nhấn (quá/thật/ghê/thế/vậy/dữ) thường là mỉa: TRUNG LẬP, không đổi stress. Chỉ khen rõ nghĩa mới giảm stress. Lý do: chặn trò chửi rồi khen mỉa để xóa stress.
