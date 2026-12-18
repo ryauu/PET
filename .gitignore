@@ -3,6 +3,8 @@ storage/backups/
 *.bak*
 *.db-wal
 *.db-shm
+*-wal
+*-shm
 __pycache__/
 *.py[cod]
 storage/error.log

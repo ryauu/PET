@@ -1,6 +1,6 @@
 # Bảng hằng số cấu hình ProjectPet (`my_pet`)
 
-Tài liệu liệt kê toàn bộ các hằng số điều chỉnh và tham số mặc định có trong code tại thời điểm `slice-3b.4` (bổ sung bộ hằng số cảm xúc `EMOTION_*` và `STRESS_REPLIES["so_set"]`).
+Tài liệu liệt kê toàn bộ các hằng số điều chỉnh và tham số mặc định có trong code tại thời điểm `slice-3b.5` (bổ sung hệ thống cảm xúc dương `POSITIVE_*` và `POSITIVE_REPLIES`).
 
 ## 1. Chỉ số bẩm sinh, năng lượng học, cảm xúc và stress (`mind/vitality.py`)
 
@@ -64,6 +64,27 @@ Tài liệu liệt kê toàn bộ các hằng số điều chỉnh và tham số
 | `EMOTION_FEAR_EXCESS_HURT_THRESHOLD` | `20.0` | Ngưỡng `(hurt - scar)` kết hợp `scar` kích hoạt `so_set` |
 | `EMOTION_SCAR_TAG_THRESHOLD` | `20.0` | Ngưỡng `scar` gắn tag phụ `"canh_giac"` khi chưa đạt `safe_streak` |
 | `EMOTION_SAFE_STREAK_CALM` | `3` | Chuỗi khen liên tiếp cần để tắt `"canh_giac"` / bật `"yen_tam"` |
+| `POSITIVE_MIN` / `POSITIVE_MAX` | `0.0` / `100.0` | Sàn và trần các mức cảm xúc dương (`vui`, `to_mo`, `hanh_dien`, `phan_khich`) |
+| `POSITIVE_ACTIVE_THRESHOLD` | `20.0` | Ngưỡng kích hoạt primary `vui`, `to_mo`, `hanh_dien` |
+| `POSITIVE_EXCITED_THRESHOLD` | `45.0` | Ngưỡng kích hoạt primary `phan_khich` (tích lũy nhiều sự kiện, bị chặn khi `tired`) |
+| `POSITIVE_VUI_DECAY_PER_MIN` | `1.5` | Tốc độ phai tuyến tính `vui` (điểm/phút) |
+| `POSITIVE_TO_MO_DECAY_PER_MIN` | `2.5` | Tốc độ phai tuyến tính `to_mo` (điểm/phút) |
+| `POSITIVE_HANH_DIEN_DECAY_PER_MIN` | `1.2` | Tốc độ phai tuyến tính `hanh_dien` (điểm/phút) |
+| `POSITIVE_PHAN_KHICH_DECAY_PER_MIN` | `4.0` | Tốc độ phai tuyến tính `phan_khich` (điểm/phút) |
+| `POSITIVE_VUI_PRAISE_GAIN` | `35.0` | Mức cộng `vui` khi khen rõ nghĩa (nhân `(praise_strength/PRAISE_BASE_STRENGTH) * ratio`) |
+| `POSITIVE_VUI_REINFORCE_GAIN` | `20.0` | Mức cộng `vui` khi xác nhận đúng (`/dung`) |
+| `POSITIVE_VUI_TEACH_GAIN` | `12.0` | Mức cộng `vui` khi dạy câu/đáp án mới thành công |
+| `POSITIVE_TO_MO_ASK_WORD_GAIN` | `25.0` | Mức cộng `to_mo` khi hỏi từ lạ (`ask_word`) |
+| `POSITIVE_TO_MO_NEW_CONCEPT_GAIN` | `22.0` | Mức cộng `to_mo` khi tạo khái niệm mới (không phải từ xúc phạm) |
+| `POSITIVE_TO_MO_TEACH_RULE_GAIN` | `15.0` | Mức cộng `to_mo` khi dạy luật mới |
+| `POSITIVE_TO_MO_ASK_GAP_SEC` | `120.0` | Khoảng cách tối thiểu (giây) giữa 2 lần cộng `to_mo` từ `ask_word` |
+| `POSITIVE_HANH_DIEN_RULE_KEEP_GAIN` | `30.0` | Mức cộng `hanh_dien` khi giữ luật (`/giu`) |
+| `POSITIVE_HANH_DIEN_REINFORCE_GAIN` | `22.0` | Mức cộng `hanh_dien` khi xác nhận đúng (`/dung`) |
+| `POSITIVE_HANH_DIEN_KNOWLEDGE_GAIN` | `20.0` | Mức cộng `hanh_dien` khi trả lời được câu hỏi kiến thức |
+| `POSITIVE_PHAN_KHICH_PRAISE_GAIN` | `22.0` | Mức cộng `phan_khich` khi khen rõ nghĩa (`ratio >= 0.6`, nhân giảm lặp & `ratio`) |
+| `POSITIVE_PHAN_KHICH_MILESTONE_GAIN` | `18.0` | Mức cộng `phan_khich` khi `/giu`, `/dung`, dạy luật/khái niệm/câu mới |
+| `POSITIVE_INSULT_DAMPING` | `0.25` | Hệ số dập 4 mức cảm xúc dương khi bị chửi |
+| `POSITIVE_REPLIES` | 4 cảm xúc × 3 mẫu câu | Câu thay chữ `chat_unknown` khi đang ở trạng thái dương (giữ `kind="chat_unknown"`) |
 | `HAPPY_REPLIES` | 3 mẫu câu vui | Câu phản hồi mặc định khi nhận lời khen rõ nghĩa (`ratio >= 0.6`) |
 | `LOW_RATIO_PRAISE_REPLIES` | 3 mẫu câu còn giận | Câu phản hồi khi nhận khen rõ nghĩa nhưng `ratio < 0.6` |
 | `SULK_IDLE_REPLIES` | 2 mẫu câu dỗi | Câu phản hồi khi đang `doi` nhận chat trung tính chưa dạy |

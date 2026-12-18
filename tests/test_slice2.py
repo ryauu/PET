@@ -9,7 +9,7 @@ from pathlib import Path
 
 from core import router
 from core.engine import Engine
-from mind import concepts, language
+from mind import concepts, language, vitality
 from storage import db, queries
 
 
@@ -372,9 +372,14 @@ class TestSlice2(unittest.TestCase):
 
         self.engine.handle("/sai ơ kìa")
         self.assertEqual(self.engine.handle("xin chào").text, "ơ kìa")
-        self.assertEqual(
-            self.engine.handle("alo").text,
-            "Con chưa biết trả lời câu này, dạy con bằng /sai <câu>",
+        alo_reply = self.engine.handle("alo")
+        self.assertEqual(alo_reply.kind, "chat_unknown")
+        self.assertIn(
+            alo_reply.text,
+            {
+                "Con chưa biết trả lời câu này, dạy con bằng /sai <câu>",
+                *(msg for msgs in vitality.POSITIVE_REPLIES.values() for msg in msgs),
+            },
         )
 
         backtracked, _ = language.generate(self.conn, extra_rejected={"mình đói rồi"})

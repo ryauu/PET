@@ -10,7 +10,19 @@ from core import text_norm
 from mind import vitality
 from storage import queries
 
-EMOTION_PRIORITY: tuple[str, ...] = ("so_set", "doi", "tui", "buon", "binh_thuong")
+EMOTION_PRIORITY: tuple[str, ...] = (
+    "so_set",
+    "doi",
+    "tui",
+    "buon",
+    "phan_khich",
+    "hanh_dien",
+    "to_mo",
+    "vui",
+    "binh_thuong",
+)
+NEGATIVE_EMOTIONS: frozenset[str] = frozenset({"so_set", "doi", "tui", "buon"})
+POSITIVE_EMOTIONS: frozenset[str] = frozenset({"phan_khich", "hanh_dien", "to_mo", "vui"})
 
 _CLAUSE_SPLIT_RE = re.compile(r"[,.;!?]+")
 _EDGE_PUNCT_RE = re.compile(r"^[\W_]+|[\W_]+$", flags=re.UNICODE)
@@ -384,6 +396,10 @@ def compute_emotion(
     soothe_mult = float(state.get("soothe_mult", 1.0) or 1.0)
     soothe_until_ts = float(state.get("soothe_until_ts", 0.0) or 0.0)
     tired = bool(state.get("tired", False))
+    vui = float(state.get("vui", 0.0) or 0.0)
+    to_mo = float(state.get("to_mo", 0.0) or 0.0)
+    hanh_dien = float(state.get("hanh_dien", 0.0) or 0.0)
+    phan_khich = float(state.get("phan_khich", 0.0) or 0.0)
 
     excess_hurt = hurt - scar
     if scar >= vitality.EMOTION_SCAR_FEAR_THRESHOLD and (
@@ -397,6 +413,21 @@ def compute_emotion(
         primary = "tui"
     elif stress >= vitality.STRESS_SAD_THRESHOLD:
         primary = "buon"
+    elif excess_hurt < vitality.HURT_CALM_LEVEL:
+        if (not tired) and phan_khich >= vitality.POSITIVE_EXCITED_THRESHOLD:
+            primary = "phan_khich"
+        else:
+            positive_cands = [
+                (val, -idx, name)
+                for idx, (name, val) in enumerate(
+                    (("hanh_dien", hanh_dien), ("to_mo", to_mo), ("vui", vui))
+                )
+                if val >= vitality.POSITIVE_ACTIVE_THRESHOLD
+            ]
+            if positive_cands:
+                primary = max(positive_cands)[2]
+            else:
+                primary = "binh_thuong"
     else:
         primary = "binh_thuong"
 
@@ -412,13 +443,20 @@ def compute_emotion(
     if now is not None and float(now) < soothe_until_ts and soothe_mult > 1.0:
         tags.append("dang_nguoi")
     if (
-        primary == "binh_thuong"
+        primary not in NEGATIVE_EMOTIONS
         and safe_streak >= vitality.EMOTION_SAFE_STREAK_CALM
         and excess_hurt < vitality.HURT_CALM_LEVEL
     ):
         tags.append("yen_tam")
 
     return primary, tags[: vitality.EMOTION_MAX_TAGS]
+
+
+def pick_positive_reply(primary: str, index: int = 0) -> str:
+    """Pick a positive-mood chat_unknown reply matching primary ('vui'/'to_mo'/'hanh_dien'/'phan_khich')."""
+    key = primary if primary in vitality.POSITIVE_REPLIES else "vui"
+    choices = vitality.POSITIVE_REPLIES[key]
+    return choices[index % len(choices)]
 
 
 def pick_stress_reply(

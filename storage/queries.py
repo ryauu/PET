@@ -85,7 +85,11 @@ def get_concept_id(conn: sqlite3.Connection, key: str) -> int | None:
 
 
 def get_concept_id_by_norm_key(conn: sqlite3.Connection, norm_key: str) -> int | None:
-    """Return concept id for exact norm_key, or None if not found."""
+    """Return concept id for exact norm_key (or accentless key on pre-v9 schemas), or None."""
+    if not _table_has_column(conn, "concepts", "norm_key"):
+        from core import text_norm
+
+        return get_concept_id(conn, text_norm.strip_accents(norm_key))
     row = conn.execute(
         "SELECT id FROM concepts WHERE norm_key = ?",
         (norm_key,),
@@ -1056,3 +1060,62 @@ def count_praise_timestamps_in_window(
         (start_exclusive, end_inclusive),
     ).fetchone()
     return int(row["cnt"])
+
+
+def get_rule_by_keys(
+    conn: sqlite3.Connection,
+    if_key: str,
+    then_key: str,
+) -> sqlite3.Row | None:
+    """Return learned_rules row matching (if_key, then_key), or None if absent."""
+    return conn.execute(
+        "SELECT * FROM learned_rules WHERE if_key = ? AND then_key = ?",
+        (if_key, then_key),
+    ).fetchone()
+
+
+def get_positive_emotions_row(conn: sqlite3.Connection) -> sqlite3.Row | None:
+    """Return the single pet_positive_emotions row (id=1), or None if missing."""
+    return conn.execute("SELECT * FROM pet_positive_emotions WHERE id = 1").fetchone()
+
+
+def init_positive_emotions_if_missing(
+    conn: sqlite3.Connection,
+    updated_ts: float,
+) -> sqlite3.Row:
+    """Insert pet_positive_emotions row (id=1) once if missing (idempotent) and return it."""
+    with conn:
+        conn.execute(
+            """
+            INSERT OR IGNORE INTO pet_positive_emotions (id, updated_ts, last_ask_word_ts)
+            VALUES (1, ?, NULL)
+            """,
+            (updated_ts,),
+        )
+    return get_positive_emotions_row(conn)
+
+
+def update_positive_emotions(
+    conn: sqlite3.Connection,
+    vui: float,
+    to_mo: float,
+    hanh_dien: float,
+    phan_khich: float,
+    updated_ts: float,
+    last_ask_word_ts: float | None,
+) -> None:
+    """Persist all pet_positive_emotions fields for id=1."""
+    with conn:
+        conn.execute(
+            """
+            UPDATE pet_positive_emotions
+            SET vui = ?,
+                to_mo = ?,
+                hanh_dien = ?,
+                phan_khich = ?,
+                updated_ts = ?,
+                last_ask_word_ts = ?
+            WHERE id = 1
+            """,
+            (vui, to_mo, hanh_dien, phan_khich, updated_ts, last_ask_word_ts),
+        )

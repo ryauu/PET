@@ -267,9 +267,9 @@ class TestSlice3b4(unittest.TestCase):
         self.assertEqual(r.kind, "chat_unknown")
         self.assertEqual(self.engine.asked_words, {})
 
-    def test_9_debug_flag_controls_emotion_text_visibility_and_schema_v9(self) -> None:
-        """Text emotion/tag label appears ONLY when debug=True; schema stays at v9."""
-        self.assertEqual(db.get_schema_version(self.conn), 9)
+    def test_9_debug_flag_controls_emotion_text_visibility_and_latest_schema(self) -> None:
+        """Text emotion/tag label appears ONLY when debug=True; schema matches latest version."""
+        self.assertEqual(db.get_schema_version(self.conn), db.get_latest_schema_version())
 
         queries.update_study_energy(self.conn, level=15.0, tired=1, updated_ts=self.wall_clock())
         dbg_text = self.engine.format_debug_status()
@@ -302,6 +302,12 @@ class TestSlice3b4(unittest.TestCase):
         self.assertEqual(combined["posture"], "slouched")
         self.assertEqual(combined["brow"], "wary")
         self.assertEqual(combined["tags"], ["met", "canh_giac"])
+
+        reversed_order = expressions.get_expression("binh_thuong", ["canh_giac", "met"])
+        self.assertEqual(reversed_order["posture"], "tense")
+        self.assertEqual(reversed_order["eyes"], "droopy")
+        self.assertEqual(reversed_order["brow"], "wary")
+        self.assertEqual(reversed_order["tags"], ["canh_giac", "met"])
 
         calm = expressions.get_expression("binh_thuong", ["yen_tam"])
         self.assertEqual(calm["aura"], "warm_calm")

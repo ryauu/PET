@@ -82,6 +82,19 @@ def parse_rule(text: str) -> tuple[str, str, str | None, float | None] | None:
     return if_text, then_text, because_text, severity
 
 
+def rule_exists(conn: sqlite3.Connection, text: str) -> bool:
+    """Return True if rule (if_key, then_key) already exists in learned_rules."""
+    parsed = parse_rule(text)
+    if parsed is None:
+        return False
+    if_text, then_text, _, _ = parsed
+    if_key = text_norm.make_key(if_text)
+    then_key = text_norm.make_key(then_text)
+    if not if_key or not then_key:
+        return False
+    return queries.get_rule_by_keys(conn, if_key, then_key) is not None
+
+
 def teach_rule(conn: sqlite3.Connection, text: str) -> sqlite3.Row:
     """Parse and upsert a conditional rule into learned_rules."""
     parsed = parse_rule(text)

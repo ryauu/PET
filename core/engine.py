@@ -113,6 +113,7 @@ class Engine:
             local_tz=self.local_tz,
         )
         energy_level, tired = vitality.peek_study_energy(self.conn, now_wall)
+        pos_state = vitality.peek_positive_state(self.conn, now_wall)
         return {
             "stress": float(stress_state["level"]),
             "hurt": float(stress_state["hurt"]),
@@ -122,6 +123,10 @@ class Engine:
             "soothe_until_ts": float(stress_state["soothe_until_ts"]),
             "energy": energy_level,
             "tired": tired,
+            "vui": float(pos_state["vui"]),
+            "to_mo": float(pos_state["to_mo"]),
+            "hanh_dien": float(pos_state["hanh_dien"]),
+            "phan_khich": float(pos_state["phan_khich"]),
         }
 
     def get_emotion(self) -> tuple[str, list[str]]:
@@ -178,6 +183,14 @@ class Engine:
             except ValueError as exc:
                 return Reply(f"Không thể nhớ: {exc}")
             vitality.spend_study_energy(self.conn, self.wall_clock())
+            if result.get("is_new_concept") and result["b_key"] not in vitality.NEGATIVE_VALENCE_KEYS:
+                vitality.apply_positive_delta(
+                    self.conn,
+                    self.wall_clock(),
+                    vui=vitality.POSITIVE_VUI_TEACH_GAIN,
+                    to_mo=vitality.POSITIVE_TO_MO_NEW_CONCEPT_GAIN,
+                    phan_khich=vitality.POSITIVE_PHAN_KHICH_MILESTONE_GAIN,
+                )
             return Reply(f"Đã nhớ: {result['a_display']} là {result['b_display']}")
 
         if kind == "ask_know":
@@ -185,6 +198,11 @@ class Engine:
             items = concepts.ask_what_is(self.conn, target_a)
             if not items:
                 return Reply(f"Con chưa biết {target_a}, dạy con đi")
+            vitality.apply_positive_delta(
+                self.conn,
+                self.wall_clock(),
+                hanh_dien=vitality.POSITIVE_HANH_DIEN_KNOWLEDGE_GAIN,
+            )
             return Reply(_format_knowledge_chain(target_a, items, prefix="Dạ biết, "))
 
         if kind == "ask_meaning":
@@ -192,6 +210,11 @@ class Engine:
             items = concepts.ask_what_is(self.conn, target_a)
             if not items:
                 return Reply(f"Con chưa biết {target_a}, dạy con đi")
+            vitality.apply_positive_delta(
+                self.conn,
+                self.wall_clock(),
+                hanh_dien=vitality.POSITIVE_HANH_DIEN_KNOWLEDGE_GAIN,
+            )
             return Reply(_format_knowledge_chain(target_a, items))
 
         if kind == "ask_instances":
@@ -199,6 +222,11 @@ class Engine:
             items = concepts.ask_instances(self.conn, target_b)
             if not items:
                 return Reply(f"Con chưa biết thứ gì là {target_b}.")
+            vitality.apply_positive_delta(
+                self.conn,
+                self.wall_clock(),
+                hanh_dien=vitality.POSITIVE_HANH_DIEN_KNOWLEDGE_GAIN,
+            )
             formatted = ", ".join(name for name, _ in items)
             return Reply(f"Những thứ là {target_b}: {formatted} ạ.")
 
@@ -213,19 +241,35 @@ class Engine:
             if vitality.is_tired(self.conn, self.wall_clock()):
                 return Reply(vitality.TIRED_REPLY_TEXT)
             phrase_text = str(payload)
+            is_new_phrase = language.has_new_phrase_pair(self.conn, phrase_text)
             pairs = language.learn_sentence(self.conn, phrase_text, weight=1)
             if pairs:
                 vitality.spend_study_energy(self.conn, self.wall_clock())
+                if is_new_phrase:
+                    vitality.apply_positive_delta(
+                        self.conn,
+                        self.wall_clock(),
+                        vui=vitality.POSITIVE_VUI_TEACH_GAIN,
+                        phan_khich=vitality.POSITIVE_PHAN_KHICH_MILESTONE_GAIN,
+                    )
             return Reply(f"Đã học câu: {phrase_text}")
 
         if kind == "teach_rule":
             if vitality.is_tired(self.conn, self.wall_clock()):
                 return Reply(vitality.TIRED_REPLY_TEXT)
+            is_new_rule = not rules.rule_exists(self.conn, str(payload))
             try:
                 rule = rules.teach_rule(self.conn, str(payload))
             except ValueError as exc:
                 return Reply(f"Không thể học luật: {exc}")
             vitality.spend_study_energy(self.conn, self.wall_clock())
+            if is_new_rule:
+                vitality.apply_positive_delta(
+                    self.conn,
+                    self.wall_clock(),
+                    to_mo=vitality.POSITIVE_TO_MO_TEACH_RULE_GAIN,
+                    phan_khich=vitality.POSITIVE_PHAN_KHICH_MILESTONE_GAIN,
+                )
             sev = rules.severity_label(float(rule["severity"]))
             reason = f" vì {rule['because_text']}" if rule["because_text"] else ""
             return Reply(
@@ -274,6 +318,12 @@ class Engine:
             self.last_command_context = None
             if kind == "rule_keep":
                 updated = rules.record_keep(self.conn, rule_id, situation, cmd)
+                vitality.apply_positive_delta(
+                    self.conn,
+                    self.wall_clock(),
+                    hanh_dien=vitality.POSITIVE_HANH_DIEN_RULE_KEEP_GAIN,
+                    phan_khich=vitality.POSITIVE_PHAN_KHICH_MILESTONE_GAIN,
+                )
                 if not self.debug:
                     return Reply("Dạ, con nhớ giữ luật này ạ.")
                 strength = will.compute_strength(updated)
@@ -339,8 +389,15 @@ class Engine:
                 )
             stress_level = float(stress_state["level"])
             energy_level, tired = vitality.peek_study_energy(self.conn, now_wall)
+            pos_state = vitality.peek_positive_state(self.conn, now_wall)
             primary, _tags = emotion.compute_emotion(
-                {**stress_state, "stress": stress_level, "energy": energy_level, "tired": tired},
+                {
+                    **stress_state,
+                    **pos_state,
+                    "stress": stress_level,
+                    "energy": energy_level,
+                    "tired": tired,
+                },
                 now=now_wall,
             )
 
@@ -348,6 +405,16 @@ class Engine:
             if reply_text is not None:
                 self.last_turn_context = (used_pairs, self.clock(), reply_text, input_key)
                 return Reply(reply_text, kind="chat_reply")
+
+            if primary == "so_set":
+                fear_reply = emotion.pick_stress_reply(
+                    stress_level,
+                    self._emotion_turn_idx,
+                    primary="so_set",
+                )
+                self._emotion_turn_idx += 1
+                self.last_turn_context = ([], self.clock(), fear_reply, input_key)
+                return Reply(fear_reply, kind="chat_reply")
 
             if neg_strength > pos_strength:
                 emo_reply = emotion.pick_stress_reply(
@@ -370,16 +437,6 @@ class Engine:
                 return Reply(praise_reply, kind="chat_reply")
 
             now = self.clock()
-            if primary == "so_set":
-                fear_reply = emotion.pick_stress_reply(
-                    stress_level,
-                    self._emotion_turn_idx,
-                    primary="so_set",
-                )
-                self._emotion_turn_idx += 1
-                self.last_turn_context = ([], now, fear_reply, input_key)
-                return Reply(fear_reply, kind="chat_reply")
-
             if primary == "doi":
                 sulk_reply = emotion.pick_sulk_idle_reply(self._emotion_turn_idx)
                 self._emotion_turn_idx += 1
@@ -401,8 +458,14 @@ class Engine:
                 )
                 if unknown_word is not None:
                     self.asked_words[text_norm.normalize_text(unknown_word)] = now
+                    vitality.record_ask_word_curiosity(self.conn, now_wall)
                     cap = unknown_word[0].upper() + unknown_word[1:]
                     return Reply(f"{cap} là gì ạ?", kind="ask_word", data=unknown_word)
+
+            if primary in emotion.POSITIVE_EMOTIONS:
+                pos_reply = emotion.pick_positive_reply(primary, self._emotion_turn_idx)
+                self._emotion_turn_idx += 1
+                return Reply(pos_reply, kind="chat_unknown")
 
             return Reply(
                 "Con chưa biết trả lời câu này, dạy con bằng /sai <câu>",
@@ -422,10 +485,21 @@ class Engine:
                 right_text = str(payload)
                 if spoken_text is None and vitality.is_tired(self.conn, self.wall_clock()):
                     return Reply(vitality.TIRED_REPLY_TEXT)
+                is_new_link = (
+                    spoken_text is None
+                    and language.is_new_reply_link(self.conn, input_key, right_text)
+                )
                 self.last_turn_context = None
                 language.correct_for_input(self.conn, input_key, spoken_text, right_text)
                 if spoken_text is None:
                     vitality.spend_study_energy(self.conn, self.wall_clock())
+                    if is_new_link:
+                        vitality.apply_positive_delta(
+                            self.conn,
+                            self.wall_clock(),
+                            vui=vitality.POSITIVE_VUI_TEACH_GAIN,
+                            phan_khich=vitality.POSITIVE_PHAN_KHICH_MILESTONE_GAIN,
+                        )
                     return Reply("Dạ, con nhớ rồi.")
                 return Reply("Đã sửa! Con sẽ không nói câu kia nữa.")
 
@@ -433,6 +507,13 @@ class Engine:
             if spoken_text is None:
                 return Reply("Con không nhớ vừa nói gì.")
             language.reinforce_for_input(self.conn, input_key, spoken_text, used_pairs)
+            vitality.apply_positive_delta(
+                self.conn,
+                self.wall_clock(),
+                vui=vitality.POSITIVE_VUI_REINFORCE_GAIN,
+                hanh_dien=vitality.POSITIVE_HANH_DIEN_REINFORCE_GAIN,
+                phan_khich=vitality.POSITIVE_PHAN_KHICH_MILESTONE_GAIN,
+            )
             return Reply("Cảm ơn bạn! Con đã ghi nhớ câu này.")
 
         return Reply("Con chưa hiểu câu này.")

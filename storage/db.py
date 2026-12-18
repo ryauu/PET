@@ -274,5 +274,7 @@ def init_schema(
         vitality.ensure_initialized(conn, now_ts=now_ts, rng=rng)
         if resolved_version >= 7:
             vitality.ensure_stress_initialized(conn, now_ts=now_ts)
+        if resolved_version >= 10:
+            vitality.ensure_positive_initialized(conn, now_ts=now_ts)
 
     return resolved_version

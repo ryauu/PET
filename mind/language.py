@@ -150,6 +150,23 @@ def _context_key(tokens: list[str]) -> str:
     return " ".join(text_norm.make_key(tok) for tok in tokens)
 
 
+def has_new_phrase_pair(conn: sqlite3.Connection, text: str) -> bool:
+    """Return True if text introduces at least one unseen (context_key, next_token) pair."""
+    tokens = tokenize(text)
+    if not tokens:
+        return False
+    history: list[str] = [BOS]
+    for next_tok in [*tokens, EOS]:
+        max_ctx = min(3, len(history))
+        for ctx_len in range(1, max_ctx + 1):
+            ctx_key = _context_key(history[-ctx_len:])
+            if queries.get_phrase(conn, ctx_key, next_tok) is None:
+                return True
+        if next_tok != EOS:
+            history.append(next_tok)
+    return False
+
+
 def learn_sentence(
     conn: sqlite3.Connection,
     text: str,
@@ -543,3 +560,21 @@ def find_unknown_word(
                 return found
 
     return None
+
+
+def is_new_reply_link(conn: sqlite3.Connection, input_norm: str, right_text: str) -> bool:
+    """Return True if (input_norm, right_text) does not yet exist in reply_links."""
+    resolved_norm = text_norm.normalize_text(input_norm)
+    resolved_key = text_norm.make_key(resolved_norm)
+    right_clean = text_norm.clean_display(right_text)
+    if not resolved_norm or not right_clean:
+        return False
+    return (
+        queries.get_reply_link_score(
+            conn,
+            resolved_key,
+            right_clean,
+            input_norm=resolved_norm,
+        )
+        is None
+    )

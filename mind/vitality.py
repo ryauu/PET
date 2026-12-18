@@ -81,6 +81,33 @@ EMOTION_FEAR_EXCESS_HURT_THRESHOLD = 20.0
 EMOTION_SCAR_TAG_THRESHOLD = 20.0
 EMOTION_SAFE_STREAK_CALM = 3
 
+POSITIVE_MIN = 0.0
+POSITIVE_MAX = 100.0
+POSITIVE_ACTIVE_THRESHOLD = 20.0
+POSITIVE_EXCITED_THRESHOLD = 45.0
+
+POSITIVE_VUI_DECAY_PER_MIN = 1.5
+POSITIVE_TO_MO_DECAY_PER_MIN = 2.5
+POSITIVE_HANH_DIEN_DECAY_PER_MIN = 1.2
+POSITIVE_PHAN_KHICH_DECAY_PER_MIN = 4.0
+
+POSITIVE_VUI_PRAISE_GAIN = 35.0
+POSITIVE_VUI_REINFORCE_GAIN = 20.0
+POSITIVE_VUI_TEACH_GAIN = 12.0
+
+POSITIVE_TO_MO_ASK_WORD_GAIN = 25.0
+POSITIVE_TO_MO_NEW_CONCEPT_GAIN = 22.0
+POSITIVE_TO_MO_TEACH_RULE_GAIN = 15.0
+POSITIVE_TO_MO_ASK_GAP_SEC = 120.0
+
+POSITIVE_HANH_DIEN_RULE_KEEP_GAIN = 30.0
+POSITIVE_HANH_DIEN_REINFORCE_GAIN = 22.0
+POSITIVE_HANH_DIEN_KNOWLEDGE_GAIN = 20.0
+
+POSITIVE_PHAN_KHICH_PRAISE_GAIN = 22.0
+POSITIVE_PHAN_KHICH_MILESTONE_GAIN = 18.0
+POSITIVE_INSULT_DAMPING = 0.25
+
 STRESS_REPLIES: dict[str, tuple[str, ...]] = {
     "buon": (
         "Con hơi buồn khi nghe vậy...",
@@ -123,6 +150,29 @@ LOW_RATIO_PRAISE_REPLIES: tuple[str, ...] = (
     "Con cảm ơn, nhưng để con nguôi thêm chút nữa nha.",
     "Bạn khen vậy con cũng đỡ một chút, nhưng vẫn còn tủi.",
 )
+
+POSITIVE_REPLIES: dict[str, tuple[str, ...]] = {
+    "vui": (
+        "Hihi, con đang thấy vui lắm ạ! Câu này con chưa biết đáp, bạn dạy con nha.",
+        "Ở cạnh bạn con thấy vui quá chừng luôn! Con chưa biết trả lời câu này, bạn chỉ con với.",
+        "Hôm nay con vui lắm nè, mà câu này con chưa biết nói sao, bạn dạy con đi ạ!",
+    ),
+    "to_mo": (
+        "Ồ, con tò mò quá à! Câu này con chưa biết trả lời, bạn dạy con với nha.",
+        "Hửm, con muốn học thêm nhiều thứ nữa cơ! Bạn chỉ con cách đáp câu này đi ạ.",
+        "Nghe thú vị ghê mà con chưa biết nói sao, bạn dạy con trả lời câu này nha!",
+    ),
+    "hanh_dien": (
+        "Hihi, con đang thấy tự tin lắm ạ! Chỉ là câu này con chưa biết, bạn dạy con thêm nha.",
+        "Con thấy mình nhớ giỏi hơn trước rồi đó! Bạn dạy thêm cho con cách đáp câu này đi ạ.",
+        "Con đang hãnh diện lắm nè, nhưng câu này con chưa học tới, bạn chỉ con với nha!",
+    ),
+    "phan_khich": (
+        "Woa, con đang hào hứng quá trời luôn! Câu này con chưa biết, bạn dạy con ngay đi ạ!",
+        "Á, con thích học cùng bạn lắm luôn! Bạn chỉ con cách trả lời câu này nha!",
+        "Con đang phấn khích quá chừng nè, bạn dạy con thêm câu này nữa đi ạ!",
+    ),
+}
 
 
 def generate_traits(rng: random.Random | None = None) -> dict[str, float]:
@@ -653,6 +703,7 @@ def apply_insult_event(
         last_care_ts=last_care_ts,
         last_scar_day=last_scar_day,
     )
+    dampen_positive_on_insult(conn, now_val)
     return _state_dict(
         level,
         now_val,
@@ -746,6 +797,17 @@ def apply_praise_event(
         last_care_ts=last_care_ts,
         last_scar_day=last_scar_day,
     )
+    praise_factor = (praise_strength / PRAISE_BASE_STRENGTH) * ratio if PRAISE_BASE_STRENGTH > 0.0 else 0.0
+    apply_positive_delta(
+        conn,
+        now_val,
+        vui=POSITIVE_VUI_PRAISE_GAIN * praise_factor,
+        phan_khich=(
+            POSITIVE_PHAN_KHICH_PRAISE_GAIN * praise_factor
+            if ratio >= PRAISE_HIGH_RATIO_THRESHOLD
+            else 0.0
+        ),
+    )
     return _state_dict(
         level,
         now_val,
@@ -779,3 +841,169 @@ def apply_stress_event(
         res = apply_praise_event(conn, now_ts, positive_strength, local_tz=local_tz)
         return float(res["level"])
     return sync_stress(conn, now_ts, local_tz=local_tz)
+
+
+def ensure_positive_initialized(conn: sqlite3.Connection, now_ts: float | None = None) -> None:
+    """Seed pet_positive_emotions row (id=1) once if missing without overwriting existing levels."""
+    if queries.get_positive_emotions_row(conn) is None:
+        ts = time.time() if now_ts is None else float(now_ts)
+        queries.init_positive_emotions_if_missing(conn, updated_ts=ts)
+
+
+def _positive_dict(
+    vui: float,
+    to_mo: float,
+    hanh_dien: float,
+    phan_khich: float,
+    updated_ts: float,
+    last_ask_word_ts: float | None,
+) -> dict[str, object]:
+    return {
+        "vui": vui,
+        "to_mo": to_mo,
+        "hanh_dien": hanh_dien,
+        "phan_khich": phan_khich,
+        "updated_ts": updated_ts,
+        "last_ask_word_ts": last_ask_word_ts,
+    }
+
+
+def _clamp_pos(value: float) -> float:
+    return max(POSITIVE_MIN, min(POSITIVE_MAX, float(value)))
+
+
+def _project_positive_state(row: sqlite3.Row | None, now_ts: float) -> dict[str, object]:
+    """Compute time-decayed positive emotion levels in memory (zero DB writes)."""
+    now_val = float(now_ts)
+    if row is None:
+        return _positive_dict(0.0, 0.0, 0.0, 0.0, now_val, None)
+
+    vui = _clamp_pos(row["vui"])
+    to_mo = _clamp_pos(row["to_mo"])
+    hanh_dien = _clamp_pos(row["hanh_dien"])
+    phan_khich = _clamp_pos(row["phan_khich"])
+    updated_ts = float(row["updated_ts"])
+    raw_ask_ts = row["last_ask_word_ts"]
+    last_ask_word_ts = None if raw_ask_ts is None else float(raw_ask_ts)
+
+    elapsed = now_val - updated_ts
+    if elapsed < 0:
+        if last_ask_word_ts is not None and last_ask_word_ts > now_val:
+            last_ask_word_ts = now_val
+        return _positive_dict(vui, to_mo, hanh_dien, phan_khich, now_val, last_ask_word_ts)
+
+    if elapsed > 0:
+        dt_min = elapsed / 60.0
+        vui = _clamp_pos(vui - dt_min * POSITIVE_VUI_DECAY_PER_MIN)
+        to_mo = _clamp_pos(to_mo - dt_min * POSITIVE_TO_MO_DECAY_PER_MIN)
+        hanh_dien = _clamp_pos(hanh_dien - dt_min * POSITIVE_HANH_DIEN_DECAY_PER_MIN)
+        phan_khich = _clamp_pos(phan_khich - dt_min * POSITIVE_PHAN_KHICH_DECAY_PER_MIN)
+
+    return _positive_dict(vui, to_mo, hanh_dien, phan_khich, now_val, last_ask_word_ts)
+
+
+def peek_positive_state(conn: sqlite3.Connection, now_ts: float) -> dict[str, object]:
+    """Read-only projection of positive emotion levels with zero DB writes."""
+    row = queries.get_positive_emotions_row(conn)
+    return _project_positive_state(row, now_ts)
+
+
+def sync_positive_state(conn: sqlite3.Connection, now_ts: float) -> dict[str, object]:
+    """Synchronize positive emotion decay with wall clock and persist updated_ts."""
+    now_val = float(now_ts)
+    ensure_positive_initialized(conn, now_ts=now_val)
+    row = queries.get_positive_emotions_row(conn)
+    projected = _project_positive_state(row, now_val)
+    queries.update_positive_emotions(
+        conn,
+        vui=float(projected["vui"]),
+        to_mo=float(projected["to_mo"]),
+        hanh_dien=float(projected["hanh_dien"]),
+        phan_khich=float(projected["phan_khich"]),
+        updated_ts=now_val,
+        last_ask_word_ts=projected["last_ask_word_ts"],
+    )
+    return projected
+
+
+def apply_positive_delta(
+    conn: sqlite3.Connection,
+    now_ts: float,
+    vui: float = 0.0,
+    to_mo: float = 0.0,
+    hanh_dien: float = 0.0,
+    phan_khich: float = 0.0,
+    set_last_ask_word_ts: bool = False,
+) -> dict[str, object]:
+    """Sync decay first, add bounded positive deltas, persist, and return updated state."""
+    now_val = float(now_ts)
+    state = sync_positive_state(conn, now_val)
+    new_vui = _clamp_pos(float(state["vui"]) + float(vui))
+    new_to_mo = _clamp_pos(float(state["to_mo"]) + float(to_mo))
+    new_hanh_dien = _clamp_pos(float(state["hanh_dien"]) + float(hanh_dien))
+    new_phan_khich = _clamp_pos(float(state["phan_khich"]) + float(phan_khich))
+    last_ask = now_val if set_last_ask_word_ts else state["last_ask_word_ts"]
+
+    queries.update_positive_emotions(
+        conn,
+        vui=new_vui,
+        to_mo=new_to_mo,
+        hanh_dien=new_hanh_dien,
+        phan_khich=new_phan_khich,
+        updated_ts=now_val,
+        last_ask_word_ts=last_ask,
+    )
+    return _positive_dict(
+        new_vui,
+        new_to_mo,
+        new_hanh_dien,
+        new_phan_khich,
+        now_val,
+        last_ask,
+    )
+
+
+def record_ask_word_curiosity(
+    conn: sqlite3.Connection,
+    now_ts: float,
+) -> tuple[dict[str, object], bool]:
+    """Add curiosity gain on ask_word if global cooldown gap has elapsed (NULL = never asked)."""
+    now_val = float(now_ts)
+    state = sync_positive_state(conn, now_val)
+    last_ask = state["last_ask_word_ts"]
+    if last_ask is not None and (now_val - float(last_ask)) < POSITIVE_TO_MO_ASK_GAP_SEC:
+        return state, False
+    updated = apply_positive_delta(
+        conn,
+        now_val,
+        to_mo=POSITIVE_TO_MO_ASK_WORD_GAIN,
+        set_last_ask_word_ts=True,
+    )
+    return updated, True
+
+
+def dampen_positive_on_insult(conn: sqlite3.Connection, now_ts: float) -> dict[str, object]:
+    """Scale down all four positive emotions by POSITIVE_INSULT_DAMPING when insulted."""
+    now_val = float(now_ts)
+    state = sync_positive_state(conn, now_val)
+    new_vui = _clamp_pos(float(state["vui"]) * POSITIVE_INSULT_DAMPING)
+    new_to_mo = _clamp_pos(float(state["to_mo"]) * POSITIVE_INSULT_DAMPING)
+    new_hanh_dien = _clamp_pos(float(state["hanh_dien"]) * POSITIVE_INSULT_DAMPING)
+    new_phan_khich = _clamp_pos(float(state["phan_khich"]) * POSITIVE_INSULT_DAMPING)
+    queries.update_positive_emotions(
+        conn,
+        vui=new_vui,
+        to_mo=new_to_mo,
+        hanh_dien=new_hanh_dien,
+        phan_khich=new_phan_khich,
+        updated_ts=now_val,
+        last_ask_word_ts=state["last_ask_word_ts"],
+    )
+    return _positive_dict(
+        new_vui,
+        new_to_mo,
+        new_hanh_dien,
+        new_phan_khich,
+        now_val,
+        state["last_ask_word_ts"],
+    )

@@ -240,7 +240,6 @@ class TestSlice3b23(unittest.TestCase):
                 wall_clock=self.wall_clock,
             )
             self.assertEqual(new_ver, db.get_latest_schema_version())
-            self.assertEqual(new_ver, 9)
             self.assertEqual(len(list(v8_backup.glob("old_v8.db.bak-v8-*"))), 1)
 
             fk_violations = v8_conn.execute("PRAGMA foreign_key_check").fetchall()
@@ -306,9 +305,9 @@ class TestSlice3b23(unittest.TestCase):
         r_nfd = self.engine.handle(unicodedata.normalize("NFD", "chào bạn"))
         self.assertEqual(r_nfd.text, "dạ chào ạ")
 
-    def test_11_fresh_db_schema_version_is_9(self) -> None:
-        """Fresh DB initialized by init_schema has schema version literally equal to 9."""
-        self.assertEqual(db.get_schema_version(self.conn), 9)
+    def test_11_fresh_db_schema_version_is_latest(self) -> None:
+        """Fresh DB initialized by init_schema matches latest schema version."""
+        self.assertEqual(db.get_schema_version(self.conn), db.get_latest_schema_version())
 
 
 if __name__ == "__main__":

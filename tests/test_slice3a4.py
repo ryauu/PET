@@ -7,6 +7,7 @@ import unittest
 from pathlib import Path
 
 from core.engine import Engine
+from mind import vitality
 from storage import db
 
 
@@ -115,26 +116,28 @@ class TestSlice3a4(unittest.TestCase):
 
     def test_fuzzy_match_blocks_negation_mismatch(self) -> None:
         """5: Fuzzy matching rejects pairs differing in negation words (không, chưa, chẳng)."""
+        allowed_unknown = {
+            "Con chưa biết trả lời câu này, dạy con bằng /sai <câu>",
+            *(msg for msgs in vitality.POSITIVE_REPLIES.values() for msg in msgs),
+        }
+
         self.engine.handle("con không đói")
         self.engine.handle("/sai vậy con chơi tiếp nha")
-        self.assertEqual(
-            self.engine.handle("con đói").text,
-            "Con chưa biết trả lời câu này, dạy con bằng /sai <câu>",
-        )
+        r_mismatch_0 = self.engine.handle("con đói")
+        self.assertEqual(r_mismatch_0.kind, "chat_unknown")
+        self.assertIn(r_mismatch_0.text, allowed_unknown)
 
         self.engine.handle("con ăn cơm rồi")
         self.engine.handle("/sai giỏi quá")
-        self.assertEqual(
-            self.engine.handle("con chưa ăn cơm rồi").text,
-            "Con chưa biết trả lời câu này, dạy con bằng /sai <câu>",
-        )
+        r_mismatch_1 = self.engine.handle("con chưa ăn cơm rồi")
+        self.assertEqual(r_mismatch_1.kind, "chat_unknown")
+        self.assertIn(r_mismatch_1.text, allowed_unknown)
 
         self.engine.handle("con thích cá")
         self.engine.handle("/sai ngon lắm")
-        self.assertEqual(
-            self.engine.handle("con chẳng thích cá").text,
-            "Con chưa biết trả lời câu này, dạy con bằng /sai <câu>",
-        )
+        r_mismatch_2 = self.engine.handle("con chẳng thích cá")
+        self.assertEqual(r_mismatch_2.kind, "chat_unknown")
+        self.assertIn(r_mismatch_2.text, allowed_unknown)
 
         # Same negation still matches fuzzily
         self.engine.handle("hôm nay con không đói")

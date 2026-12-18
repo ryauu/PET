@@ -23,6 +23,11 @@ def teach(conn: sqlite3.Connection, a_text: str, b_text: str) -> dict[str, objec
     if a_norm == b_norm:
         raise ValueError("Không thể dạy khái niệm là chính nó.")
 
+    is_new_concept = (
+        queries.get_concept_id_by_norm_key(conn, a_norm) is None
+        or queries.get_concept_id_by_norm_key(conn, b_norm) is None
+    )
+
     src_id = queries.upsert_concept(conn, a_key, a_display, norm_key=a_norm)
     dst_id = queries.upsert_concept(conn, b_key, b_display, norm_key=b_norm)
     queries.upsert_link(conn, src_id, dst_id, relation="is_a")
@@ -42,6 +47,7 @@ def teach(conn: sqlite3.Connection, a_text: str, b_text: str) -> dict[str, objec
         "a_display": a_display,
         "b_display": b_display,
         "relation": "is_a",
+        "is_new_concept": is_new_concept,
     }
 
 

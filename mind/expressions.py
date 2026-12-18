@@ -47,6 +47,38 @@ EMOTION_EXPRESSIONS: dict[str, dict[str, str]] = {
         "brow": "neutral",
         "aura": "none",
     },
+    "phan_khich": {
+        "expression": "excited",
+        "eyes": "sparkle_wide",
+        "mouth": "big_grin",
+        "posture": "bouncy",
+        "brow": "raised_excited",
+        "aura": "none",
+    },
+    "hanh_dien": {
+        "expression": "proud",
+        "eyes": "confident_smile",
+        "mouth": "proud_smile",
+        "posture": "chest_up",
+        "brow": "confident",
+        "aura": "none",
+    },
+    "to_mo": {
+        "expression": "curious",
+        "eyes": "wide_tilt",
+        "mouth": "small_o",
+        "posture": "lean_forward",
+        "brow": "one_raised",
+        "aura": "none",
+    },
+    "vui": {
+        "expression": "happy",
+        "eyes": "happy_arc",
+        "mouth": "smile",
+        "posture": "upright_relaxed",
+        "brow": "relaxed",
+        "aura": "none",
+    },
 }
 
 EMOTION_TAG_OVERLAYS: dict[str, dict[str, str]] = {

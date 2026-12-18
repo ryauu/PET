@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 
 from core.engine import Engine
-from mind import language
+from mind import language, vitality
 from storage import db, queries
 
 
@@ -40,9 +40,14 @@ class TestSlice3a3(unittest.TestCase):
         self.assertEqual(sai_reply.text, "Dạ, con nhớ rồi.")
 
         self.assertEqual(self.engine.handle("chào con").text, "dạ chào ba")
-        self.assertEqual(
-            self.engine.handle("haha").text,
-            "Con chưa biết trả lời câu này, dạy con bằng /sai <câu>",
+        haha_reply = self.engine.handle("haha")
+        self.assertEqual(haha_reply.kind, "chat_unknown")
+        self.assertIn(
+            haha_reply.text,
+            {
+                "Con chưa biết trả lời câu này, dạy con bằng /sai <câu>",
+                *(msg for msgs in vitality.POSITIVE_REPLIES.values() for msg in msgs),
+            },
         )
 
     def test_input_key_normalizes_negations_and_trailing_fillers(self) -> None:
@@ -78,16 +83,18 @@ class TestSlice3a3(unittest.TestCase):
         # 5/6 = 0.833 >= 0.6
         self.assertEqual(self.engine.handle("hôm nay con có khỏe không").text, "dạ con khỏe")
 
+        allowed_unknown = {
+            "Con chưa biết trả lời câu này, dạy con bằng /sai <câu>",
+            *(msg for msgs in vitality.POSITIVE_REPLIES.values() for msg in msgs),
+        }
         # 1 word (< 2 words) -> fallback
-        self.assertEqual(
-            self.engine.handle("chào").text,
-            "Con chưa biết trả lời câu này, dạy con bằng /sai <câu>",
-        )
+        short_reply = self.engine.handle("chào")
+        self.assertEqual(short_reply.kind, "chat_unknown")
+        self.assertIn(short_reply.text, allowed_unknown)
         # Low overlap (2/5 = 0.4 < 0.6) -> fallback (uses already-known word 'khỏe')
-        self.assertEqual(
-            self.engine.handle("con khỏe").text,
-            "Con chưa biết trả lời câu này, dạy con bằng /sai <câu>",
-        )
+        low_reply = self.engine.handle("con khỏe")
+        self.assertEqual(low_reply.kind, "chat_unknown")
+        self.assertIn(low_reply.text, allowed_unknown)
 
     def test_know_questions_and_extended_ask_meaning_variants(self) -> None:
         """4: 'con biết A không/ko', 'A là gì vậy/thế', 'A là sao' never teach and answer properly."""
