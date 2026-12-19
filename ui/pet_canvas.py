@@ -111,16 +111,33 @@ def compute_bubble_position(
     bub_w: int,
     bub_h: int,
     work_area: tuple[int, int, int, int],
+    avoid_rect: tuple[int, int, int, int] | None = None,
 ) -> tuple[int, int]:
-    """Place bubble above pet by default, flipping below when near top of work area."""
+    """Place bubble above pet by default, flipping below near top and avoiding avoid_rect if given."""
     left, top, right, bottom = work_area
-    raw_x = int(pet_x) + (int(pet_w) - int(bub_w)) // 2
-    above_y = int(pet_y) - int(bub_h) - cfg.BUBBLE_GAP_PX
+    bw = int(bub_w)
+    bh = int(bub_h)
+    raw_x = int(pet_x) + (int(pet_w) - bw) // 2
+    above_y = int(pet_y) - bh - cfg.BUBBLE_GAP_PX
     if above_y >= top:
         raw_y = above_y
     else:
         raw_y = int(pet_y) + int(pet_h) + cfg.BUBBLE_GAP_PX
-    return clamp_position(raw_x, raw_y, bub_w, bub_h, (left, top, right, bottom))
+    bx, by = clamp_position(raw_x, raw_y, bw, bh, (left, top, right, bottom))
+
+    if avoid_rect is not None:
+        ax1, ay1, ax2, ay2 = (int(v) for v in avoid_rect)
+        overlaps = (bx < ax2) and ((bx + bw) > ax1) and (by < ay2) and ((by + bh) > ay1)
+        if overlaps:
+            above_avoid = ay1 - bh - cfg.BUBBLE_GAP_PX
+            if above_avoid >= top:
+                by = above_avoid
+            else:
+                below_avoid = ay2 + cfg.BUBBLE_GAP_PX
+                if below_avoid + bh <= bottom:
+                    by = below_avoid
+            bx, by = clamp_position(bx, by, bw, bh, (left, top, right, bottom))
+    return bx, by
 
 
 def compute_input_position(

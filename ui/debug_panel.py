@@ -80,7 +80,7 @@ class DebugPanel:
         self._closed = False
 
         self.win = tk.Toplevel(parent)
-        self.win.title("my_pet Debug")
+        self.win.title("Pebble Debug")
         self.win.geometry("460x470")
         self.win.protocol("WM_DELETE_WINDOW", self.close)
 

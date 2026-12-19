@@ -553,7 +553,8 @@ def place_backdrop_behind(pids: set[int]) -> None:
     time.sleep(0.08)
 
 
-def main() -> int:  # noqa: C901
+def main(argv: list[str] | None = None) -> int:  # noqa: C901
+    quick = "--quick" in (sys.argv[1:] if argv is None else argv)
     try:
         user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
     except Exception:
@@ -694,12 +695,35 @@ def main() -> int:  # noqa: C901
         b2 = find_bubble(proc.pid)
         got_reply_buttons = b2 is not None and b2["h"] >= 50
         if b2:
-            shot("03_nut_dung_sai.png", [find_pet(proc.pid)["rect"], b2["rect"]], {proc.pid})
+            shot("03_nut_dung_sai.png", [find_pet(proc.pid)["rect"], b2["rect"]] + ([find_input(proc.pid)["rect"]] if find_input(proc.pid) else []), {proc.pid})
             left_click(b2["rect"][0] + 30, b2["rect"][3] - 18)  # "Đúng"
             sleep(0.8)
             b3 = find_bubble(proc.pid)
             if b3:
-                shot("03b_sau_nut_dung.png", [find_pet(proc.pid)["rect"], b3["rect"]], {proc.pid})
+                shot("03b_sau_nut_dung.png", [find_pet(proc.pid)["rect"], b3["rect"]] + ([find_input(proc.pid)["rect"]] if find_input(proc.pid) else []), {proc.pid})
+
+        # 3d. Right after clicking "Đúng" (without clicking inside Entry!), type directly -> must go to main entry,
+        # NOT reply "Con không nhớ vừa nói gì.", AND bubble must sit above input_win with zero overlap.
+        type_unicode("mèo là gì?")
+        sleep(0.12)
+        press_vk(VK_RETURN)
+        sleep(0.8)
+        b3d = find_bubble(proc.pid)
+        inp3d = find_input(proc.pid)
+        pet3d = find_pet(proc.pid)
+        no_overlap_3d = bool(b3d and inp3d and b3d["rect"][3] <= inp3d["rect"][1] + 2)
+        if b3d and inp3d and pet3d:
+            shot("03d_khong_che_o_nhap.png", [pet3d["rect"], inp3d["rect"], b3d["rect"]], {proc.pid})
+        res["checks"]["3d"] = {
+            "status": "PASS" if (b3d is not None and inp3d is not None and no_overlap_3d and b3d["w"] < 160) else "FAIL",
+            "bubble_rect": b3d["rect"] if b3d else None,
+            "input_rect": inp3d["rect"] if inp3d else None,
+            "input_height": inp3d["h"] if inp3d else None,
+            "input_title": inp3d["title"] if inp3d else None,
+            "no_overlap": no_overlap_3d,
+            "note": "Kiểm bằng mắt 03d_khong_che_o_nhap.png: 'Mèo là động vật ạ.', không che ô nhập, tiêu đề 'Pebble'.",
+        }
+
         send_chat("mèo ơi")
         sleep(0.4)
         b4 = find_bubble(proc.pid)
@@ -731,62 +755,63 @@ def main() -> int:  # noqa: C901
         close_input()
 
         # 4. Drag high and release (3 tries)
-        drops: list[dict[str, Any]] = []
-        for k in range(3):
-            cx, cy = pet_center()
-            drag_mouse(cx, cy, sw // 2 + (k - 1) * 220, 150, steps=16)
-            ys: list[int] = []
-            for i in range(30):
-                sleep(0.06)
+        if not quick:
+            drops: list[dict[str, Any]] = []
+            for k in range(3):
+                cx, cy = pet_center()
+                drag_mouse(cx, cy, sw // 2 + (k - 1) * 220, 150, steps=16)
+                ys: list[int] = []
+                for i in range(30):
+                    sleep(0.06)
+                    pw = find_pet(proc.pid)
+                    if pw:
+                        ys.append(pw["rect"][1])
+                        if k == 0 and i in (5, 12, 22):
+                            shot(f"04_tha_roi_{i:02d}.png", [pw["rect"]], {proc.pid}, pad=40)
+                sleep(3.4)
                 pw = find_pet(proc.pid)
-                if pw:
-                    ys.append(pw["rect"][1])
-                    if k == 0 and i in (5, 12, 22):
-                        shot(f"04_tha_roi_{i:02d}.png", [pw["rect"]], {proc.pid}, pad=40)
-            sleep(3.4)
+                drops.append({"delta_px": (max(ys) - min(ys)) if ys else 0, "end_bottom": pw["rect"][3] if pw else None})
+            if find_pet(proc.pid):
+                shot("04_tha_roi.png", [find_pet(proc.pid)["rect"]], {proc.pid}, pad=40)
+            res["checks"]["4"] = {
+                "status": "PASS" if all(d["delta_px"] >= 120 and d["end_bottom"] and abs(d["end_bottom"] - wa[3]) <= 4 for d in drops) else "FAIL",
+                "drops": drops,
+                "note": "Chỉ thao tác người dùng; biểu cảm té lấy theo cảm xúc lúc đó (không ép bằng debug).",
+            }
+
+            # 5. Left / right edges
+            cx, cy = pet_center()
+            drag_mouse(cx, cy, 40, 300, steps=16)
+            sleep(3.8)
+            pl = find_pet(proc.pid)
+            cx, cy = pet_center()
+            drag_mouse(cx, cy, sw - 40, 300, steps=20)
+            sleep(3.8)
+            pr_ = find_pet(proc.pid)
+            ok5 = bool(pl and pr_ and pl["rect"][0] >= wa[0] - 2 and pr_["rect"][2] <= wa[2] + 2 and abs(pl["rect"][3] - wa[3]) <= 4 and abs(pr_["rect"][3] - wa[3]) <= 4)
+            res["checks"]["5"] = {"status": "PASS" if ok5 else "FAIL", "left": pl["rect"] if pl else None, "right": pr_["rect"] if pr_ else None}
+
+            # 6. Chat popup during fall
+            cx, cy = pet_center()
+            drag_mouse(cx, cy, sw // 2, 120, steps=14)
+            sleep(0.12)
             pw = find_pet(proc.pid)
-            drops.append({"delta_px": (max(ys) - min(ys)) if ys else 0, "end_bottom": pw["rect"][3] if pw else None})
-        if find_pet(proc.pid):
-            shot("04_tha_roi.png", [find_pet(proc.pid)["rect"]], {proc.pid}, pad=40)
-        res["checks"]["4"] = {
-            "status": "PASS" if all(d["delta_px"] >= 120 and d["end_bottom"] and abs(d["end_bottom"] - wa[3]) <= 4 for d in drops) else "FAIL",
-            "drops": drops,
-            "note": "Chỉ thao tác người dùng; biểu cảm té lấy theo cảm xúc lúc đó (không ép bằng debug).",
-        }
-
-        # 5. Left / right edges
-        cx, cy = pet_center()
-        drag_mouse(cx, cy, 40, 300, steps=16)
-        sleep(3.8)
-        pl = find_pet(proc.pid)
-        cx, cy = pet_center()
-        drag_mouse(cx, cy, sw - 40, 300, steps=20)
-        sleep(3.8)
-        pr_ = find_pet(proc.pid)
-        ok5 = bool(pl and pr_ and pl["rect"][0] >= wa[0] - 2 and pr_["rect"][2] <= wa[2] + 2 and abs(pl["rect"][3] - wa[3]) <= 4 and abs(pr_["rect"][3] - wa[3]) <= 4)
-        res["checks"]["5"] = {"status": "PASS" if ok5 else "FAIL", "left": pl["rect"] if pl else None, "right": pr_["rect"] if pr_ else None}
-
-        # 6. Chat popup during fall
-        cx, cy = pet_center()
-        drag_mouse(cx, cy, sw // 2, 120, steps=14)
-        sleep(0.12)
-        pw = find_pet(proc.pid)
-        follow = None
-        if pw:
-            pr2 = pw["rect"]
-            left_click((pr2[0] + pr2[2]) // 2, (pr2[1] + pr2[3]) // 2)
-            i1 = find_input(proc.pid)
-            sleep(1.5)
-            i2 = find_input(proc.pid)
-            p2 = find_pet(proc.pid)
-            follow = {"input_before": i1["rect"] if i1 else None, "input_after": i2["rect"] if i2 else None, "pet_after": p2["rect"] if p2 else None}
-        res["checks"]["6"] = {
-            "status": "cần người thử tay",
-            "detail": "Bấm trúng pet giữa lúc rơi (<1 s) bằng SendInput không ổn định; ghi lại số liệu tham khảo.",
-            "observed": follow,
-        }
-        sleep(3.0)
-        close_input()
+            follow = None
+            if pw:
+                pr2 = pw["rect"]
+                left_click((pr2[0] + pr2[2]) // 2, (pr2[1] + pr2[3]) // 2)
+                i1 = find_input(proc.pid)
+                sleep(1.5)
+                i2 = find_input(proc.pid)
+                p2 = find_pet(proc.pid)
+                follow = {"input_before": i1["rect"] if i1 else None, "input_after": i2["rect"] if i2 else None, "pet_after": p2["rect"] if p2 else None}
+            res["checks"]["6"] = {
+                "status": "cần người thử tay",
+                "detail": "Bấm trúng pet giữa lúc rơi (<1 s) bằng SendInput không ổn định; ghi lại số liệu tham khảo.",
+                "observed": follow,
+            }
+            sleep(3.0)
+            close_input()
 
         # 10. Right-click menu (user mode)
         cx, cy = pet_center()
@@ -801,56 +826,57 @@ def main() -> int:  # noqa: C901
             "note": "Kiểm bằng mắt 05_menu_chuot_phai.png: có 'Pebble v0.5.0', không có 'Bảng debug'.",
         }
 
-        # 11. Hide pet + restore dot
-        cx, cy = pet_center()
-        right_click(cx, cy)
-        dot = None
-        restored = None
-        if wait_for(lambda: find_menu(proc.pid), timeout=3.0):
-            for _ in range(8):
-                press_vk(VK_DOWN)
-            press_vk(VK_RETURN)
-            sleep(0.5)
-            hidden_ok = find_pet(proc.pid) is None
-            dot = wait_for(lambda: find_dot(proc.pid), timeout=3.0)
-            if dot:
-                dr = dot["rect"]
-                shot("07_an_pet_cham_tron.png", [dr, (dr[0], dr[1], dr[2], wa[3] + 20)], {proc.pid}, pad=60)
-                left_click((dr[0] + dr[2]) // 2, (dr[1] + dr[3]) // 2)
-                restored = wait_for(lambda: find_pet(proc.pid), timeout=3.0)
-        else:
-            hidden_ok = False
-        res["checks"]["11"] = {
-            "status": "PASS" if (hidden_ok and dot and restored) else "FAIL",
-            "pet_hidden": hidden_ok,
-            "dot_rect": dot["rect"] if dot else None,
-            "dot_bottom_right": bool(dot and dot["rect"][0] > (wa[0] + wa[2]) // 2 and dot["rect"][1] > (wa[1] + wa[3]) // 2),
-            "restored": restored is not None,
-        }
+        if not quick:
+            # 11. Hide pet + restore dot
+            cx, cy = pet_center()
+            right_click(cx, cy)
+            dot = None
+            restored = None
+            if wait_for(lambda: find_menu(proc.pid), timeout=3.0):
+                for _ in range(8):
+                    press_vk(VK_DOWN)
+                press_vk(VK_RETURN)
+                sleep(0.5)
+                hidden_ok = find_pet(proc.pid) is None
+                dot = wait_for(lambda: find_dot(proc.pid), timeout=3.0)
+                if dot:
+                    dr = dot["rect"]
+                    shot("07_an_pet_cham_tron.png", [dr, (dr[0], dr[1], dr[2], wa[3] + 20)], {proc.pid}, pad=60)
+                    left_click((dr[0] + dr[2]) // 2, (dr[1] + dr[3]) // 2)
+                    restored = wait_for(lambda: find_pet(proc.pid), timeout=3.0)
+            else:
+                hidden_ok = False
+            res["checks"]["11"] = {
+                "status": "PASS" if (hidden_ok and dot and restored) else "FAIL",
+                "pet_hidden": hidden_ok,
+                "dot_rect": dot["rect"] if dot else None,
+                "dot_bottom_right": bool(dot and dot["rect"][0] > (wa[0] + wa[2]) // 2 and dot["rect"][1] > (wa[1] + wa[3]) // 2),
+                "restored": restored is not None,
+            }
 
-        # 9. Second instance
-        proc2 = spawn(exe, env)
-        dlg = wait_for(lambda: find_dialog(proc2.pid), timeout=15.0)
-        if dlg:
-            shot("06_hop_thoai_lan_hai.png", [dlg["rect"]], {proc2.pid}, pad=0)
-            dr = dlg["rect"]
-            left_click(dr[0] + 80, dr[1] + 14)
-            press_vk(VK_RETURN)
-        exited2 = wait_exit(proc2, timeout=6.0)
-        pets_alive = 1 if find_pet(proc.pid) else 0
-        res["checks"]["9"] = {
-            "status": "PASS" if (dlg and exited2 and pets_alive == 1) else "FAIL",
-            "dialog_title": dlg["title"] if dlg else None,
-            "second_exited": exited2,
-            "pets_alive": pets_alive,
-        }
+            # 9. Second instance
+            proc2 = spawn(exe, env)
+            dlg = wait_for(lambda: find_dialog(proc2.pid), timeout=15.0)
+            if dlg:
+                shot("06_hop_thoai_lan_hai.png", [dlg["rect"]], {proc2.pid}, pad=0)
+                dr = dlg["rect"]
+                left_click(dr[0] + 80, dr[1] + 14)
+                press_vk(VK_RETURN)
+            exited2 = wait_exit(proc2, timeout=6.0)
+            pets_alive = 1 if find_pet(proc.pid) else 0
+            res["checks"]["9"] = {
+                "status": "PASS" if (dlg and exited2 and pets_alive == 1) else "FAIL",
+                "dialog_title": dlg["title"] if dlg else None,
+                "second_exited": exited2,
+                "pets_alive": pets_alive,
+            }
 
         # 7. "sao lưu" then "thoát"
         send_chat("sao lưu")
         sleep(0.5)
         bub = find_bubble(proc.pid)
         if bub:
-            shot("08_sao_luu.png", [find_pet(proc.pid)["rect"], bub["rect"]], {proc.pid})
+            shot("08_sao_luu.png", [find_pet(proc.pid)["rect"], bub["rect"]] + ([find_input(proc.pid)["rect"]] if find_input(proc.pid) else []), {proc.pid})
         baks = sorted(p.name for p in (data_dir / "backups").glob("*.bak-*")) if (data_dir / "backups").exists() else []
         res["ram_after_use_mb"] = get_ram_mb(proc.pid)
         send_chat("thoát")
@@ -870,45 +896,46 @@ def main() -> int:  # noqa: C901
             sleep(0.3)
             bub = find_bubble(proc.pid)
             if bub:
-                shot("09_mo_lai_van_nho.png", [find_pet(proc.pid)["rect"], bub["rect"]], {proc.pid})
+                shot("09_mo_lai_van_nho.png", [find_pet(proc.pid)["rect"], bub["rect"]] + ([find_input(proc.pid)["rect"]] if find_input(proc.pid) else []), {proc.pid})
             send_chat("thoát")
         wait_exit(proc, timeout=8.0)
         res["checks"]["8"] = {"status": "PASS" if (pet and remembered and bub) else "FAIL", "remembered_in_db": remembered}
 
-        # 12. Delete mind.db while closed, relaunch
-        for suffix in ("", "-wal", "-shm"):
-            p = Path(str(db_file) + suffix)
-            if p.exists():
-                p.unlink()
-        proc = spawn(exe, env)
-        pet = wait_for(lambda: find_pet(proc.pid), timeout=20.0)
-        recreated = db_file.exists()
-        if pet:
-            sleep(0.6)
-            send_chat("thoát")
-        ex12 = wait_exit(proc, timeout=8.0)
-        res["checks"]["12"] = {"status": "PASS" if (pet and recreated and ex12) else "FAIL", "db_recreated": recreated}
+        if not quick:
+            # 12. Delete mind.db while closed, relaunch
+            for suffix in ("", "-wal", "-shm"):
+                p = Path(str(db_file) + suffix)
+                if p.exists():
+                    p.unlink()
+            proc = spawn(exe, env)
+            pet = wait_for(lambda: find_pet(proc.pid), timeout=20.0)
+            recreated = db_file.exists()
+            if pet:
+                sleep(0.6)
+                send_chat("thoát")
+            ex12 = wait_exit(proc, timeout=8.0)
+            res["checks"]["12"] = {"status": "PASS" if (pet and recreated and ex12) else "FAIL", "db_recreated": recreated}
 
-        # 13. Uninstall simulation on a copy of the install folder
-        inst = DEFAULT_WORK_ROOT / "install_copy" / "Pebble"
-        shutil.copytree(exe.parent, inst)
-        proc = spawn(inst / "Pebble.exe", env)
-        pet = wait_for(lambda: find_pet(proc.pid), timeout=20.0)
-        if pet:
-            sleep(0.6)
-            send_chat("thoát")
-        ex13 = wait_exit(proc, timeout=8.0)
-        sleep(0.5)
-        shutil.rmtree(inst.parent, ignore_errors=True)
-        shutil.rmtree(data_dir, ignore_errors=True)
-        alive = [p.pid for p in _SPAWNED if p.poll() is None and p.args and str(p.args[0]).lower().endswith("pebble.exe")]
-        res["checks"]["13"] = {
-            "status": "PASS" if (ex13 and not inst.exists() and not data_dir.exists() and not alive) else "FAIL",
-            "install_removed": not inst.exists(),
-            "appdata_pebble_removed": not data_dir.exists(),
-            "pebble_processes_alive": alive,
-        }
-        res["checks"]["F11"] = {"status": "cần người thử tay", "detail": "F11 trong trình duyệt/game thật khi pet đứng trên taskbar."}
+            # 13. Uninstall simulation on a copy of the install folder
+            inst = DEFAULT_WORK_ROOT / "install_copy" / "Pebble"
+            shutil.copytree(exe.parent, inst)
+            proc = spawn(inst / "Pebble.exe", env)
+            pet = wait_for(lambda: find_pet(proc.pid), timeout=20.0)
+            if pet:
+                sleep(0.6)
+                send_chat("thoát")
+            ex13 = wait_exit(proc, timeout=8.0)
+            sleep(0.5)
+            shutil.rmtree(inst.parent, ignore_errors=True)
+            shutil.rmtree(data_dir, ignore_errors=True)
+            alive = [p.pid for p in _SPAWNED if p.poll() is None and p.args and str(p.args[0]).lower().endswith("pebble.exe")]
+            res["checks"]["13"] = {
+                "status": "PASS" if (ex13 and not inst.exists() and not data_dir.exists() and not alive) else "FAIL",
+                "install_removed": not inst.exists(),
+                "appdata_pebble_removed": not data_dir.exists(),
+                "pebble_processes_alive": alive,
+            }
+            res["checks"]["F11"] = {"status": "cần người thử tay", "detail": "F11 trong trình duyệt/game thật khi pet đứng trên taskbar."}
         return 0
     except E2EAborted as exc:
         res["aborted"] = True

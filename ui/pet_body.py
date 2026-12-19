@@ -348,7 +348,35 @@ class PetBodyWindow:
             return tracker.confirmed_work_area
         return self._raw_work_area()
 
+    def _get_input_outer_rect(self) -> tuple[int, int, int, int] | None:
+        """Return outer screen bounds (including frame/titlebar) of input_win if mapped."""
+        input_win = getattr(self, "input_win", None)
+        if input_win is None:
+            return None
+        try:
+            if not input_win.winfo_ismapped():
+                return None
+            input_win.update_idletasks()
+            ix = int(input_win.winfo_x())
+            iy = int(input_win.winfo_y())
+            iw = max(cfg.INPUT_POPUP_WIDTH, int(input_win.winfo_width()))
+            ih = max(cfg.INPUT_POPUP_HEIGHT, int(input_win.winfo_height()))
+            rx = int(input_win.winfo_rootx())
+            ry = int(input_win.winfo_rooty())
+            border_x = max(0, rx - ix) if rx >= ix else 0
+            top = min(iy, ry)
+            right = (rx + iw + border_x) if rx >= ix else (ix + iw)
+            bottom = (ry + ih + border_x) if ry >= iy else (iy + ih)
+            return (min(ix, rx), top, right, bottom)
+        except Exception:
+            return None
+
     def _reposition_popups(self) -> None:
+        try:
+            if self.input_win.winfo_ismapped():
+                self._position_input_popup()
+        except Exception:
+            pass
         try:
             if self.bubble_win.winfo_ismapped():
                 bw = max(120, self.bubble_win.winfo_width())
@@ -361,13 +389,9 @@ class PetBodyWindow:
                     bw,
                     bh,
                     self._work_area(),
+                    avoid_rect=self._get_input_outer_rect(),
                 )
                 self.bubble_win.geometry(f"+{bx}+{by}")
-        except Exception:
-            pass
-        try:
-            if self.input_win.winfo_ismapped():
-                self._position_input_popup()
         except Exception:
             pass
 
@@ -535,6 +559,7 @@ class PetBodyWindow:
             bw,
             bh,
             self._work_area(),
+            avoid_rect=self._get_input_outer_rect(),
         )
         self.bubble_win.geometry(f"+{bx}+{by}")
         self.bubble_win.deiconify()
@@ -548,6 +573,26 @@ class PetBodyWindow:
         self._teach_word = None
         self.teach_entry.delete(0, tk.END)
         self.teach_frame.pack_forget()
+        input_win = getattr(self, "input_win", None)
+        is_mapped = False
+        if input_win is not None:
+            try:
+                is_mapped = bool(input_win.winfo_ismapped())
+            except Exception:
+                is_mapped = False
+        if is_mapped:
+            try:
+                self._position_input_popup()
+                self._reposition_popups()
+            except Exception:
+                pass
+            try:
+                input_win.focus_force()
+            except Exception:
+                pass
+            entry = getattr(self, "entry", None)
+            if entry is not None:
+                entry.focus_set()
 
     def _cancel_teach_box(self) -> None:
         self._hide_teach_box()
@@ -589,6 +634,11 @@ class PetBodyWindow:
         self._position_input_popup()
         self.input_win.deiconify()
         self.input_win.lift()
+        try:
+            if self.bubble_win.winfo_ismapped():
+                self._reposition_popups()
+        except Exception:
+            pass
         self.input_win.focus_force()
         if self.teach_frame.winfo_ismapped():
             self.teach_entry.focus_set()
@@ -596,8 +646,9 @@ class PetBodyWindow:
             self.entry.focus_set()
 
     def _hide_input_popup(self) -> None:
-        self._hide_teach_box()
         self.input_win.withdraw()
+        self._hide_teach_box()
+        self._reposition_popups()
 
     def _toggle_input_popup(self) -> None:
         if self.input_win.winfo_ismapped():

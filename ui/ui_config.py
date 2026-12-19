@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-PET_WINDOW_TITLE = "my_pet"
+PET_WINDOW_TITLE = "Pebble"
 
 # Transparent background key for Windows -transparentcolor (never used in drawing!)
 TRANSPARENT_KEY = "#ff00fe"
