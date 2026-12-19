@@ -1,6 +1,6 @@
 # Bảng hằng số cấu hình ProjectPet (`my_pet`)
 
-Tài liệu liệt kê toàn bộ các hằng số điều chỉnh và tham số mặc định có trong code tại thời điểm `slice-4c.1.1` (gồm các hằng số lõi `mind/vitality.py`, hằng số `WALK_*` tại `slice-4a.5`, `CHARACTER_*` tại `slice-4d.1`, `CLIMB_*` tại `slice-4c.1`/`slice-4c.1.1` trong `ui/ui_config.py`, `254/254` test).
+Tài liệu liệt kê toàn bộ các hằng số điều chỉnh và tham số mặc định có trong code tại thời điểm `slice-4c.1.1.1` (gồm các hằng số lõi `mind/vitality.py`, hằng số `WALK_*` tại `slice-4a.5`, `CHARACTER_*` tại `slice-4d.1`, `CLIMB_*` tại `slice-4c.1`/`slice-4c.1.1`/`slice-4c.1.1.1` trong `ui/ui_config.py`, `260/260` test).
 
 ## 1. Chỉ số bẩm sinh, năng lượng học, cảm xúc và stress (`mind/vitality.py`)
 
@@ -204,3 +204,4 @@ Tài liệu liệt kê toàn bộ các hằng số điều chỉnh và tham số
 | `CLIMB_RECOVER_DURATION_SEC` / `SIT_DURATION_SEC` | `1.4` / `2.0` | Thời lượng phản ứng sau té (`laugh_bounce`/`look_up`/`brush_off` vs `sit_quiet`) |
 | `CLIMB_SLIP_TILT_DEG` | `18.0` | Biên độ chao đảo thân khi rơi vì trượt (`±18°`, bước `2°`) |
 | `COLOR_DUST_FILL` / `OUTLINE` / `COLOR_MOTION_LINE` | `"#b5b5b5"` / `"#6b6b6b"` / `"#444444"` | Màu cụm bụi hạ cánh và vạch chuyển động khi trượt |
+| `CLIMB_DEBUG_SLIP_AFTER_SEC` / `CLIMB_DEBUG_SLIP_HEIGHT_PAD_PX` | `0.85` / `120` | Thời gian leo trước khi tự trượt của nút `"Thử té"` (giây) và phần đệm độ cao trên `CLIMB_FALL_MIN_HEIGHT_PX` (px) |

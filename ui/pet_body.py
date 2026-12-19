@@ -554,6 +554,7 @@ class PetBodyWindow:
         if self._hidden or self._closed:
             return
         self._hidden = True
+        self.climb.cancel_for_drag()
         self._hide_bubble()
         self._hide_input_popup()
         self.root.withdraw()
@@ -622,7 +623,11 @@ class PetBodyWindow:
         except Exception:
             pass
         if not allowed:
-            if self.climb.state.mode in ("climb_up", "climb_down"):
+            self.climb.state.debug_forced = False
+            self.climb.state.debug_slip_after_sec = 0.0
+            if self.preview.is_active and self.climb.state.mode != "idle":
+                self.climb.cancel_for_drag()
+            elif self.climb.state.mode in ("climb_up", "climb_down"):
                 self.climb.start_fall(reason="blocked")
             elif self.climb.state.mode in ("land", "recover"):
                 self.climb.cancel_for_drag()
@@ -637,13 +642,21 @@ class PetBodyWindow:
         if not playful and self.climb.state.mode in ("land", "recover"):
             self.climb.cancel_for_drag()
 
-    def trigger_debug_slip(self) -> None:
-        """Force a visual slip fall right away for hands-on testing (zero DB/emotion side effects)."""
-        if self._closed or self._hidden or not self._allow_window_climb:
-            return
+    def trigger_debug_slip(self) -> str | None:
+        """Force a climb-then-slip sequence right away (bypasses preview & cooldown; respects allow & blocks)."""
+        if self._closed:
+            return "Cửa sổ đã đóng."
+        if self._hidden:
+            return "Pet đang ẩn."
+        if not self._allow_window_climb:
+            return "Đã tắt Cho phép leo/treo cửa sổ."
+        active_state = self.preview.resolve(self._current_state)
+        reason = climb_motion.describe_climb_block_reason(active_state)
+        if reason is not None:
+            return reason
         self._is_moving = False
         self._tilt_offset = 0.0
-        nx, ny = self.climb.trigger_debug_slip(
+        nx, ny = self.climb.start_debug_climb_then_slip(
             self._pet_x,
             self._pet_y,
             self._canvas_size,
@@ -652,13 +665,20 @@ class PetBodyWindow:
         self._pet_x, self._pet_y = nx, ny
         self.root.geometry(f"+{nx}+{ny}")
         self.render(self._current_state)
+        return None
 
-    def trigger_debug_climb(self) -> None:
-        """Force a screen-edge climb right away for hands-on testing (when allowed and not blocked)."""
-        if self._closed or self._hidden or not self._allow_window_climb:
-            return
-        if climb_motion.is_climb_blocked(self._current_state):
-            return
+    def trigger_debug_climb(self) -> str | None:
+        """Force a screen-edge climb right away (bypasses preview & cooldown; respects allow & blocks)."""
+        if self._closed:
+            return "Cửa sổ đã đóng."
+        if self._hidden:
+            return "Pet đang ẩn."
+        if not self._allow_window_climb:
+            return "Đã tắt Cho phép leo/treo cửa sổ."
+        active_state = self.preview.resolve(self._current_state)
+        reason = climb_motion.describe_climb_block_reason(active_state)
+        if reason is not None:
+            return reason
         self._is_moving = False
         self._tilt_offset = 0.0
         nx, ny = self.climb.start_climb(
@@ -666,10 +686,12 @@ class PetBodyWindow:
             self._pet_y,
             self._canvas_size,
             self._work_area(),
+            debug_forced=True,
         )
         self._pet_x, self._pet_y = nx, ny
         self.root.geometry(f"+{nx}+{ny}")
         self.render(self._current_state)
+        return None
 
     def _open_debug_panel(self) -> None:
         if not self.engine.debug or self._closed:
@@ -751,20 +773,55 @@ class PetBodyWindow:
 
         if not self._hidden and self._drag_origin is None:
             if self.preview.is_active:
-                self.climb.cancel_for_drag()
                 shown = self.preview.resolve(self._current_state)
                 blink = (self._phase % cfg.BLINK_EVERY_TICKS) == 0
-                self.painter.draw(
-                    self.canvas,
-                    shown,
-                    phase=self._phase,
-                    facing=self._facing,
-                    blink=blink,
-                    tilt_offset=0.0,
-                    is_moving=False,
-                    climb_mode="idle",
-                    wall_side=self.climb.state.wall_side,
-                )
+                if self.climb.state.debug_forced and self.climb.state.mode != "idle":
+                    wa = self._work_area()
+                    nx, ny = self.climb.step(
+                        dt_sec,
+                        pet_x=self._pet_x,
+                        pet_y=self._pet_y,
+                        canvas_size=self._canvas_size,
+                        work_area=wa,
+                        state=shown,
+                        allow_climb=self._allow_window_climb,
+                        playful_climb=self._playful_climb,
+                        is_walking=False,
+                        preview_active=True,
+                        input_open=bool(self.input_win.winfo_ismapped()),
+                        hidden=self._hidden,
+                        dragging=False,
+                    )
+                    if (nx, ny) != (self._pet_x, self._pet_y):
+                        self._pet_x, self._pet_y = nx, ny
+                        self.root.geometry(f"+{nx}+{ny}")
+                    self.painter.draw(
+                        self.canvas,
+                        shown,
+                        phase=self._phase,
+                        facing=self._facing,
+                        blink=blink,
+                        tilt_offset=0.0,
+                        is_moving=False,
+                        climb_mode=self.climb.state.mode,
+                        wall_side=self.climb.state.wall_side,
+                        climb_effect=self.climb.current_effect(),
+                        climb_progress=self.climb.current_progress(),
+                    )
+                else:
+                    if self.climb.state.mode != "idle":
+                        self.climb.cancel_for_drag()
+                    self.painter.draw(
+                        self.canvas,
+                        shown,
+                        phase=self._phase,
+                        facing=self._facing,
+                        blink=blink,
+                        tilt_offset=0.0,
+                        is_moving=False,
+                        climb_mode="idle",
+                        wall_side=self.climb.state.wall_side,
+                    )
                 if self.debug_panel is not None and (self._phase % 5 == 0):
                     self.debug_panel.refresh()
             else:
@@ -884,6 +941,7 @@ class PetBodyWindow:
         if self._closed:
             return
         self._closed = True
+        self.climb.cancel_for_drag()
         if self._anim_timer_id is not None:
             try:
                 self.root.after_cancel(self._anim_timer_id)

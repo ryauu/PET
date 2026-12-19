@@ -26,6 +26,15 @@ def is_climb_blocked(state: BodyState) -> bool:
     )
 
 
+def describe_climb_block_reason(state: BodyState) -> str | None:
+    """Return a concise Vietnamese reason string when climbing is blocked, else None."""
+    if not is_climb_blocked(state):
+        return None
+    if "met" in state.tags:
+        return "Bị chặn khi pet đang mệt (met)."
+    return f"Bị chặn khi pet đang ở trạng thái tiêu cực ({state.primary})."
+
+
 def compute_climb_pose(mode: str, wall_side: str) -> tuple[float, int]:
     """Return (rotation_deg, facing) so feet hug wall and head points up (climb_up) or down (climb_down)."""
     side = "right" if wall_side == "right" else "left"
@@ -147,6 +156,8 @@ class ClimbState:
     active_elapsed_sec: float = 0.0
     active_limit_sec: float = 0.0
     idle_cooldown_left_sec: float = cfg.CLIMB_COOLDOWN_BASE_SEC
+    debug_forced: bool = False
+    debug_slip_after_sec: float = 0.0
 
 
 class ClimbController:
@@ -199,6 +210,7 @@ class ClimbController:
         work_area: tuple[int, int, int, int],
         *,
         wall_side: str | None = None,
+        debug_forced: bool = False,
     ) -> tuple[int, int]:
         _wa_l, wa_t, _wa_r, wa_b = work_area
         side = wall_side if wall_side in ("left", "right") else self._nearest_wall(pet_x, canvas_size, work_area)
@@ -211,9 +223,45 @@ class ClimbController:
         self.state.sub_duration_sec = 0.0
         self.state.active_elapsed_sec = 0.0
         self.state.active_limit_sec = self._next_duration()
+        self.state.debug_forced = bool(debug_forced)
+        self.state.debug_slip_after_sec = 0.0
         floor_y = max(wa_t, wa_b - canvas_size)
         ny = min(max(pet_y, wa_t), floor_y)
         return (self._edge_x(side, canvas_size, work_area), ny)
+
+    def start_debug_climb_then_slip(
+        self,
+        pet_x: int,
+        pet_y: int,
+        canvas_size: int,
+        work_area: tuple[int, int, int, int],
+        *,
+        wall_side: str | None = None,
+        climb_sec: float | None = None,
+    ) -> tuple[int, int]:
+        """Place pet on nearest wall with safe drop clearance, climb briefly, then slip & recover."""
+        _wa_l, wa_t, _wa_r, wa_b = work_area
+        floor_y = max(wa_t, wa_b - canvas_size)
+        target_height = max(
+            int(cfg.CLIMB_FALL_MIN_HEIGHT_PX) + int(cfg.CLIMB_DEBUG_SLIP_HEIGHT_PAD_PX),
+            canvas_size,
+        )
+        start_y = min(floor_y, max(wa_t + 30, floor_y - target_height))
+        nx, ny = self.start_climb(
+            pet_x,
+            start_y,
+            canvas_size,
+            work_area,
+            wall_side=wall_side,
+            debug_forced=True,
+        )
+        delay = float(cfg.CLIMB_DEBUG_SLIP_AFTER_SEC if climb_sec is None else climb_sec)
+        self.state.debug_slip_after_sec = max(0.0, delay)
+        self.state.active_limit_sec = max(
+            self.state.active_limit_sec,
+            self.state.debug_slip_after_sec * 3.0,
+        )
+        return (nx, ny)
 
     def start_fall(self, reason: str = "blocked") -> None:
         if self.state.mode in ("climb_up", "climb_down"):
@@ -261,6 +309,8 @@ class ClimbController:
         self.state.sub_duration_sec = 0.0
         self.state.active_elapsed_sec = 0.0
         self.state.active_limit_sec = 0.0
+        self.state.debug_forced = False
+        self.state.debug_slip_after_sec = 0.0
         self.state.idle_cooldown_left_sec = self._next_cooldown()
 
     def step(
@@ -288,17 +338,43 @@ class ClimbController:
             self.cancel_for_drag()
             return (pet_x, pet_y)
 
-        if preview_active or hidden:
+        if hidden:
+            if (
+                self.state.mode != "idle"
+                or self.state.debug_forced
+                or self.state.debug_slip_after_sec > 0.0
+            ):
+                self.cancel_for_drag()
+            return (pet_x, pet_y)
+
+        if preview_active and (not self.state.debug_forced):
             if self.state.mode != "idle":
                 self.cancel_for_drag()
             return (pet_x, pet_y)
 
+        if not allow_climb:
+            self.state.debug_forced = False
+            self.state.debug_slip_after_sec = 0.0
+            if preview_active and self.state.mode != "idle":
+                self.cancel_for_drag()
+                return (pet_x, pet_y)
+
         if self.state.mode in ("climb_up", "climb_down"):
             if (not allow_climb) or is_climb_blocked(state):
+                self.state.debug_forced = False
+                self.state.debug_slip_after_sec = 0.0
                 self.start_fall(reason="blocked")
             else:
                 self.state.active_elapsed_sec += dt
                 nx = self._edge_x(self.state.wall_side, canvas_size, work_area)
+                if (
+                    self.state.debug_forced
+                    and self.state.debug_slip_after_sec > 0.0
+                    and self.state.active_elapsed_sec >= self.state.debug_slip_after_sec
+                ):
+                    self.state.debug_slip_after_sec = 0.0
+                    self.start_fall(reason="slip")
+                    return (nx, pet_y)
                 if playful_climb:
                     p_slip = compute_slip_probability(
                         state,
@@ -334,7 +410,7 @@ class ClimbController:
                 if not allow_climb:
                     self.cancel_for_drag()
                     return (nx, floor_y)
-                should_land = playful_climb and (
+                should_land = (playful_climb or self.state.debug_forced) and (
                     (self.state.fall_reason == "slip")
                     or (self.state.fall_reason == "blocked" and state.primary in ("buon", "tui"))
                 )
@@ -349,7 +425,7 @@ class ClimbController:
             return (nx, ny)
 
         if self.state.mode == "land":
-            if (not allow_climb) or (not playful_climb):
+            if (not allow_climb) or (not (playful_climb or self.state.debug_forced)):
                 self.cancel_for_drag()
                 return (pet_x, floor_y)
             self.state.sub_elapsed_sec += dt
@@ -371,7 +447,7 @@ class ClimbController:
         if self.state.mode == "recover":
             if (
                 (not allow_climb)
-                or (not playful_climb)
+                or (not (playful_climb or self.state.debug_forced))
                 or ("met" in state.tags)
                 or (state.primary in ("so_set", "doi"))
             ):

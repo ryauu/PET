@@ -58,8 +58,8 @@ class DebugPanel:
         clock: AdjustableClock | None = None,
         is_real_db: bool = True,
         on_refresh: Callable[[], None] | None = None,
-        on_trigger_climb: Callable[[], None] | None = None,
-        on_trigger_slip: Callable[[], None] | None = None,
+        on_trigger_climb: Callable[[], str | None] | None = None,
+        on_trigger_slip: Callable[[], str | None] | None = None,
     ) -> None:
         if not engine.debug:
             raise RuntimeError("DebugPanel cannot open when debug=False")
@@ -173,14 +173,23 @@ class DebugPanel:
             tk.Button(
                 reset_frame,
                 text="Thử leo tường",
-                command=self.on_trigger_climb,
+                command=self._on_click_climb,
             ).pack(side=tk.LEFT, padx=(6, 0))
         if self.on_trigger_slip is not None:
             tk.Button(
                 reset_frame,
                 text="Thử té",
-                command=self.on_trigger_slip,
+                command=self._on_click_slip,
             ).pack(side=tk.LEFT, padx=(6, 0))
+
+        self.action_msg_label = tk.Label(
+            self.win,
+            text="",
+            fg="#b22222",
+            font=("Segoe UI", 8),
+            anchor="w",
+        )
+        self.action_msg_label.pack(fill=tk.X, padx=10, pady=(0, 4))
 
         self.refresh()
 
@@ -192,13 +201,27 @@ class DebugPanel:
             if self.on_refresh is not None:
                 self.on_refresh()
 
+    def _on_click_climb(self) -> None:
+        if self.on_trigger_climb is None:
+            return
+        msg = self.on_trigger_climb()
+        self.action_msg_label.configure(text=msg or "")
+
+    def _on_click_slip(self) -> None:
+        if self.on_trigger_slip is None:
+            return
+        msg = self.on_trigger_slip()
+        self.action_msg_label.configure(text=msg or "")
+
     def _set_preset(self, primary: str, tags: tuple[str, ...] = ()) -> None:
+        self.action_msg_label.configure(text="")
         self.preview.set_preview(primary, tags)
         self.refresh()
         if self.on_refresh is not None:
             self.on_refresh()
 
     def _clear_preset(self) -> None:
+        self.action_msg_label.configure(text="")
         self.preview.clear_preview()
         self.refresh()
         if self.on_refresh is not None:
