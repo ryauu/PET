@@ -469,6 +469,7 @@ class PetBodyWindow:
         ):
             self._drag_moved = True
             self._is_moving = False
+            self._tilt_offset = 0.0
             nx, ny = pet_canvas.clamp_position(
                 ox + dx,
                 oy + dy,
@@ -621,12 +622,17 @@ class PetBodyWindow:
                 self._walk_ticks_left -= 1
                 if self._walk_ticks_left <= 0:
                     if self._is_moving:
-                        self._is_moving = False
-                        self._tilt_offset = 0.0
-                        self._walk_ticks_left = self._rng.randint(
-                            cfg.WALK_PAUSE_MIN_TICKS,
-                            cfg.WALK_PAUSE_MAX_TICKS,
-                        )
+                        stride_phase = (self._phase // max(1, cfg.WALK_FRAMES_PER_PHASE)) % 4
+                        if stride_phase in (1, 3):
+                            self._is_moving = False
+                            self._tilt_offset = 0.0
+                            self._walk_ticks_left = self._rng.randint(
+                                cfg.WALK_PAUSE_MIN_TICKS,
+                                cfg.WALK_PAUSE_MAX_TICKS,
+                            )
+                        else:
+                            # Wait for landing phase so paws return cleanly without jerking.
+                            self._walk_ticks_left = 1
                     else:
                         # Only stroll when calm enough (not cowering or sleeping/tired)
                         if self._current_state.posture not in ("cower", "turned_away"):
@@ -663,13 +669,14 @@ class PetBodyWindow:
                 )
                 self._current_state = shown
                 blink = (self._phase % cfg.BLINK_EVERY_TICKS) == 0
-                pet_canvas.draw_pet(
+                pet_canvas.render_pet_frame(
                     self.canvas,
                     shown,
                     phase=self._phase,
                     facing=self._facing,
                     blink=blink,
                     tilt_offset=self._tilt_offset,
+                    is_moving=self._is_moving,
                 )
                 if self.debug_panel is not None and (self._phase % 5 == 0):
                     self.debug_panel.refresh()

@@ -53,6 +53,60 @@ def write_png(path: Path, width: int, height: int, rgb_rows: list[bytes]) -> Non
     path.write_bytes(png_bytes)
 
 
+def write_apng(
+    path: Path,
+    width: int,
+    height: int,
+    frames_rgb: list[list[bytes]],
+    *,
+    delay_ms: int,
+) -> None:
+    """Write a looping 8-bit RGB APNG using stdlib struct + zlib (num_plays=0)."""
+    if not frames_rgb:
+        raise ValueError("frames_rgb must not be empty")
+
+    def chunk(tag: bytes, data: bytes) -> bytes:
+        crc = zlib.crc32(tag + data) & 0xFFFFFFFF
+        return struct.pack("!I", len(data)) + tag + data + struct.pack("!I", crc)
+
+    seq = 0
+
+    def fctl_chunk() -> bytes:
+        nonlocal seq
+        data = struct.pack(
+            "!IIIIIHHBB",
+            seq,
+            width,
+            height,
+            0,
+            0,
+            max(1, int(delay_ms)),
+            1000,
+            0,
+            0,
+        )
+        seq += 1
+        return chunk(b"fcTL", data)
+
+    parts = [
+        b"\x89PNG\r\n\x1a\n",
+        chunk(b"IHDR", struct.pack("!IIBBBBB", width, height, 8, 2, 0, 0, 0)),
+        chunk(b"acTL", struct.pack("!II", len(frames_rgb), 0)),
+    ]
+    for idx, rgb_rows in enumerate(frames_rgb):
+        raw = b"".join(b"\x00" + row for row in rgb_rows)
+        comp = zlib.compress(raw, level=6)
+        parts.append(fctl_chunk())
+        if idx == 0:
+            parts.append(chunk(b"IDAT", comp))
+        else:
+            parts.append(chunk(b"fdAT", struct.pack("!I", seq) + comp))
+            seq += 1
+    parts.append(chunk(b"IEND", b""))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"".join(parts))
+
+
 def capture_hwnd_rgb(hwnd: int, width: int, height: int) -> list[bytes]:
     """Capture client pixels on Windows via PrintWindow + GetDIBits."""
     user32 = ctypes.windll.user32
@@ -366,6 +420,93 @@ def generate_sheet16(
     )
 
 
+def generate_walk4(slice_name: str, out_root: Path | None = None) -> Path:
+    """Render 4-phase strolling stride sheet (SEND_ME.png) + 8-frame default & 4fpp comparison APNGs."""
+    root_dir = out_root if out_root is not None else (PROJECT_DIR / "design" / "preview")
+    slice_dir = root_dir / slice_name
+    detail_dir = slice_dir / "detail"
+    detail_dir.mkdir(parents=True, exist_ok=True)
+
+    cell_w = cfg.PET_CANVAS_WIDTH
+    cell_h = cfg.PET_CANVAS_HEIGHT
+    label_h = 24
+    expr = expressions.get_expression("binh_thuong")
+    state = BodyState.from_expression_dict(expr, bubble_text=None)
+
+    tk_root = tk.Tk()
+    tk_root.overrideredirect(True)
+    tk_root.geometry(f"{cell_w}x{cell_h}+80+80")
+    tk_root.attributes("-topmost", True)
+    canvas = tk.Canvas(tk_root, width=cell_w, height=cell_h, bg="#f4f4f4", highlightthickness=0, bd=0)
+    canvas.pack(fill=tk.BOTH, expand=True)
+    tk_root.update_idletasks()
+    tk_root.update()
+    time.sleep(0.12)
+    tk_root.update_idletasks()
+    tk_root.update()
+
+    phase_paths: list[Path] = []
+    phase_frames: list[list[bytes]] = []
+    try:
+        for sp in range(4):
+            ph = sp * cfg.WALK_FRAMES_PER_PHASE
+            pet_canvas.render_pet_frame(
+                canvas,
+                state,
+                phase=ph,
+                facing=-1,
+                blink=False,
+                tilt_offset=-5.0,
+                is_moving=True,
+            )
+            tk_root.update_idletasks()
+            tk_root.update()
+            rows = capture_hwnd_rgb(canvas.winfo_id(), cell_w, cell_h)
+            tile_path = detail_dir / f"walk_phase_{sp}.png"
+            write_png(tile_path, cell_w, cell_h, rows)
+            phase_paths.append(tile_path)
+            phase_frames.append(rows)
+            print(f"saved {tile_path}")
+    finally:
+        tk_root.destroy()
+
+    # Default 2 frames/phase (8 frames = 480ms cycle) and comparison 4 frames/phase (16 frames = 960ms cycle)
+    apng_default = detail_dir / "walk.apng"
+    write_apng(
+        apng_default,
+        cell_w,
+        cell_h,
+        phase_frames,
+        delay_ms=cfg.WALK_FRAMES_PER_PHASE * cfg.ACTIVE_FRAME_MS,
+    )
+    print(f"saved {apng_default} (default {cfg.WALK_FRAMES_PER_PHASE}fpp, {4 * cfg.WALK_FRAMES_PER_PHASE * cfg.ACTIVE_FRAME_MS}ms cycle)")
+
+    apng_4fpp = detail_dir / "walk_4fpp.apng"
+    write_apng(
+        apng_4fpp,
+        cell_w,
+        cell_h,
+        phase_frames,
+        delay_ms=4 * cfg.ACTIVE_FRAME_MS,
+    )
+    print(f"saved {apng_4fpp} (comparison 4fpp, {16 * cfg.ACTIVE_FRAME_MS}ms cycle)")
+
+    slots: list[tuple[str, Path | None, bool]] = [
+        (f"phase {sp} (f{sp * cfg.WALK_FRAMES_PER_PHASE}-{sp * cfg.WALK_FRAMES_PER_PHASE + cfg.WALK_FRAMES_PER_PHASE - 1})", p, False)
+        for sp, p in enumerate(phase_paths)
+    ]
+    return _compose_grid_png(
+        slots,
+        grid_cols=4,
+        grid_rows=1,
+        cell_w=cell_w,
+        cell_h=cell_h,
+        label_h=label_h,
+        ref_path=None,
+        out_path=slice_dir / "SEND_ME.png",
+    )
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Render my_pet expression previews into design/preview/<slice>/")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -376,9 +517,13 @@ def main() -> None:
         action="store_true",
         help="Also save 3x nearest-neighbor snout zoom strip for the 9 primaries into detail/snout_zoom_3x.png",
     )
+    pw4 = sub.add_parser("walk4", help="Render 4-phase strolling stride sheet + APNGs into design/preview/<slice>/")
+    pw4.add_argument("--slice", default="4a.5", help="Target slice subfolder name under design/preview/")
     args = parser.parse_args()
     if args.cmd == "sheet16":
         generate_sheet16(args.slice, snout_zoom=args.snout_zoom)
+    elif args.cmd == "walk4":
+        generate_walk4(args.slice)
 
 
 if __name__ == "__main__":

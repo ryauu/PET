@@ -176,6 +176,10 @@ Tài liệu liệt kê toàn bộ các hằng số điều chỉnh và tham số
 | `PET_CANVAS_WIDTH` / `HEIGHT` / `OUTLINE_WIDTH` / `DRAG_THRESHOLD` | `200` / `200` / `4` / `4` | Kích thước canvas chuẩn (= `PET_BASE_SIZE * PET_SCALE`), độ dày viền và ngưỡng kéo chuột |
 | `IDLE_FRAME_MS` / `ACTIVE_FRAME_MS` | `350` / `60` | Chu kỳ tick `root.after()` khi đứng yên (~3 FPS) và khi đi dạo/hoạt động (~16 FPS) |
 | `WALK_STEP_PX`, `WALK_PAUSE_*`, `WALK_MOVE_*`, `BLINK_EVERY_TICKS` | `3`, `10..26`, `18..45`, `12` | Bước di chuyển, thời gian nghỉ/đi và chu kỳ chớp mắt |
+| `WALK_FRAMES_PER_PHASE` | `2` | Số khung `ACTIVE_FRAME_MS` cho mỗi pha bước chân (4 pha × 2 = chu kỳ 8 khung = `480 ms`) |
+| `WALK_LEG_LIFT_V` / `WALK_LEG_PLANT_V` | `0.024` / `0.004` | Độ nhấc lên / ấn xuống của chân theo đơn vị chuẩn hóa (~`4.0 px` / `0.7 px` ở `200 px`) |
+| `WALK_LEG_STRIDE_U` / `PLANT_U` / `TRANSITION_U` | `0.014` / `0.012` / `0.006` | Biên độ đưa chân tới / trụ lùi / chuyển tiếp theo trục ngang (~`2.4` / `2.0` / `1.0 px`) |
+| `WALK_BODY_BOB_PX` / `WALK_TAIL_SWAY_V` | `1.5` / `0.018` | Biên độ nhún thân ngược pha (`±1.5 px`) và lắc đuôi khi đi dạo (~`±3.0 px`) |
 | `BUBBLE_TTL_MS`, `BUBBLE_MAX_WIDTH`, `BUBBLE_GAP_PX` | `8000`, `260`, `8` | Thời gian ẩn bong bóng info, chiều rộng xuống dòng và khoảng hở |
 | `INPUT_POPUP_WIDTH` / `HEIGHT` | `340` / `76` | Kích thước mặc định khung nhập liệu nổi |
 | `RESTORE_DOT_SIZE` / `MARGIN` / `WORK_AREA_MARGIN` | `38` / `16` / `4` | Kích thước và lề nút tròn nổi khi ẩn pet; lề vùng làm việc |

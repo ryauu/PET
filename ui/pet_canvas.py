@@ -925,7 +925,76 @@ def _draw_snout(
     )
 
 
-def draw_pet(
+def compute_walk_offsets(
+    phase: int,
+    *,
+    is_moving: bool,
+    posture: str,
+    frames_per_phase: int = cfg.WALK_FRAMES_PER_PHASE,
+) -> dict[str, object]:
+    """Compute diagonal-pair stepping offsets (zero when idle or blocked postures)."""
+    leg_names = ("leg_back_left", "leg_front_left", "leg_front_right", "leg_back_right")
+    zero_du = {name: 0.0 for name in leg_names}
+    zero_dv = {name: 0.0 for name in leg_names}
+    if not is_moving or posture in ("cower", "turned_away"):
+        return {
+            "leg_du": zero_du,
+            "leg_dv": zero_dv,
+            "body_dy": 0.0,
+            "tail_dv": 0.0,
+            "stride_phase": 0,
+        }
+
+    fpp = max(1, int(frames_per_phase))
+    stride_phase = (int(phase) // fpp) % 4
+    pair_a = ("leg_front_left", "leg_back_right")
+    pair_b = ("leg_front_right", "leg_back_left")
+    leg_du = dict(zero_du)
+    leg_dv = dict(zero_dv)
+
+    if stride_phase == 0:
+        for name in pair_a:
+            leg_du[name] = -cfg.WALK_LEG_STRIDE_U
+            leg_dv[name] = -cfg.WALK_LEG_LIFT_V
+        for name in pair_b:
+            leg_du[name] = cfg.WALK_LEG_PLANT_U
+            leg_dv[name] = cfg.WALK_LEG_PLANT_V
+        body_dy = -cfg.WALK_BODY_BOB_PX
+        tail_dv = -cfg.WALK_TAIL_SWAY_V
+    elif stride_phase == 1:
+        for name in pair_a:
+            leg_du[name] = cfg.WALK_LEG_TRANSITION_U
+        for name in pair_b:
+            leg_du[name] = -cfg.WALK_LEG_TRANSITION_U
+        body_dy = cfg.WALK_BODY_BOB_PX
+        tail_dv = 0.0
+    elif stride_phase == 2:
+        for name in pair_b:
+            leg_du[name] = -cfg.WALK_LEG_STRIDE_U
+            leg_dv[name] = -cfg.WALK_LEG_LIFT_V
+        for name in pair_a:
+            leg_du[name] = cfg.WALK_LEG_PLANT_U
+            leg_dv[name] = cfg.WALK_LEG_PLANT_V
+        body_dy = -cfg.WALK_BODY_BOB_PX
+        tail_dv = cfg.WALK_TAIL_SWAY_V
+    else:
+        for name in pair_a:
+            leg_du[name] = -cfg.WALK_LEG_TRANSITION_U
+        for name in pair_b:
+            leg_du[name] = cfg.WALK_LEG_TRANSITION_U
+        body_dy = cfg.WALK_BODY_BOB_PX
+        tail_dv = 0.0
+
+    return {
+        "leg_du": leg_du,
+        "leg_dv": leg_dv,
+        "body_dy": body_dy,
+        "tail_dv": tail_dv,
+        "stride_phase": stride_phase,
+    }
+
+
+def render_pet_frame(
     canvas: tk.Canvas,
     state: BodyState,
     *,
@@ -933,8 +1002,9 @@ def draw_pet(
     facing: int = 1,
     blink: bool = False,
     tilt_offset: float = 0.0,
+    is_moving: bool = False,
 ) -> None:
-    """Render BodyState onto a Tkinter Canvas using Pebble's normalized 0..1 anatomy."""
+    """Render BodyState onto a Tkinter Canvas with optional strolling leg/tail/body motion."""
     canvas.delete("all")
     canvas_size = _read_canvas_size(canvas)
     outline_w = geo.compute_outline_width(canvas_size)
@@ -947,7 +1017,11 @@ def draw_pet(
         facing=facing,
         tilt_offset=tilt_offset,
     )
-    tail_dv = float(tf.get("tail_dv", 0.0))
+    walk = compute_walk_offsets(phase, is_moving=is_moving, posture=state.posture)
+    leg_du: dict[str, float] = walk["leg_du"]  # type: ignore[assignment]
+    leg_dv: dict[str, float] = walk["leg_dv"]  # type: ignore[assignment]
+    tf["dy"] = float(tf["dy"]) + float(walk["body_dy"])  # type: ignore[arg-type]
+    tail_dv = float(tf.get("tail_dv", 0.0)) + float(walk["tail_dv"])  # type: ignore[arg-type]
 
     # 1. Aura behind character (strictly inside canvas bounds, never TRANSPARENT_KEY)
     if state.aura == "warm_calm":
@@ -1004,7 +1078,7 @@ def draw_pet(
         )
 
     # 4. Leg 1 (far back-left) behind body
-    for leg_data in geo.LEGS.values():
+    for leg_name, leg_data in geo.LEGS.items():
         if leg_data["behind_body"]:
             _draw_poly(
                 canvas,
@@ -1015,6 +1089,8 @@ def draw_pet(
                 fill=cfg.COLOR_BODY_LIGHT,
                 outline=cfg.COLOR_OUTLINE,
                 width=outline_w,
+                du=leg_du[leg_name],
+                dv=leg_dv[leg_name],
             )
 
     # 5. Main chunky rock body
@@ -1054,7 +1130,7 @@ def draw_pet(
     )
 
     # 7. Front/right 3 paws in front of body + crease on leg 4
-    for leg_data in geo.LEGS.values():
+    for leg_name, leg_data in geo.LEGS.items():
         if not leg_data["behind_body"]:
             _draw_poly(
                 canvas,
@@ -1065,6 +1141,8 @@ def draw_pet(
                 fill=cfg.COLOR_BODY_LIGHT,
                 outline=cfg.COLOR_OUTLINE,
                 width=outline_w,
+                du=leg_du[leg_name],
+                dv=leg_dv[leg_name],
             )
     _draw_line(
         canvas,
@@ -1074,6 +1152,8 @@ def draw_pet(
         tf=tf,
         fill=cfg.COLOR_OUTLINE,
         width=max(2, seam_w - 1),
+        du=leg_du["leg_back_right"],
+        dv=leg_dv["leg_back_right"],
     )
 
     # 8. Main eye (large white sclera + huge dark pupil)
@@ -1151,3 +1231,24 @@ def draw_pet(
             fill=cfg.COLOR_OUTLINE,
             outline="",
         )
+
+
+def draw_pet(
+    canvas: tk.Canvas,
+    state: BodyState,
+    *,
+    phase: int = 0,
+    facing: int = 1,
+    blink: bool = False,
+    tilt_offset: float = 0.0,
+) -> None:
+    """Render static-pose BodyState (6-param signature preserved; delegates to render_pet_frame)."""
+    render_pet_frame(
+        canvas,
+        state,
+        phase=phase,
+        facing=facing,
+        blink=blink,
+        tilt_offset=tilt_offset,
+        is_moving=False,
+    )
