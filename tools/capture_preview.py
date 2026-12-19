@@ -119,72 +119,21 @@ def _find_ref_path(project_dir: Path) -> Path | None:
     return None
 
 
-def generate_sheet16(slice_name: str, out_root: Path | None = None) -> Path:
-    """Render 4x4 full-expression sheet using real get_expression()/BodyState into SEND_ME.png."""
-    root_dir = out_root if out_root is not None else (PROJECT_DIR / "design" / "preview")
-    slice_dir = root_dir / slice_name
-    detail_dir = slice_dir / "detail"
-    detail_dir.mkdir(parents=True, exist_ok=True)
-
-    cell_w = cfg.PET_CANVAS_WIDTH
-    cell_h = cfg.PET_CANVAS_HEIGHT
-    label_h = 24
+def _compose_grid_png(
+    slots: list[tuple[str, Path | None, bool]],
+    *,
+    grid_cols: int,
+    grid_rows: int,
+    cell_w: int,
+    cell_h: int,
+    label_h: int,
+    ref_path: Path | None,
+    out_path: Path,
+) -> Path:
     row_h = label_h + cell_h
-
-    # Step 1: Render individual 200x200 tiles via get_expression() -> BodyState -> draw_pet()
-    tk_root = tk.Tk()
-    tk_root.overrideredirect(True)
-    tk_root.geometry(f"{cell_w}x{cell_h}+80+80")
-    tk_root.attributes("-topmost", True)
-    canvas = tk.Canvas(tk_root, width=cell_w, height=cell_h, bg="#f4f4f4", highlightthickness=0, bd=0)
-    canvas.pack(fill=tk.BOTH, expand=True)
-    tk_root.update_idletasks()
-    tk_root.update()
-    time.sleep(0.12)
-    tk_root.update_idletasks()
-    tk_root.update()
-
-    tile_paths: dict[str, Path] = {}
-    for label, primary, tags in CELL_SPEC_4X4:
-        expr = expressions.get_expression(primary, tags)
-        state = BodyState.from_expression_dict(expr, bubble_text=None)
-        pet_canvas.draw_pet(canvas, state, phase=1, facing=-1, blink=False, tilt_offset=0.0)
-        tk_root.update_idletasks()
-        tk_root.update()
-        rows = capture_hwnd_rgb(canvas.winfo_id(), cell_w, cell_h)
-        safe_name = label.replace("+", "tag_")
-        tile_path = detail_dir / f"{safe_name}.png"
-        write_png(tile_path, cell_w, cell_h, rows)
-        tile_paths[label] = tile_path
-        print(f"saved {tile_path}")
-    tk_root.destroy()
-
-    # Step 2: Compose 4 cols x 4 rows grid (Ref ONLY next to binh_thuong; empty unused Ref cells)
-    ref_path = _find_ref_path(PROJECT_DIR)
-    slots: list[tuple[str, Path | None, bool]] = [
-        ("Ref (binh_thuong)", ref_path, True),
-        ("binh_thuong", tile_paths["binh_thuong"], False),
-        ("vui", tile_paths["vui"], False),
-        ("to_mo", tile_paths["to_mo"], False),
-        ("hanh_dien", tile_paths["hanh_dien"], False),
-        ("phan_khich", tile_paths["phan_khich"], False),
-        ("buon", tile_paths["buon"], False),
-        ("tui", tile_paths["tui"], False),
-        ("doi", tile_paths["doi"], False),
-        ("so_set", tile_paths["so_set"], False),
-        ("+met (binh_thuong)", tile_paths["+met"], False),
-        ("+canh_giac (binh_thuong)", tile_paths["+canh_giac"], False),
-        ("+dang_nguoi (binh_thuong)", tile_paths["+dang_nguoi"], False),
-        ("+yen_tam (binh_thuong)", tile_paths["+yen_tam"], False),
-        ("", None, False),
-        ("", None, False),
-    ]
-
-    grid_cols = 4
-    grid_rows = 4
     sheet_w = grid_cols * cell_w
     chunk_rows = 2
-    max_chunk_h = chunk_rows * row_h
+    max_chunk_h = min(chunk_rows, grid_rows) * row_h
 
     g_root = tk.Tk()
     g_root.overrideredirect(True)
@@ -249,10 +198,156 @@ def generate_sheet16(slice_name: str, out_root: Path | None = None) -> Path:
         all_rows.extend(capture_hwnd_rgb(g_canvas.winfo_id(), sheet_w, chunk_h))
 
     g_root.destroy()
+    write_png(out_path, sheet_w, grid_rows * row_h, all_rows)
+    print(f"saved {out_path} ({sheet_w}x{grid_rows * row_h})")
+    return out_path
+
+
+def generate_sheet16(
+    slice_name: str,
+    out_root: Path | None = None,
+    compare_from: str | None = None,
+) -> Path:
+    """Render 4x4 full-expression sheet (optionally +Row 5 comparisons) into SEND_ME.png."""
+    root_dir = out_root if out_root is not None else (PROJECT_DIR / "design" / "preview")
+    slice_dir = root_dir / slice_name
+    detail_dir = slice_dir / "detail"
+    detail_dir.mkdir(parents=True, exist_ok=True)
+
+    cell_w = cfg.PET_CANVAS_WIDTH
+    cell_h = cfg.PET_CANVAS_HEIGHT
+    label_h = 24
+
+    # Step 1: Render individual 200x200 tiles via get_expression() -> BodyState -> draw_pet()
+    tk_root = tk.Tk()
+    tk_root.overrideredirect(True)
+    tk_root.geometry(f"{cell_w}x{cell_h}+80+80")
+    tk_root.attributes("-topmost", True)
+    canvas = tk.Canvas(tk_root, width=cell_w, height=cell_h, bg="#f4f4f4", highlightthickness=0, bd=0)
+    canvas.pack(fill=tk.BOTH, expand=True)
+    tk_root.update_idletasks()
+    tk_root.update()
+    time.sleep(0.12)
+    tk_root.update_idletasks()
+    tk_root.update()
+
+    tile_paths: dict[str, Path] = {}
+    for label, primary, tags in CELL_SPEC_4X4:
+        expr = expressions.get_expression(primary, tags)
+        state = BodyState.from_expression_dict(expr, bubble_text=None)
+        pet_canvas.draw_pet(canvas, state, phase=1, facing=-1, blink=False, tilt_offset=0.0)
+        tk_root.update_idletasks()
+        tk_root.update()
+        rows = capture_hwnd_rgb(canvas.winfo_id(), cell_w, cell_h)
+        safe_name = label.replace("+", "tag_")
+        tile_path = detail_dir / f"{safe_name}.png"
+        write_png(tile_path, cell_w, cell_h, rows)
+        tile_paths[label] = tile_path
+        print(f"saved {tile_path}")
+
+    extra_paths: dict[str, Path] = {}
+    if compare_from:
+        cg_expr = expressions.get_expression("binh_thuong", ("canh_giac",))
+        cg_state = BodyState.from_expression_dict(cg_expr, bubble_text=None)
+
+        orig_factor = pet_canvas._tense_pupil_factor
+        try:
+            pet_canvas._tense_pupil_factor = lambda _p: 1.0  # type: ignore[assignment]
+            pet_canvas.draw_pet(canvas, cg_state, phase=1, facing=-1, blink=False, tilt_offset=0.0)
+            tk_root.update_idletasks()
+            tk_root.update()
+            pa_a_path = detail_dir / "canh_giac_pa_a.png"
+            write_png(pa_a_path, cell_w, cell_h, capture_hwnd_rgb(canvas.winfo_id(), cell_w, cell_h))
+            extra_paths["pa_a"] = pa_a_path
+            print(f"saved {pa_a_path}")
+        finally:
+            pet_canvas._tense_pupil_factor = orig_factor
+
+        pet_canvas.draw_pet(canvas, cg_state, phase=1, facing=-1, blink=False, tilt_offset=0.0)
+        tk_root.update_idletasks()
+        tk_root.update()
+        pa_b_path = detail_dir / "canh_giac_pa_b.png"
+        write_png(pa_b_path, cell_w, cell_h, capture_hwnd_rgb(canvas.winfo_id(), cell_w, cell_h))
+        extra_paths["pa_b"] = pa_b_path
+        print(f"saved {pa_b_path}")
+    tk_root.destroy()
+
+    # Step 2: Compose 4 cols x 4 rows grid (plus optional Row 5 comparison row)
+    ref_path = _find_ref_path(PROJECT_DIR)
+    slots: list[tuple[str, Path | None, bool]] = [
+        ("Ref (binh_thuong)", ref_path, True),
+        ("binh_thuong", tile_paths["binh_thuong"], False),
+        ("vui", tile_paths["vui"], False),
+        ("to_mo", tile_paths["to_mo"], False),
+        ("hanh_dien", tile_paths["hanh_dien"], False),
+        ("phan_khich", tile_paths["phan_khich"], False),
+        ("buon", tile_paths["buon"], False),
+        ("tui", tile_paths["tui"], False),
+        ("doi", tile_paths["doi"], False),
+        ("so_set", tile_paths["so_set"], False),
+        ("+met (binh_thuong)", tile_paths["+met"], False),
+        ("+canh_giac (binh_thuong)", tile_paths["+canh_giac"], False),
+        ("+dang_nguoi (binh_thuong)", tile_paths["+dang_nguoi"], False),
+        ("+yen_tam (binh_thuong)", tile_paths["+yen_tam"], False),
+        ("", None, False),
+        ("", None, False),
+    ]
+
+    grid_cols = 4
+    grid_rows = 4
+    if compare_from:
+        prev_phan_khich = root_dir / compare_from / "detail" / "phan_khich.png"
+        if not prev_phan_khich.exists():
+            raise FileNotFoundError(f"Missing baseline comparison tile: {prev_phan_khich}")
+
+        _compose_grid_png(
+            [
+                ("binh_thuong", tile_paths["binh_thuong"], False),
+                ("+canh_giac PA-A (tense)", extra_paths["pa_a"], False),
+                ("+canh_giac PA-B (tense -10%)", extra_paths["pa_b"], False),
+            ],
+            grid_cols=3,
+            grid_rows=1,
+            cell_w=cell_w,
+            cell_h=cell_h,
+            label_h=label_h,
+            ref_path=None,
+            out_path=detail_dir / "canh_giac_compare.png",
+        )
+        _compose_grid_png(
+            [
+                (f"phan_khich Trước ({compare_from})", prev_phan_khich, False),
+                (f"phan_khich Sau ({slice_name})", tile_paths["phan_khich"], False),
+            ],
+            grid_cols=2,
+            grid_rows=1,
+            cell_w=cell_w,
+            cell_h=cell_h,
+            label_h=label_h,
+            ref_path=None,
+            out_path=detail_dir / "phan_khich_before_after.png",
+        )
+        slots.extend(
+            [
+                ("+canh_giac PA-A (tense)", extra_paths["pa_a"], False),
+                ("+canh_giac PA-B (tense -10%)", extra_paths["pa_b"], False),
+                (f"phan_khich Trước ({compare_from})", prev_phan_khich, False),
+                (f"phan_khich Sau ({slice_name})", tile_paths["phan_khich"], False),
+            ]
+        )
+        grid_rows = 5
+
     send_me_path = slice_dir / "SEND_ME.png"
-    write_png(send_me_path, sheet_w, grid_rows * row_h, all_rows)
-    print(f"saved {send_me_path} ({sheet_w}x{grid_rows * row_h})")
-    return send_me_path
+    return _compose_grid_png(
+        slots,
+        grid_cols=grid_cols,
+        grid_rows=grid_rows,
+        cell_w=cell_w,
+        cell_h=cell_h,
+        label_h=label_h,
+        ref_path=ref_path,
+        out_path=send_me_path,
+    )
 
 
 def main() -> None:
@@ -260,9 +355,14 @@ def main() -> None:
     sub = parser.add_subparsers(dest="cmd", required=True)
     p16 = sub.add_parser("sheet16", help="Render 4x4 full expression sheet into design/preview/<slice>/SEND_ME.png")
     p16.add_argument("--slice", default="4a.1.2", help="Target slice subfolder name under design/preview/")
+    p16.add_argument(
+        "--compare-from",
+        default=None,
+        help="Optional previous slice folder under design/preview/ to append Row 5 comparisons",
+    )
     args = parser.parse_args()
     if args.cmd == "sheet16":
-        generate_sheet16(args.slice)
+        generate_sheet16(args.slice, compare_from=args.compare_from)
 
 
 if __name__ == "__main__":

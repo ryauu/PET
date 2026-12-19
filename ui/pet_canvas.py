@@ -165,6 +165,11 @@ def select_frame_interval_ms(
     return cfg.IDLE_FRAME_MS
 
 
+def _tense_pupil_factor(posture: str) -> float:
+    """Scale pupil slightly smaller when posture is tense (PA-B default for +canh_giac)."""
+    return 0.90 if posture == "tense" else 1.0
+
+
 def compute_posture_transform(
     posture: str,
     phase: int = 0,
@@ -212,7 +217,7 @@ def compute_posture_transform(
         tilt_deg += math.sin(phase * 0.65) * 4.5
     elif posture == "chest_up":
         dy -= 3.5
-        squish_y = 1.04
+        squish_y = 1.0
         tilt_deg = -2.5 * dir_sign + float(tilt_offset)
         tail_dv = -0.022
     elif posture == "lean_forward":
@@ -222,9 +227,11 @@ def compute_posture_transform(
         dy = math.sin(phase * 0.35) * 1.0
         tilt_deg = 0.5 * dir_sign + float(tilt_offset) + math.sin(phase * 0.3) * 1.2
     elif posture == "tense":
-        dy += 1.5
-        squish_y = 0.97
-        tilt_deg = 1.0 * dir_sign + float(tilt_offset)
+        dx -= 3.5 * dir_sign
+        dy = 3.5
+        squish_y = 0.94
+        tilt_deg = -5.5 * dir_sign + float(tilt_offset)
+        tail_dv = 0.018
 
     return {
         "dx": dx + shake_x,
@@ -382,6 +389,8 @@ def _draw_secondary_eye(
     )
 
     p_ratio = 0.36 if state.eyes == "wide_shaky" else se["pupil_ratio"]
+    if state.eyes != "wide_shaky":
+        p_ratio *= _tense_pupil_factor(state.posture)
     pdu = se["pupil_du"]
     pdv = se["pupil_dv"]
     if state.eyes == "glare_side":
@@ -547,13 +556,9 @@ def _draw_main_eye(
     p_ratio = me["pupil_ratio"]
     pdu = me["pupil_du"]
     pdv = me["pupil_dv"]
-    if state.eyes == "happy_arc":
+    if state.eyes in ("happy_arc", "confident_smile"):
         p_ratio = 0.66
         pdv = me["pupil_dv"] - 0.008
-    elif state.eyes == "confident_smile":
-        p_ratio = 0.68
-        pdu = me["pupil_du"] + 0.006
-        pdv = me["pupil_dv"] - 0.012
     elif state.eyes == "glare_side":
         pdu = 0.042
         pdv = -0.005
@@ -570,6 +575,9 @@ def _draw_main_eye(
         pdu = -0.030
         pdv = -0.018
         p_ratio = 0.58
+
+    if state.eyes != "wide_shaky":
+        p_ratio *= _tense_pupil_factor(state.posture)
 
     pupil = geo.make_oval_poly(
         cu + pdu + jitter_u,
@@ -831,23 +839,22 @@ def _draw_snout(
             width=seam_w,
         )
     elif state.mouth == "big_grin":
-        grin = [
-            (mu - 0.046, mv - 0.006),
-            (top_u, top_v - 0.002),
-            (mu + 0.046, mv - 0.004),
-            (mu + 0.030, mv + 0.034),
-            (mu, mv + 0.042),
-            (mu - 0.032, mv + 0.032),
-        ]
-        _draw_poly(
+        _draw_line(
             canvas,
-            grin,
+            [
+                (mu - 0.068, mv + 0.055),
+                (mu - 0.048, mv + 0.088),
+                (mu - 0.022, mv + 0.103),
+                (mu + 0.002, mv + 0.106),
+                (mu + 0.026, mv + 0.101),
+                (mu + 0.050, mv + 0.084),
+                (mu + 0.068, mv + 0.050),
+            ],
             canvas_size=canvas_size,
             facing=facing,
             tf=tf,
-            fill=cfg.COLOR_EYE_WHITE,
-            outline=cfg.COLOR_OUTLINE,
-            width=max(2, seam_w - 1),
+            fill=cfg.COLOR_OUTLINE,
+            width=max(seam_w, round(outline_w * 0.85)),
         )
     elif state.mouth == "small_o":
         dot = geo.make_oval_poly(mu, mv + 0.078, 0.018, 0.018, steps=12)
@@ -922,7 +929,7 @@ def _draw_snout(
             width=seam_w,
         )
 
-    if state.mouth in ("neutral", "big_grin"):
+    if state.mouth == "neutral":
         chin: list[geo.Point] = sn["chin"]  # type: ignore[assignment]
         _draw_line(
             canvas,

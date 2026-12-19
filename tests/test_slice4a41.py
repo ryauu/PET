@@ -106,7 +106,7 @@ class TestSlice4a41(unittest.TestCase):
                 msg=f"Fixed inverted-Y missing for mouth={mouth!r}",
             )
 
-            if mouth in ("smile", "proud_smile", "frown", "frown_small", "pout", "tremble"):
+            if mouth in ("smile", "proud_smile", "big_grin", "frown", "frown_small", "pout", "tremble"):
                 mouth_line = lines[-1]
                 ys = [pt[1] for pt in _to_pairs(mouth_line["coords"])]  # type: ignore[arg-type]
                 self.assertGreater(
@@ -114,15 +114,6 @@ class TestSlice4a41(unittest.TestCase):
                     y_bottom + 2.0,
                     msg=f"Emotional mouth {mouth!r} overlapped inverted-Y",
                 )
-            elif mouth == "big_grin":
-                grin_polys = [
-                    it
-                    for it in rec.items
-                    if it["kind"] == "polygon"
-                    and it.get("fill") == cfg.COLOR_EYE_WHITE
-                    and len(it["coords"]) == 12  # type: ignore[arg-type]
-                ]
-                self.assertEqual(len(grin_polys), 1, msg="big_grin 6-point white polygon altered")
 
     def test_3_vui_and_hanh_dien_open_eyes_and_distinct_sparkles(self) -> None:
         """Phương án B: vui & hanh_dien draw open eyes; hanh_dien has more sparkles than vui."""
