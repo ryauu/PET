@@ -213,3 +213,14 @@ Tài liệu liệt kê toàn bộ các hằng số điều chỉnh và tham số
 | `DROP_GENTLE_SPEED_PX` | `10` | Tốc độ hạ êm xuống sàn khi tắt `drop_fall` (px/khung, không ngã, Q1) |
 | `DROP_DOWN_RATIO` / `DROP_GETUP_RATIO` | `0.28` / `0.27` | Tỉ lệ tiểu pha `down` (`28%`), `get_up` (`27%`), phần còn lại `react` (`45%`) |
 | `DROP_RECOVER_DURATIONS` | Tích cực/trung tính `2.0`, `doi` `2.6`, `buon`/`tui` `2.8`, `so_set` `3.0`, `met` `3.2` | Tổng thời lượng `recover` (giây) cho `slip`/`drop`/`floor_drop` (giữ nguyên `CLIMB_RECOVER_*` cũ cho nhánh `blocked`) |
+
+## 3. Đóng gói & vòng đời ứng dụng (`core/app_paths.py`, `slice-5a.1`)
+
+| Hằng số | Giá trị | Ý nghĩa |
+|---|---|---|
+| `APP_NAME` | `"Pebble"` | Tên ứng dụng hiển thị và tên thư mục dữ liệu `%APPDATA%\Pebble\` |
+| `APP_VERSION` | `"0.5.0"` | Số phiên bản hiển thị trong menu chuột phải và tên file nén `Pebble-0.5.0-win.zip` |
+| `DEV_OVERRIDE_ENV` | `"PET_DEV"` | Biến môi trường mở lại `debug` khi chạy bản frozen (`PET_DEV=1`, mặc định tắt) |
+| `LOG_FILENAME` | `"pebble.log"` | Tên file log lỗi xoay vòng trong `%APPDATA%\Pebble\logs\` (hoặc `storage/logs/` khi dev) |
+| `LOG_MAX_BYTES` | `1_048_576` (`1 MiB`) | Kích thước tối đa mỗi file log trước khi xoay vòng |
+| `LOG_BACKUP_COUNT` | `3` | Số file log xoay vòng lưu lại tối đa |

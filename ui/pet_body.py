@@ -11,6 +11,9 @@ import traceback
 from collections.abc import Callable
 from pathlib import Path
 
+from tkinter import messagebox
+
+from core import app_paths
 from core.body_state import BodyState
 from core.clock import AdjustableClock
 from core.engine import CORRECTION_TTL_SECONDS, Engine, Reply
@@ -25,13 +28,8 @@ from ui.debug_panel import DebugPanel, DebugPreviewController
 DEFAULT_ERROR_LOG = Path(__file__).resolve().parent.parent / "storage" / "error.log"
 
 
-def _log_error_traceback(tb_text: str, log_path: Path = DEFAULT_ERROR_LOG) -> None:
-    log_path.parent.mkdir(parents=True, exist_ok=True)
-    timestamp = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    with log_path.open("a", encoding="utf-8") as fh:
-        fh.write(f"[{timestamp}]\n{tb_text}")
-        if not tb_text.endswith("\n"):
-            fh.write("\n")
+def _log_error_traceback(tb_text: str, log_path: Path = DEFAULT_ERROR_LOG) -> Path:
+    return app_paths.append_rotating_log(tb_text, log_path)
 
 
 class PetBodyWindow:
@@ -56,8 +54,9 @@ class PetBodyWindow:
         self._config_path = config_path
         self._characters_dir = cp.get_characters_dir(characters_dir)
         self.error_log_path = (
-            Path(error_log_path) if error_log_path is not None else DEFAULT_ERROR_LOG
+            Path(error_log_path) if error_log_path is not None else app_paths.get_log_file_path()
         )
+        self._last_tk_err_dialog_mono: float = -999.0
         self._closed = False
         self._hidden = False
         self._phase = 0
@@ -91,6 +90,7 @@ class PetBodyWindow:
         self._current_state = self.engine.get_body_state(bubble_text=initial_greeting)
 
         self.root = tk.Tk()
+        self.root.report_callback_exception = self._on_tk_callback_exception
         self.root.title(cfg.PET_WINDOW_TITLE)
         self.root.overrideredirect(True)
         self.root.attributes("-topmost", True)
@@ -280,6 +280,10 @@ class PetBodyWindow:
         if self.engine.debug:
             self.menu.add_command(label="Bảng debug", command=self._open_debug_panel)
         self.menu.add_separator()
+        self.menu.add_command(
+            label=f"{app_paths.APP_NAME} v{app_paths.APP_VERSION}",
+            state=tk.DISABLED,
+        )
         self.menu.add_command(label="Thoát", command=self.close)
 
         self.render(self._current_state)
@@ -796,8 +800,30 @@ class PetBodyWindow:
             else:
                 self.climb.cancel_for_drag()
 
+    def _on_tk_callback_exception(self, exc_type, exc_val, exc_tb) -> None:
+        tb_text = "".join(traceback.format_exception(exc_type, exc_val, exc_tb))
+        app_paths.safe_write_stderr(tb_text)
+        written_path = self.error_log_path
+        try:
+            written_path = _log_error_traceback(tb_text, self.error_log_path)
+        except OSError:
+            pass
+        now_mono = time.monotonic()
+        if (now_mono - getattr(self, "_last_tk_err_dialog_mono", -999.0)) >= 60.0:
+            self._last_tk_err_dialog_mono = now_mono
+            try:
+                messagebox.showerror(
+                    f"{app_paths.APP_NAME} - Lỗi",
+                    f"{app_paths.APP_NAME} gặp lỗi ngoài ý muốn.\nĐã ghi log tại: {written_path}",
+                )
+            except Exception:
+                pass
+
     def trigger_debug_drop(self) -> str | None:
         """Force a drop fall from height for ANY emotion (including negatives & preview_active)."""
+        engine = getattr(self, "engine", None)
+        if engine is not None and not engine.debug:
+            return "Chế độ debug đang tắt."
         if self._closed:
             return "Cửa sổ đã đóng."
         if self._hidden:
@@ -820,6 +846,9 @@ class PetBodyWindow:
 
     def trigger_debug_slip(self) -> str | None:
         """Force a climb-then-slip sequence right away (bypasses preview & cooldown; respects allow & blocks)."""
+        engine = getattr(self, "engine", None)
+        if engine is not None and not engine.debug:
+            return "Chế độ debug đang tắt."
         if self._closed:
             return "Cửa sổ đã đóng."
         if self._hidden:
@@ -845,6 +874,9 @@ class PetBodyWindow:
 
     def trigger_debug_climb(self) -> str | None:
         """Force a screen-edge climb right away (bypasses preview & cooldown; respects allow & blocks)."""
+        engine = getattr(self, "engine", None)
+        if engine is not None and not engine.debug:
+            return "Chế độ debug đang tắt."
         if self._closed:
             return "Cửa sổ đã đóng."
         if self._hidden:
@@ -871,6 +903,9 @@ class PetBodyWindow:
 
     def toggle_debug_floor(self) -> str:
         """Toggle simulated floor between system taskbar and monitor bottom (works in preview)."""
+        engine = getattr(self, "engine", None)
+        if engine is not None and not engine.debug:
+            return "Chế độ debug đang tắt."
         self._debug_floor_override = not self._debug_floor_override
         new_raw = self._raw_work_area()
         changed, prev_wa, new_wa = self.floor_tracker.force_apply(new_raw)
@@ -934,8 +969,7 @@ class PetBodyWindow:
             reply = self.engine.handle(cleaned)
         except Exception:
             tb_text = traceback.format_exc()
-            sys.stderr.write(tb_text)
-            sys.stderr.flush()
+            app_paths.safe_write_stderr(tb_text)
             try:
                 _log_error_traceback(tb_text, self.error_log_path)
             except OSError:

@@ -11,6 +11,8 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
+from core import app_paths
+
 PROJECT_DIR = Path(__file__).resolve().parent.parent
 CONFIG_PATH = PROJECT_DIR / "config.json"
 SCHEMA_PATH = Path(__file__).resolve().parent / "schema.sql"
@@ -20,28 +22,70 @@ BACKUPS_DIR = Path(__file__).resolve().parent / "backups"
 _MIGRATION_FILE_RE = re.compile(r"^(\d{3})_.*\.sql$")
 
 
+class SchemaDowngradeError(RuntimeError):
+    """Raised when an existing database has a higher schema version than this app supports."""
+
+    def __init__(self, message: str, *, db_version: int, app_version: int) -> None:
+        super().__init__(message)
+        self.db_version = db_version
+        self.app_version = app_version
+
+
+class MissingFts5Error(RuntimeError):
+    """Raised when the bundled SQLite build lacks FTS5 support."""
+
+
+def verify_fts5_support(conn: sqlite3.Connection) -> bool:
+    """Verify FTS5 is available using a temporary virtual table probe without touching main DB."""
+    try:
+        conn.execute("CREATE VIRTUAL TABLE temp._pebble_fts5_probe USING fts5(x)")
+        conn.execute("DROP TABLE temp._pebble_fts5_probe")
+    except sqlite3.OperationalError as exc:
+        msg = str(exc).lower()
+        if "fts5" in msg or "no such module" in msg:
+            raise MissingFts5Error("SQLite hiện tại không hỗ trợ FTS5.") from exc
+        raise
+    return True
+
+
 def load_config(config_path: Path | str | None = None) -> dict:
-    """Load configuration dictionary from config.json."""
-    cfg_file = Path(config_path) if config_path is not None else CONFIG_PATH
+    """Load configuration dictionary from config.json (merging defaults in frozen mode)."""
+    cfg_file = Path(config_path) if config_path is not None else app_paths.get_config_path()
+    if app_paths.is_frozen():
+        defaults = app_paths.default_user_config()
+        if not cfg_file.exists():
+            if config_path is None:
+                return dict(defaults)
+            with cfg_file.open("r", encoding="utf-8") as fh:
+                loaded = json.load(fh)
+        else:
+            with cfg_file.open("r", encoding="utf-8") as fh:
+                loaded = json.load(fh)
+        if isinstance(loaded, dict):
+            return {**defaults, **loaded}
+        return dict(defaults)
+
     with cfg_file.open("r", encoding="utf-8") as fh:
         return json.load(fh)
 
 
 def get_debug_flag(config_path: Path | str | None = None) -> bool:
-    """Return the debug flag from config.json (defaults to True)."""
+    """Return the debug flag from config.json (True in dev, False in frozen builds)."""
     config = load_config(config_path)
-    return bool(config.get("debug", True))
+    default_val = False if app_paths.is_frozen() else True
+    return bool(config.get("debug", default_val))
 
 
 def get_db_path(config_path: Path | str | None = None) -> Path:
-    """Resolve the database path from config.json relative to the my_pet directory."""
+    """Resolve the database path from config.json relative to the active data directory."""
     config = load_config(config_path)
-
-    raw_path = config.get("db_path", "storage/mind.db")
-    db_path = Path(raw_path)
-    if not db_path.is_absolute():
-        db_path = PROJECT_DIR / db_path
-    return db_path.resolve()
+    raw_path = config.get("db_path")
+    if raw_path:
+        db_path = Path(raw_path)
+        if not db_path.is_absolute():
+            db_path = app_paths.get_data_dir() / db_path
+        return db_path.resolve()
+    return app_paths.get_default_db_path().resolve()
 
 
 def connect(db_path: Path | str | None = None) -> sqlite3.Connection:
@@ -55,7 +99,7 @@ def connect(db_path: Path | str | None = None) -> sqlite3.Connection:
         else:
             path_obj = Path(target_str)
             if not path_obj.is_absolute():
-                path_obj = PROJECT_DIR / path_obj
+                path_obj = app_paths.get_data_dir() / path_obj
             target = str(path_obj.resolve())
 
     if target != ":memory:":
@@ -99,9 +143,9 @@ def get_schema_version(conn: sqlite3.Connection) -> int | None:
 
 def backup_db(conn: sqlite3.Connection, dest_dir: Path | str | None = None) -> Path:
     """Create a consistent SQLite backup using Connection.backup() and return its Path."""
-    target_dir = Path(dest_dir) if dest_dir is not None else BACKUPS_DIR
+    target_dir = Path(dest_dir) if dest_dir is not None else app_paths.get_backups_dir()
     if not target_dir.is_absolute():
-        target_dir = PROJECT_DIR / target_dir
+        target_dir = app_paths.get_data_dir() / target_dir
     target_dir.mkdir(parents=True, exist_ok=True)
 
     version = get_schema_version(conn)
@@ -128,11 +172,12 @@ def backup_db(conn: sqlite3.Connection, dest_dir: Path | str | None = None) -> P
 
 def _list_migrations() -> list[tuple[int, Path]]:
     """Return sorted (version_number, sql_path) pairs from storage/migrations."""
-    if not MIGRATIONS_DIR.exists():
+    migrations_dir = app_paths.get_migrations_dir()
+    if not migrations_dir.exists():
         return []
 
     migrations: list[tuple[int, Path]] = []
-    for path in MIGRATIONS_DIR.iterdir():
+    for path in migrations_dir.iterdir():
         if not path.is_file():
             continue
         match = _MIGRATION_FILE_RE.match(path.name)
@@ -233,10 +278,19 @@ def init_schema(
 ) -> int:
     """Initialize schema, run pending migrations (backing up existing DBs first), and return version."""
     version = get_schema_version(conn)
+    latest_version = get_latest_schema_version()
+    if version is not None and version > latest_version:
+        raise SchemaDowngradeError(
+            f"Cơ sở dữ liệu thuộc phiên bản mới hơn (schema v{version} > v{latest_version}). "
+            f"Vui lòng cập nhật {app_paths.APP_NAME}.",
+            db_version=version,
+            app_version=latest_version,
+        )
+    verify_fts5_support(conn)
     is_new_db = version is None
 
     if is_new_db:
-        schema_sql = SCHEMA_PATH.read_text(encoding="utf-8")
+        schema_sql = app_paths.get_schema_path().read_text(encoding="utf-8")
         conn.executescript(schema_sql)
         version = get_schema_version(conn)
         if version is None:

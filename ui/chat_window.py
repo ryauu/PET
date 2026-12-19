@@ -4,26 +4,23 @@ from __future__ import annotations
 
 import datetime
 import sys
+import time
 import tkinter as tk
 import traceback
 from collections.abc import Callable
 from pathlib import Path
-from tkinter import scrolledtext
+from tkinter import messagebox, scrolledtext
 
+from core import app_paths
 from core.engine import CORRECTION_TTL_SECONDS, Engine, Reply
 from mind.vitality import UI_ENERGY_REFRESH_MS
 
 DEFAULT_ERROR_LOG = Path(__file__).resolve().parent.parent / "storage" / "error.log"
 
 
-def log_error_traceback(tb_text: str, log_path: Path = DEFAULT_ERROR_LOG) -> None:
-    """Append a timestamped traceback to storage/error.log in UTF-8."""
-    log_path.parent.mkdir(parents=True, exist_ok=True)
-    timestamp = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    with log_path.open("a", encoding="utf-8") as fh:
-        fh.write(f"[{timestamp}]\n{tb_text}")
-        if not tb_text.endswith("\n"):
-            fh.write("\n")
+def log_error_traceback(tb_text: str, log_path: Path = DEFAULT_ERROR_LOG) -> Path:
+    """Append a timestamped traceback to a rotating UTF-8 log file."""
+    return app_paths.append_rotating_log(tb_text, log_path)
 
 
 class ChatWindow:
@@ -39,8 +36,9 @@ class ChatWindow:
         self.engine = engine
         self.on_close = on_close
         self.error_log_path = (
-            Path(error_log_path) if error_log_path is not None else DEFAULT_ERROR_LOG
+            Path(error_log_path) if error_log_path is not None else app_paths.get_log_file_path()
         )
+        self._last_tk_err_dialog_mono: float = -999.0
         self._closed = False
         self._timer_id: str | None = None
         self._energy_timer_id: str | None = None
@@ -48,7 +46,8 @@ class ChatWindow:
         self._teach_word: str | None = None
 
         self.root = tk.Tk()
-        self.root.title("my_pet")
+        self.root.report_callback_exception = self._on_tk_callback_exception
+        self.root.title(app_paths.APP_NAME)
         self.root.geometry("620x480")
         self.root.minsize(460, 360)
         self.root.protocol("WM_DELETE_WINDOW", self.close)
@@ -260,6 +259,25 @@ class ChatWindow:
         delay_ms = int(CORRECTION_TTL_SECONDS * 1000)
         self._timer_id = self.root.after(delay_ms, self._clear_context_actions)
 
+    def _on_tk_callback_exception(self, exc_type, exc_val, exc_tb) -> None:
+        tb_text = "".join(traceback.format_exception(exc_type, exc_val, exc_tb))
+        app_paths.safe_write_stderr(tb_text)
+        written_path = self.error_log_path
+        try:
+            written_path = log_error_traceback(tb_text, self.error_log_path)
+        except OSError:
+            pass
+        now_mono = time.monotonic()
+        if (now_mono - getattr(self, "_last_tk_err_dialog_mono", -999.0)) >= 60.0:
+            self._last_tk_err_dialog_mono = now_mono
+            try:
+                messagebox.showerror(
+                    f"{app_paths.APP_NAME} - Lỗi",
+                    f"{app_paths.APP_NAME} gặp lỗi ngoài ý muốn.\nĐã ghi log tại: {written_path}",
+                )
+            except Exception:
+                pass
+
     def _dispatch(self, command: str, display_text: str | None = None) -> None:
         cleaned = command.strip()
         if not cleaned:
@@ -274,8 +292,7 @@ class ChatWindow:
             reply = self.engine.handle(cleaned)
         except Exception:
             tb_text = traceback.format_exc()
-            sys.stderr.write(tb_text)
-            sys.stderr.flush()
+            app_paths.safe_write_stderr(tb_text)
             try:
                 log_error_traceback(tb_text, self.error_log_path)
             except OSError:

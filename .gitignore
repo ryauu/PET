@@ -11,3 +11,7 @@ storage/error.log
 *.db
 design/
 characters/
+dist/
+build/
+*.zip
+storage/logs/

@@ -7,6 +7,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
+from core import app_paths
 from storage import db
 
 
@@ -58,7 +59,7 @@ def is_real_db_path(
     if raw == ":memory:":
         return False
 
-    anchor = base_dir.resolve() if base_dir is not None else db.PROJECT_DIR.resolve()
+    anchor = base_dir.resolve() if base_dir is not None else app_paths.get_data_dir().resolve()
     real_target = (
         Path(default_db_path)
         if default_db_path is not None

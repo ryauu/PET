@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
+from core import app_paths
 from core.body_state import BodyState
 from ui import climb_motion
 from ui import pet_canvas
@@ -133,12 +134,12 @@ def get_characters_dir(base_dir: Path | str | None = None) -> Path:
     """Return directory storing custom character packs."""
     if base_dir is not None:
         return Path(base_dir)
-    return PROJECT_DIR / cfg.CHARACTER_DIR_NAME
+    return app_paths.get_characters_dir()
 
 
 def load_character_selection(config_path: Path | str | None = None) -> str:
     """Read selected character_pack ID from config.json (defaults to 'pebble')."""
-    cfg_file = Path(config_path) if config_path is not None else DEFAULT_CONFIG_PATH
+    cfg_file = Path(config_path) if config_path is not None else app_paths.get_config_path()
     try:
         raw = json.loads(cfg_file.read_text(encoding="utf-8"))
         val = str(raw.get("character_pack", cfg.CHARACTER_DEFAULT_ID)).strip()
@@ -149,7 +150,7 @@ def load_character_selection(config_path: Path | str | None = None) -> str:
 
 def save_character_selection(pack_id: str, config_path: Path | str | None = None) -> None:
     """Persist selected character_pack ID into config.json while preserving other keys."""
-    cfg_file = Path(config_path) if config_path is not None else DEFAULT_CONFIG_PATH
+    cfg_file = Path(config_path) if config_path is not None else app_paths.get_config_path()
     data: dict[str, object] = {}
     if cfg_file.exists():
         try:

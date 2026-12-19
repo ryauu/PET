@@ -69,24 +69,26 @@
       - *UI & Debug:* `DebugPanel` chia 2 hàng nút (`Thử leo tường`/`Thử té`/`Thử thả rơi` và `Đặt lại tính cách`/`Sàn: Taskbar ↔ Mép dưới`), tự tính `req_w`/`req_h` + `minsize` để không cắt đáy trên `1366×768`. Bong bóng/ô nhập giữ mở và dời theo pet khi rơi.
     - **Giới hạn sprite:** không có đồng tử co; `so_set` chỉ rung cả thân; cạnh ảnh cứng do `-transparentcolor` (`#ff00fe`); chế độ 1 ảnh chỉ có chuyển động + overlay chung.
     - **`SPIKE B` (Godot): HOÃN hẳn**, xem lại nếu Pillow không đạt hiệu năng.
-  - **Đóng gói cho người không có Python (`slice-5a`, CHỈ GHI HƯỚNG):**
+  - **Đóng gói cho người không có Python (`slice-5a` — `5a.1` đã xong phần chuẩn bị code, `5a.2` build `.exe` chờ duyệt):**
+    - Tên phát hành: **`Pebble`**, `APP_VERSION = "0.5.0"` (file nén `Pebble-0.5.0-win.zip`).
+    - Dữ liệu người dùng (`mind.db`, `-wal`, `-shm`, `backups/`, `logs/pebble.log`, `characters/`, `config.json`) đặt tại `%APPDATA%\Pebble\` khi chạy bản `.exe` (`sys.frozen`); chạy từ mã nguồn giữ nguyên đường dẫn `my_pet/` cũ (`storage/mind.db`, `config.json`, `characters/`, `--db`).
+    - Bản `.exe` (frozen) **khóa cứng `debug = False`** (chặn `--debug`, `config.json`, menu `"Bảng debug"`, `trigger_debug_*`, `toggle_debug_floor`, `/tinhcach`, `/tinhcach reset`); chỉ mở lại khi đặt tường minh `PET_DEV=1`.
+    - Chống mở 2 bản cùng DB bằng Windows named mutex (`core/single_instance.py`, `CreateMutexW`/`CloseHandle` 64-bit); log lỗi xoay vòng `1 MiB × 3` (`pebble.log`) + hộp thoại báo lỗi ngắn; tự kiểm SQLite FTS5 và **chặn hạ cấp schema** (`SchemaDowngradeError`, không ghi/backup DB mới hơn); bảo vệ `sys.stdout`/`sys.stderr = None` cho bản `--windowed`.
     - Mục tiêu: bạn bè tải về, bấm chạy; chỉ Windows (`ctypes` Win32).
     - **Ngoại lệ công cụ build:** `PyInstaller` *one-folder* là công cụ đóng gói (build tool), **không** phải thư viện runtime.
-    - SQLite có sẵn trong Python, không cần cài thêm; phải gói kèm `schema.sql`, `migrations/*.sql`, `config.json` (`--add-data`); thêm bước tự kiểm lúc khởi động bản build (`init_schema` + thử tạo bảng FTS5).
-    - Dữ liệu người dùng (`mind.db`, `-wal`, `-shm`, `backups/`, `error.log`, `characters/`) đặt tại `%APPDATA%\my_pet\`, không cạnh `.exe`, không trong thư mục OneDrive; `--db` vẫn hoạt động khi chạy từ mã nguồn.
+    - SQLite có sẵn trong Python, không cần cài thêm; phải gói kèm `schema.sql`, `migrations/*.sql` (`datas`); không có thư mục `assets/` vì Pebble vẽ bằng Canvas code.
     - Bản build **KHÔNG** chứa `mind.db`, `characters/`, `design/` của tác giả (mỗi người một pet).
-    - Rủi ro: SmartScreen/antivirus báo nhầm `.exe` chưa ký, thiếu DLL Pillow, DPI. Khi hỗ trợ lỗi, bạn bè gửi `error.log`, **không** gửi file DB.
-    - **Cập nhật — MỨC 1 (làm ở `5a`, định hướng, chưa duyệt chi tiết):** cập nhật thủ công. Tác giả upload bản đóng gói (`PyInstaller` *one-folder*, `.zip`) lên GitHub Releases; người dùng giải nén đè lên thư mục cài cũ. Dữ liệu người dùng (`mind.db`, `config.json` của người dùng, thư mục ảnh nhân vật upload `characters/`) nằm ở `%APPDATA%\my_pet\`, ngoài thư mục cài nên cập nhật không đụng.
-    - **Yêu cầu cần có ở `5a` (định hướng, chưa duyệt chi tiết):** số phiên bản app lấy từ tag và hiển thị trong menu / `DebugPanel`; **chặn hạ cấp** (bản app cũ gặp DB có `schema_meta` cao hơn thì từ chối mở và báo rõ, không ghi); `config.json` thiếu khóa mới thì dùng giá trị mặc định (không vỡ khi bản mới thêm cờ).
-    - **Cập nhật — MỨC 2 (báo có bản mới, `5b`, chưa duyệt):** hỏi GitHub Releases qua `urllib` khi khởi động, chỉ hiện thông báo + link, có cờ tắt trong `config.json`, không gửi dữ liệu người dùng. Vì dự án đơn luồng nên phải xin duyệt riêng một trong hai phương án: gọi với timeout ngắn, hoặc một thread. **KHÔNG tự làm.**
-    - **Cập nhật — MỨC 3 (tự cập nhật và thay file): KHÔNG LÀM.** Lý do: Windows không ghi đè `.exe` đang chạy, cần chương trình phụ, dễ bị SmartScreen/antivirus báo vì không có chữ ký số.
-    - **Ghi chú SmartScreen (định hướng, chưa duyệt chi tiết):** `.exe` không ký số có thể hiện cảnh báo SmartScreen lần đầu mở; cần ghi rõ trong hướng dẫn gửi cho bạn bè.
+    - Rủi ro: SmartScreen/antivirus báo nhầm `.exe` chưa ký, thiếu DLL Pillow, DPI. Khi hỗ trợ lỗi, bạn bè gửi `logs/pebble.log`, **không** gửi file DB.
+    - **Cập nhật — MỨC 1 (làm ở `5a`):** cập nhật thủ công (giải nén đè `.zip` lên thư mục cũ; dữ liệu ở `%APPDATA%\Pebble\` không bị đụng).
+    - **Cập nhật — MỨC 2 (`5b`, chưa duyệt):** hỏi GitHub Releases qua `urllib`, chỉ thông báo + link. **KHÔNG tự làm.**
+    - **Cập nhật — MỨC 3 (tự cập nhật và thay file): KHÔNG LÀM.**
+    - **Ghi chú SmartScreen:** `.exe` không ký số có thể hiện cảnh báo SmartScreen lần đầu mở; ghi rõ trong hướng dẫn `5a.2`.
   - Tên pet do người dùng tự đặt; ảnh tham chiếu đặt trong `design/` (đã chặn ở `.gitignore`, không đưa lên repo public).
   - Nút tròn nổi nhỏ góc work area để gọi lại pet khi ẩn; nút bấm mở ô nhập là `Toplevel -toolwindow` để focus bàn phím & bộ gõ tiếng Việt ổn định; gọi `enable_dpi_awareness()` trước khi mở `Tk`.
   - **DPI single-scaling (`4a.1`):** `enable_dpi_awareness()` bật `PER_MONITOR_AWARE_V2` trước `tk.Tk()`, nên Canvas làm việc theo pixel vật lý 1:1 (không nhân đôi với `tk scaling`, vì `tk scaling` chỉ ảnh hưởng cỡ chữ theo point). `PetBodyWindow` đọc `screen_workarea.get_dpi_scale()` (`dpi / 96.0`) **một lần lúc khởi động** để tính `canvas_size = round(PET_BASE_SIZE * PET_SCALE * dpi_scale)`. Khi kéo pet sang màn hình thứ hai có tỉ lệ DPI khác, pet giữ nguyên kích thước pixel lúc khởi động (chưa tự đổi size theo `WM_DPICHANGED`) và không bị Windows DWM phóng mờ bitmap.
 
 ## Thứ tự slice còn lại
-Đã xong đến `slice-4c.1.3` (thả rơi + 10 kiểu té/ngã/đứng dậy/phản ứng + Q1 hạ êm, `272/272` test, schema `v12` — chờ người dùng thử tay trước khi sang `4c.1.4`).
+Đã xong đến `slice-5a.1` (chuẩn bị đóng gói `Pebble` `v0.5.0`: `%APPDATA%\Pebble\`, chặn hạ cấp schema, kiểm FTS5, mutex 1 phiên, log xoay vòng, khóa debug khi frozen, bảo vệ `stdout`/`stderr=None`, `284/284` test, schema `v12` — chờ duyệt trước khi làm `5a.2` build `.exe`).
 - **Thứ tự mới (ĐÃ CHỐT):**
   1. `slice-4c` (`4c.1`, `4c.1.1`, `4c.1.1.1`, `4c.1.2`, `4c.1.3` xong; còn `4c.1.4` = hành vi ở đỉnh `perch`/`spin_hop`, `4c.2` = cạnh cửa sổ thật cần ngoại lệ `ctypes` ở `sensors/window_edges.py`, `4c.3` = cắn treo con lắc). *Ràng buộc `4c`:* không tự leo/treo khi mệt/`so_set`/`doi`/`buon`/`tui`; có cờ tắt trong `config.json` và nút menu chuột phải; không thúc giục, không phạt khi vắng; lưu ý cache-miss khi xoay nhiều góc.
   2. `slice-4b` (chán/cô đơn; không thúc giục, không phạt khi vắng).

@@ -8,6 +8,7 @@ import random
 from dataclasses import dataclass
 from pathlib import Path
 
+from core import app_paths
 from core.body_state import BodyState
 from ui import ui_config as cfg
 
@@ -138,7 +139,7 @@ def get_recover_subphase(progress: float) -> tuple[str, float]:
 
 
 def _load_config_flag(key: str, config_path: Path | str | None, default: bool = True) -> bool:
-    cfg_file = Path(config_path) if config_path is not None else DEFAULT_CONFIG_PATH
+    cfg_file = Path(config_path) if config_path is not None else app_paths.get_config_path()
     try:
         raw = json.loads(cfg_file.read_text(encoding="utf-8"))
         return bool(raw.get(key, default))
@@ -147,7 +148,7 @@ def _load_config_flag(key: str, config_path: Path | str | None, default: bool = 
 
 
 def _save_config_flag(key: str, value: bool, config_path: Path | str | None) -> None:
-    cfg_file = Path(config_path) if config_path is not None else DEFAULT_CONFIG_PATH
+    cfg_file = Path(config_path) if config_path is not None else app_paths.get_config_path()
     data: dict[str, object] = {}
     if cfg_file.exists():
         try:
