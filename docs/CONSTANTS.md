@@ -1,6 +1,6 @@
 # Bảng hằng số cấu hình ProjectPet (`my_pet`)
 
-Tài liệu liệt kê toàn bộ các hằng số điều chỉnh và tham số mặc định có trong code tại thời điểm `slice-4c.1.1.1` (gồm các hằng số lõi `mind/vitality.py`, hằng số `WALK_*` tại `slice-4a.5`, `CHARACTER_*` tại `slice-4d.1`, `CLIMB_*` tại `slice-4c.1`/`slice-4c.1.1`/`slice-4c.1.1.1` trong `ui/ui_config.py`, `260/260` test).
+Tài liệu liệt kê toàn bộ các hằng số điều chỉnh và tham số mặc định có trong code tại thời điểm `slice-4c.1.2` (gồm các hằng số lõi `mind/vitality.py`, hằng số `WALK_*` tại `slice-4a.5`, `CHARACTER_*` tại `slice-4d.1`, `CLIMB_*`/`FLOOR_*` tại `slice-4c.1`–`slice-4c.1.2` trong `ui/ui_config.py`, `266/266` test).
 
 ## 1. Chỉ số bẩm sinh, năng lượng học, cảm xúc và stress (`mind/vitality.py`)
 
@@ -201,7 +201,10 @@ Tài liệu liệt kê toàn bộ các hằng số điều chỉnh và tham số
 | `CLIMB_FALL_MIN_ELAPSED_SEC` / `MIN_HEIGHT_PX` | `2.5` / `80` | Cận an toàn: không xét trượt khi mới leo `< 2.5 s` hoặc cách sàn `< 80 px` |
 | `CLIMB_FALL_EMOTION_FACTORS` | `phan_khich 3.3, vui/to_mo/hanh_dien 1.0, binh_thuong 0.25` | Hệ số rủi ro trượt (xác suất 10 s leo: `38.28%`, `13.61%`, `3.59%`, bị chặn `0.00%`) |
 | `CLIMB_LAND_DURATION_SEC` | `0.30` | Thời lượng cú hạ cánh squash + bụi (giây, `5` khung `60 ms`) |
-| `CLIMB_RECOVER_DURATION_SEC` / `SIT_DURATION_SEC` | `1.4` / `2.0` | Thời lượng phản ứng sau té (`laugh_bounce`/`look_up`/`brush_off` vs `sit_quiet`) |
+| `CLIMB_RECOVER_DURATION_SEC` / `CLIMB_RECOVER_SIT_DURATION_SEC` | `1.4` / `2.0` | Thời lượng phản ứng sau té (`laugh_bounce`/`look_up`/`brush_off` vs `sit_quiet`) |
 | `CLIMB_SLIP_TILT_DEG` | `18.0` | Biên độ chao đảo thân khi rơi vì trượt (`±18°`, bước `2°`) |
 | `COLOR_DUST_FILL` / `OUTLINE` / `COLOR_MOTION_LINE` | `"#b5b5b5"` / `"#6b6b6b"` / `"#444444"` | Màu cụm bụi hạ cánh và vạch chuyển động khi trượt |
 | `CLIMB_DEBUG_SLIP_AFTER_SEC` / `CLIMB_DEBUG_SLIP_HEIGHT_PAD_PX` | `0.85` / `120` | Thời gian leo trước khi tự trượt của nút `"Thử té"` (giây) và phần đệm độ cao trên `CLIMB_FALL_MIN_HEIGHT_PX` (px) |
+| `FLOOR_POLL_INTERVAL_SEC` / `FLOOR_CONFIRM_POLLS` | `0.5` / `2` | Chu kỳ poll sàn (giây) và số lần poll liên tiếp ổn định trước khi đổi sàn (chống nhấp nháy Alt+Tab) |
+| `FLOOR_SNAP_TOLERANCE_PX` / `FLOOR_DROP_MIN_PX` | `8` / `20` | Dung sai nhận diện pet đang đứng trên sàn cũ (px) và độ hạ sàn tối thiểu để kích hoạt rơi (px) |
+| `FLOOR_FULLSCREEN_TOLERANCE_PX` / `FLOOR_DEBUG_OFFSET_PX` | `2` / `48` | Dung sai nhận diện cửa sổ foreground phủ kín `rcMonitor` (px) và độ hạ sàn giả lập khi taskbar đã tự ẩn |

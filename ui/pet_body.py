@@ -67,6 +67,9 @@ class PetBodyWindow:
         self._tilt_offset = 0.0
         self._rng = random.Random()
         self._last_tick_mono = time.monotonic()
+        self._last_floor_poll_mono = self._last_tick_mono
+        self._debug_floor_override = False
+        self._deferred_floor_change = False
         self._allow_window_climb = climb_motion.load_allow_window_climb(self._config_path)
         self._playful_climb = climb_motion.load_playful_climb(self._config_path)
         self.climb = climb_motion.ClimbController(rng=self._rng)
@@ -100,6 +103,7 @@ class PetBodyWindow:
         self._dpi_scale = screen_workarea.get_dpi_scale()
         self._canvas_size = pet_geometry.compute_canvas_size(cfg.PET_SCALE, self._dpi_scale)
 
+        self.floor_tracker = climb_motion.FloorTracker(self._raw_work_area())
         work_area = self._work_area()
         wa_l, wa_t, wa_r, wa_b = work_area
         self._pet_x = wa_r - self._canvas_size - 48
@@ -274,19 +278,116 @@ class PetBodyWindow:
         self.render(self._current_state)
         self._schedule_tick()
 
-    def _work_area(self) -> tuple[int, int, int, int]:
-        wa = screen_workarea.get_work_area()
+    def _own_hwnds(self) -> set[int]:
+        hwnds: set[int] = set()
+        candidates: list[object] = [
+            getattr(self, "root", None),
+            getattr(self, "bubble_win", None),
+            getattr(self, "input_win", None),
+            getattr(self, "restore_win", None),
+        ]
+        if getattr(self, "debug_panel", None) is not None:
+            candidates.append(getattr(self.debug_panel, "win", None))
+        if getattr(self, "character_dialog", None) is not None:
+            candidates.append(getattr(self.character_dialog, "win", None))
+        for win in candidates:
+            if win is None:
+                continue
+            try:
+                hwnds.add(int(win.winfo_id()))  # type: ignore[attr-defined]
+            except Exception:
+                pass
+            try:
+                frame_hex = win.frame()  # type: ignore[attr-defined]
+                if frame_hex:
+                    hwnds.add(int(str(frame_hex), 16))
+            except Exception:
+                pass
+        return hwnds
+
+    def _raw_work_area(self) -> tuple[int, int, int, int]:
+        wa = screen_workarea.get_effective_work_area(
+            own_hwnds=self._own_hwnds(),
+            tolerance_px=cfg.FLOOR_FULLSCREEN_TOLERANCE_PX,
+        )
         if wa is not None:
             l, t, r, b = wa
-            return (
+            out = (
                 l + cfg.WORK_AREA_MARGIN,
                 t + cfg.WORK_AREA_MARGIN,
                 r - cfg.WORK_AREA_MARGIN,
                 b - cfg.WORK_AREA_MARGIN,
             )
-        sw = max(400, int(self.root.winfo_screenwidth()))
-        sh = max(300, int(self.root.winfo_screenheight()))
-        return (cfg.WORK_AREA_MARGIN, cfg.WORK_AREA_MARGIN, sw - cfg.WORK_AREA_MARGIN, sh - 48)
+        else:
+            sw = max(400, int(self.root.winfo_screenwidth()))
+            sh = max(300, int(self.root.winfo_screenheight()))
+            out = (cfg.WORK_AREA_MARGIN, cfg.WORK_AREA_MARGIN, sw - cfg.WORK_AREA_MARGIN, sh - 48)
+        if self._debug_floor_override:
+            info = screen_workarea.get_primary_monitor_info()
+            mon_b = (info[0][3] - cfg.WORK_AREA_MARGIN) if info is not None else out[3]
+            if mon_b > out[3]:
+                out = (out[0], out[1], out[2], mon_b)
+            else:
+                out = (out[0], out[1], out[2], out[3] + cfg.FLOOR_DEBUG_OFFSET_PX)
+        return out
+
+    def _work_area(self) -> tuple[int, int, int, int]:
+        tracker = getattr(self, "floor_tracker", None)
+        if tracker is not None:
+            return tracker.confirmed_work_area
+        return self._raw_work_area()
+
+    def _reposition_popups(self) -> None:
+        try:
+            if self.bubble_win.winfo_ismapped():
+                bw = max(120, self.bubble_win.winfo_width())
+                bh = max(40, self.bubble_win.winfo_height())
+                bx, by = pet_canvas.compute_bubble_position(
+                    self._pet_x,
+                    self._pet_y,
+                    self._canvas_size,
+                    self._canvas_size,
+                    bw,
+                    bh,
+                    self._work_area(),
+                )
+                self.bubble_win.geometry(f"+{bx}+{by}")
+        except Exception:
+            pass
+        try:
+            if self.input_win.winfo_ismapped():
+                self._position_input_popup()
+        except Exception:
+            pass
+
+    def _apply_confirmed_floor(
+        self,
+        prev_wa: tuple[int, int, int, int],
+        new_wa: tuple[int, int, int, int],
+    ) -> None:
+        nx, ny, new_moving, deferred = climb_motion.apply_floor_change(
+            self.climb,
+            prev_work_area=prev_wa,
+            new_work_area=new_wa,
+            pet_x=self._pet_x,
+            pet_y=self._pet_y,
+            canvas_size=self._canvas_size,
+            is_walking=self._is_moving,
+            dragging=(self._drag_origin is not None),
+            hidden=self._hidden,
+        )
+        if deferred:
+            self._deferred_floor_change = True
+            return
+        self._deferred_floor_change = False
+        moved = (nx, ny) != (self._pet_x, self._pet_y)
+        self._pet_x, self._pet_y = nx, ny
+        self._is_moving = new_moving
+        if not new_moving:
+            self._tilt_offset = 0.0
+        if moved:
+            self.root.geometry(f"+{nx}+{ny}")
+            self._reposition_popups()
 
     def render(self, state: BodyState) -> None:
         """Render BodyState onto the Canvas and optional BubblePopup."""
@@ -540,6 +641,14 @@ class PetBodyWindow:
         moved = self._drag_moved
         self._drag_origin = None
         self._drag_moved = False
+        if self._deferred_floor_change:
+            self._deferred_floor_change = False
+            wa = self._work_area()
+            new_floor_y = max(wa[1], wa[3] - self._canvas_size)
+            if self._pet_y > new_floor_y:
+                self._pet_y = new_floor_y
+                self.root.geometry(f"+{self._pet_x}+{self._pet_y}")
+                self._reposition_popups()
         if not moved:
             self._toggle_input_popup()
 
@@ -693,6 +802,34 @@ class PetBodyWindow:
         self.render(self._current_state)
         return None
 
+    def toggle_debug_floor(self) -> str:
+        """Toggle simulated floor between system taskbar and monitor bottom (works in preview)."""
+        self._debug_floor_override = not self._debug_floor_override
+        new_raw = self._raw_work_area()
+        changed, prev_wa, new_wa = self.floor_tracker.force_apply(new_raw)
+        if changed:
+            self._apply_confirmed_floor(prev_wa, new_wa)
+        if not self._closed:
+            self.render(self._current_state)
+        return (
+            "Sàn giả lập: Mép dưới màn hình"
+            if self._debug_floor_override
+            else "Sàn: Theo hệ thống (Taskbar)"
+        )
+
+    def reset_debug_floor(self) -> None:
+        """Reset simulated floor override back to system floor."""
+        if not self._debug_floor_override:
+            return
+        self._debug_floor_override = False
+        if self._closed:
+            return
+        new_raw = self._raw_work_area()
+        changed, prev_wa, new_wa = self.floor_tracker.force_apply(new_raw)
+        if changed:
+            self._apply_confirmed_floor(prev_wa, new_wa)
+        self.render(self._current_state)
+
     def _open_debug_panel(self) -> None:
         if not self.engine.debug or self._closed:
             return
@@ -714,6 +851,8 @@ class PetBodyWindow:
             on_refresh=lambda: self._refresh_from_engine(clear_bubble=False),
             on_trigger_climb=self.trigger_debug_climb,
             on_trigger_slip=self.trigger_debug_slip,
+            on_toggle_floor=self.toggle_debug_floor,
+            on_panel_close=self.reset_debug_floor,
         )
 
     def _dispatch(self, command: str) -> None:
@@ -771,11 +910,21 @@ class PetBodyWindow:
         self._last_tick_mono = now_mono
         self._phase = (self._phase + 1) % 10000
 
+        if (now_mono - self._last_floor_poll_mono) >= cfg.FLOOR_POLL_INTERVAL_SEC:
+            self._last_floor_poll_mono = now_mono
+            changed, prev_wa, new_wa = self.floor_tracker.observe(self._raw_work_area())
+            if changed:
+                self._apply_confirmed_floor(prev_wa, new_wa)
+
         if not self._hidden and self._drag_origin is None:
             if self.preview.is_active:
                 shown = self.preview.resolve(self._current_state)
                 blink = (self._phase % cfg.BLINK_EVERY_TICKS) == 0
-                if self.climb.state.debug_forced and self.climb.state.mode != "idle":
+                is_floor_drop = (
+                    self.climb.state.fall_reason == "floor_drop"
+                    and self.climb.state.mode != "idle"
+                )
+                if (self.climb.state.debug_forced or is_floor_drop) and self.climb.state.mode != "idle":
                     wa = self._work_area()
                     nx, ny = self.climb.step(
                         dt_sec,
@@ -795,6 +944,7 @@ class PetBodyWindow:
                     if (nx, ny) != (self._pet_x, self._pet_y):
                         self._pet_x, self._pet_y = nx, ny
                         self.root.geometry(f"+{nx}+{ny}")
+                        self._reposition_popups()
                     self.painter.draw(
                         self.canvas,
                         shown,
@@ -847,6 +997,7 @@ class PetBodyWindow:
                     if (nx, ny) != (self._pet_x, self._pet_y):
                         self._pet_x, self._pet_y = nx, ny
                         self.root.geometry(f"+{nx}+{ny}")
+                        self._reposition_popups()
                 else:
                     self._walk_ticks_left -= 1
                     if self._walk_ticks_left <= 0:
@@ -941,6 +1092,7 @@ class PetBodyWindow:
         if self._closed:
             return
         self._closed = True
+        self._debug_floor_override = False
         self.climb.cancel_for_drag()
         if self._anim_timer_id is not None:
             try:

@@ -188,7 +188,7 @@ class ClimbController:
 
     def current_effect(self) -> str:
         """Return active visual overlay key for renderers ('slip', 'land', 'recover_*', or '')."""
-        if self.state.mode == "fall" and self.state.fall_reason == "slip":
+        if self.state.mode == "fall" and self.state.fall_reason in ("slip", "floor_drop"):
             return "slip"
         if self.state.mode == "land":
             return "land"
@@ -300,6 +300,30 @@ class ClimbController:
         self.state.active_limit_sec = 0.0
         return (nx, ny)
 
+    def start_floor_drop(
+        self,
+        pet_x: int,
+        pet_y: int,
+        canvas_size: int,
+        work_area: tuple[int, int, int, int],
+    ) -> tuple[int, int]:
+        """Start a gravity fall caused by the floor lowering (ignores emotion/climb flags)."""
+        wa_l, wa_t, wa_r, wa_b = work_area
+        floor_y = max(wa_t, wa_b - canvas_size)
+        nx = min(max(pet_x, wa_l), max(wa_l, wa_r - canvas_size))
+        ny = min(max(pet_y, wa_t), floor_y)
+        self.state.mode = "fall"
+        self.state.fall_reason = "floor_drop"
+        self.state.fall_speed = 0.0
+        self.state.recover_style = ""
+        self.state.sub_elapsed_sec = 0.0
+        self.state.sub_duration_sec = 0.0
+        self.state.active_elapsed_sec = 0.0
+        self.state.active_limit_sec = 0.0
+        self.state.debug_forced = False
+        self.state.debug_slip_after_sec = 0.0
+        return (nx, ny)
+
     def cancel_for_drag(self) -> None:
         self.state.mode = "idle"
         self.state.fall_speed = 0.0
@@ -347,12 +371,14 @@ class ClimbController:
                 self.cancel_for_drag()
             return (pet_x, pet_y)
 
-        if preview_active and (not self.state.debug_forced):
+        is_floor_drop = self.state.fall_reason == "floor_drop" and self.state.mode != "idle"
+
+        if preview_active and (not self.state.debug_forced) and (not is_floor_drop):
             if self.state.mode != "idle":
                 self.cancel_for_drag()
             return (pet_x, pet_y)
 
-        if not allow_climb:
+        if (not allow_climb) and (not is_floor_drop):
             self.state.debug_forced = False
             self.state.debug_slip_after_sec = 0.0
             if preview_active and self.state.mode != "idle":
@@ -407,12 +433,15 @@ class ClimbController:
             ny = min(floor_y, pet_y + round(self.state.fall_speed))
             nx = min(max(pet_x, wa_l), max(wa_l, wa_r - canvas_size))
             if ny >= floor_y:
-                if not allow_climb:
+                if (not allow_climb) and (not is_floor_drop):
                     self.cancel_for_drag()
                     return (nx, floor_y)
-                should_land = (playful_climb or self.state.debug_forced) and (
-                    (self.state.fall_reason == "slip")
-                    or (self.state.fall_reason == "blocked" and state.primary in ("buon", "tui"))
+                should_land = is_floor_drop or (
+                    (playful_climb or self.state.debug_forced)
+                    and (
+                        (self.state.fall_reason == "slip")
+                        or (self.state.fall_reason == "blocked" and state.primary in ("buon", "tui"))
+                    )
                 )
                 if should_land:
                     self.state.mode = "land"
@@ -425,7 +454,7 @@ class ClimbController:
             return (nx, ny)
 
         if self.state.mode == "land":
-            if (not allow_climb) or (not (playful_climb or self.state.debug_forced)):
+            if (not is_floor_drop) and ((not allow_climb) or (not (playful_climb or self.state.debug_forced))):
                 self.cancel_for_drag()
                 return (pet_x, floor_y)
             self.state.sub_elapsed_sec += dt
@@ -445,7 +474,7 @@ class ClimbController:
             return (pet_x, floor_y)
 
         if self.state.mode == "recover":
-            if (
+            if (not is_floor_drop) and (
                 (not allow_climb)
                 or (not (playful_climb or self.state.debug_forced))
                 or ("met" in state.tags)
@@ -477,3 +506,126 @@ class ClimbController:
                 return self.start_climb(pet_x, pet_y, canvas_size, work_area)
 
         return (pet_x, pet_y)
+
+
+class FloorTracker:
+    """Confirms work-area changes across consecutive polls to prevent Alt+Tab flicker."""
+
+    def __init__(
+        self,
+        initial_work_area: tuple[int, int, int, int],
+        *,
+        confirm_polls: int = cfg.FLOOR_CONFIRM_POLLS,
+    ) -> None:
+        self.confirmed_work_area: tuple[int, int, int, int] = initial_work_area
+        self.confirm_polls = max(1, int(confirm_polls))
+        self._pending_work_area: tuple[int, int, int, int] | None = None
+        self._pending_count: int = 0
+
+    def observe(
+        self,
+        raw_work_area: tuple[int, int, int, int],
+    ) -> tuple[bool, tuple[int, int, int, int], tuple[int, int, int, int]]:
+        """Observe one poll sample; returns (changed, prev_confirmed, new_confirmed)."""
+        if raw_work_area == self.confirmed_work_area:
+            self._pending_work_area = None
+            self._pending_count = 0
+            return (False, self.confirmed_work_area, self.confirmed_work_area)
+        if raw_work_area == self._pending_work_area:
+            self._pending_count += 1
+        else:
+            self._pending_work_area = raw_work_area
+            self._pending_count = 1
+        if self._pending_count >= self.confirm_polls:
+            prev = self.confirmed_work_area
+            self.confirmed_work_area = raw_work_area
+            self._pending_work_area = None
+            self._pending_count = 0
+            return (True, prev, self.confirmed_work_area)
+        return (False, self.confirmed_work_area, self.confirmed_work_area)
+
+    def force_apply(
+        self,
+        work_area: tuple[int, int, int, int],
+    ) -> tuple[bool, tuple[int, int, int, int], tuple[int, int, int, int]]:
+        """Immediately apply work_area (used by debug floor toggle) and clear pending state."""
+        self._pending_work_area = None
+        self._pending_count = 0
+        if work_area == self.confirmed_work_area:
+            return (False, self.confirmed_work_area, self.confirmed_work_area)
+        prev = self.confirmed_work_area
+        self.confirmed_work_area = work_area
+        return (True, prev, work_area)
+
+
+def apply_floor_change(
+    ctrl: ClimbController,
+    *,
+    prev_work_area: tuple[int, int, int, int],
+    new_work_area: tuple[int, int, int, int],
+    pet_x: int,
+    pet_y: int,
+    canvas_size: int,
+    is_walking: bool,
+    dragging: bool,
+    hidden: bool,
+) -> tuple[int, int, bool, bool]:
+    """React to a confirmed floor change across all pet modes.
+
+    Returns (nx, ny, new_is_walking, deferred).
+    """
+    prev_floor_y = max(prev_work_area[1], prev_work_area[3] - canvas_size)
+    new_wa_l, new_wa_t, new_wa_r, new_wa_b = new_work_area
+    new_floor_y = max(new_wa_t, new_wa_b - canvas_size)
+    nx = min(max(pet_x, new_wa_l), max(new_wa_l, new_wa_r - canvas_size))
+
+    # Dragging: defer reaction until pointer release.
+    if dragging:
+        return (pet_x, pet_y, is_walking, True)
+
+    # Hidden: cancel active motion without starting a drop animation; snap if on old floor or below new floor.
+    if hidden:
+        if ctrl.state.mode != "idle":
+            ctrl.cancel_for_drag()
+        if pet_y > new_floor_y or abs(pet_y - prev_floor_y) <= cfg.FLOOR_SNAP_TOLERANCE_PX:
+            ny = new_floor_y
+        else:
+            ny = min(max(pet_y, new_wa_t), new_floor_y)
+        return (nx, ny, False, False)
+
+    # Climbing: cancel climb first, then handle against the new floor.
+    if ctrl.state.mode in ("climb_up", "climb_down"):
+        ctrl.cancel_for_drag()
+        if pet_y > new_floor_y:
+            return (nx, new_floor_y, False, False)
+        if new_floor_y - pet_y >= cfg.FLOOR_DROP_MIN_PX:
+            dx, dy = ctrl.start_floor_drop(nx, pet_y, canvas_size, new_work_area)
+            return (dx, dy, False, False)
+        return (nx, new_floor_y, False, False)
+
+    # Already falling: keep horizontal clamp and ensure pet is not below new floor.
+    if ctrl.state.mode == "fall":
+        return (nx, min(max(pet_y, new_wa_t), new_floor_y), False, False)
+
+    # Land / recover: follow floor up or drop if floor lowered significantly beneath pet.
+    if ctrl.state.mode in ("land", "recover"):
+        if pet_y > new_floor_y:
+            return (nx, new_floor_y, False, False)
+        if new_floor_y - pet_y >= cfg.FLOOR_DROP_MIN_PX:
+            dx, dy = ctrl.start_floor_drop(nx, pet_y, canvas_size, new_work_area)
+            return (dx, dy, False, False)
+        return (nx, new_floor_y, False, False)
+
+    # Idle or walking:
+    if pet_y > new_floor_y:
+        # Floor rose above pet -> push pet up cleanly onto the new floor.
+        return (nx, new_floor_y, is_walking, False)
+    if new_floor_y > pet_y and abs(pet_y - prev_floor_y) <= cfg.FLOOR_SNAP_TOLERANCE_PX:
+        # Pet was standing on the old floor and the floor lowered.
+        if new_floor_y - pet_y >= cfg.FLOOR_DROP_MIN_PX:
+            dx, dy = ctrl.start_floor_drop(nx, pet_y, canvas_size, new_work_area)
+            return (dx, dy, False, False)
+        return (nx, new_floor_y, is_walking, False)
+
+    # Pet was intentionally floating above the old floor (leave untouched until 4c.1.3).
+    return (nx, min(max(pet_y, new_wa_t), new_floor_y), is_walking, False)

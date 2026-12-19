@@ -60,6 +60,8 @@ class DebugPanel:
         on_refresh: Callable[[], None] | None = None,
         on_trigger_climb: Callable[[], str | None] | None = None,
         on_trigger_slip: Callable[[], str | None] | None = None,
+        on_toggle_floor: Callable[[], str] | None = None,
+        on_panel_close: Callable[[], None] | None = None,
     ) -> None:
         if not engine.debug:
             raise RuntimeError("DebugPanel cannot open when debug=False")
@@ -71,6 +73,8 @@ class DebugPanel:
         self.on_refresh = on_refresh
         self.on_trigger_climb = on_trigger_climb
         self.on_trigger_slip = on_trigger_slip
+        self.on_toggle_floor = on_toggle_floor
+        self.on_panel_close = on_panel_close
         self._closed = False
 
         self.win = tk.Toplevel(parent)
@@ -182,6 +186,15 @@ class DebugPanel:
                 command=self._on_click_slip,
             ).pack(side=tk.LEFT, padx=(6, 0))
 
+        if self.on_toggle_floor is not None:
+            floor_frame = tk.Frame(self.win)
+            floor_frame.pack(fill=tk.X, padx=10, pady=(0, 4))
+            tk.Button(
+                floor_frame,
+                text="Sàn: Taskbar ↔ Mép dưới",
+                command=self._on_click_toggle_floor,
+            ).pack(side=tk.LEFT)
+
         self.action_msg_label = tk.Label(
             self.win,
             text="",
@@ -211,6 +224,12 @@ class DebugPanel:
         if self.on_trigger_slip is None:
             return
         msg = self.on_trigger_slip()
+        self.action_msg_label.configure(text=msg or "")
+
+    def _on_click_toggle_floor(self) -> None:
+        if self.on_toggle_floor is None:
+            return
+        msg = self.on_toggle_floor()
         self.action_msg_label.configure(text=msg or "")
 
     def _set_preset(self, primary: str, tags: tuple[str, ...] = ()) -> None:
@@ -270,6 +289,11 @@ class DebugPanel:
         if self._closed:
             return
         self._closed = True
+        if self.on_panel_close is not None:
+            try:
+                self.on_panel_close()
+            except Exception:
+                pass
         try:
             if self.win.winfo_exists():
                 self.win.destroy()
