@@ -5,11 +5,11 @@
 `my_pet` là ứng dụng desktop pet bằng Python 3 sử dụng bộ nhớ SQLite cục bộ, hướng tới mô hình pet được **nuôi và dạy như người**: học khái niệm, học cách đáp lời theo ngữ cảnh, học luật có lý do/mức độ, có ý chí phản biện theo mức độ thấm luật, có chỉ số bẩm sinh, năng lượng học (mệt) và stress cảm xúc.
 
 **Các ràng buộc cứng (kiểm chứng trong code hiện tại):**
-- Chỉ dùng thư viện chuẩn Python (`sqlite3`, `tkinter`, `unicodedata`, `re`, `json`, `pathlib`, `argparse`, `traceback`, `random`, `math`, `time`; và `ctypes` chỉ cho `sensors/`, đo RAM bằng `GetProcessMemoryInfo`), không cài gói ngoài. Mọi slice muốn dùng thư viện ngoài hoặc thread đều phải xin duyệt riêng kèm lý do và đo tải (xem [docs/DECISIONS.md](file:///c:/Users/duy/OneDrive/Desktop/PET/my_pet/docs/DECISIONS.md)).
+- Chỉ dùng thư viện chuẩn Python (`sqlite3`, `tkinter`, `unicodedata`, `re`, `json`, `pathlib`, `argparse`, `traceback`, `random`, `math`, `time`; và `ctypes` chỉ cho `sensors/`, đo RAM bằng `GetProcessMemoryInfo`). Ngoại lệ đã duyệt: **`Pillow`** (`PIL.Image`, `PIL.ImageTk`, **import mềm**, chỉ trong `ui/` cho sprite tùy biến; thiếu Pillow thì chạy Pebble thuần stdlib) và công cụ build **`PyInstaller` one-folder** (định hướng `slice-5a`, không phải thư viện runtime). Mọi slice khác muốn dùng thư viện ngoài hoặc thread đều phải xin duyệt riêng kèm lý do và đo tải (xem [docs/DECISIONS.md](file:///c:/Users/duy/OneDrive/Desktop/PET/my_pet/docs/DECISIONS.md)).
 - **Ngân sách RAM `< 500MB` toàn tiến trình** (mức mềm `~350MB`, xem [docs/DECISIONS.md](file:///c:/Users/duy/OneDrive/Desktop/PET/my_pet/docs/DECISIONS.md)).
 - **Đơn luồng (`single-threaded`):** không tạo thread; mọi lịch cập nhật/ẩn nút UI chạy qua `root.after()` trong [ui/chat_window.py](file:///c:/Users/duy/OneDrive/Desktop/PET/my_pet/ui/chat_window.py).
 - **SQL thuần chỉ nằm trong `storage/`:** chỉ [storage/db.py](file:///c:/Users/duy/OneDrive/Desktop/PET/my_pet/storage/db.py), [storage/queries.py](file:///c:/Users/duy/OneDrive/Desktop/PET/my_pet/storage/queries.py), [storage/schema.sql](file:///c:/Users/duy/OneDrive/Desktop/PET/my_pet/storage/schema.sql) và `storage/migrations/` chứa SQL.
-- **Bảo vệ dữ liệu cục bộ:** [.gitignore](file:///c:/Users/duy/OneDrive/Desktop/PET/my_pet/.gitignore) chặn `storage/mind.db`, `*.db`, `*.db-wal`, `*.db-shm`, `storage/backups/`, `*.bak*`, `storage/error.log`.
+- **Bảo vệ dữ liệu cục bộ:** [.gitignore](file:///c:/Users/duy/OneDrive/Desktop/PET/my_pet/.gitignore) chặn `storage/mind.db`, `*.db`, `*.db-wal`, `*.db-shm`, `storage/backups/`, `*.bak*`, `storage/error.log`, `design/`, `characters/`.
 - **An toàn schema:** nâng version qua `schema_meta` + file `NNN_*.sql`; trước khi migrate DB đã tồn tại (`version >= 1`), `db.init_schema` bắt buộc backup bằng `sqlite3.Connection.backup()`.
 - **Nguyên tắc hành vi:** lệnh hệ thống (`thoát`, `sao lưu`) không bao giờ bị chặn kể cả khi pet mệt hay dỗi ([core/engine.py:Engine.handle](file:///c:/Users/duy/OneDrive/Desktop/PET/my_pet/core/engine.py)); pet luôn xưng `"con"`; không dùng LLM và không dùng framework ML trong RAM; ngoại lệ DUY NHẤT là bộ phân loại lớp 1 thuần stdlib (`< ~20MB`), đã duyệt hướng, xem [docs/DECISIONS.md](file:///c:/Users/duy/OneDrive/Desktop/PET/my_pet/docs/DECISIONS.md).
 
@@ -18,7 +18,8 @@
 ```text
 +---------------------------------------------------------------+
 |  ui / sensors                                                 |
-|    main.py -> ui/pet_body.py (pet_geometry, pet_canvas, ui_cfg|
+|    main.py -> ui/pet_body.py (character_painter/dialog,       |
+|               pet_geometry, pet_canvas, ui_config)            |
 |            -> ui/chat_window.py, debug_panel.py    cli.py     |
 |    sensors/{mem_stats, screen_workarea}.py (ctypes, không SQL)|
 +------------------------------+--------------------------------+
@@ -51,10 +52,12 @@
 |---|---|---|
 | `main.py` | Điểm vào GUI: bật DPI awareness, chọn `--ui body|chat` (mặc định `body`), chặn tua trên `mind.db` thật, tiêm `mem_stats` | `storage.db`, `core.*`, `sensors.*`, `ui.*` |
 | `cli.py` | Giao diện dòng lệnh REPL (hỗ trợ `--db`, `--debug`), gọi `record_session_open()`, tiêm `mem_stats.get_process_memory_mb`, giữ `handle_line` | `storage.db`, `core.engine`, `sensors.mem_stats` |
-| `ui/ui_config.py` | Tham số giao diện tập trung: màu thiết kế (`#8a8a8a`/`#6b6b6b`/`#b5b5b5`/`#111111`), key `#ff00fe`, kích thước, FPS, TTL | — |
+| `ui/ui_config.py` | Tham số giao diện tập trung: màu thiết kế (`#8a8a8a`/`#6b6b6b`/`#b5b5b5`/`#111111`), key `#ff00fe`, kích thước, FPS, TTL, `WALK_*`, `CHARACTER_*` | — |
 | `ui/pet_geometry.py` | Tọa độ chuẩn hóa `0..1` cho hình Pebble (thân đá, 3 rãnh, họa tiết 4 thùy, 4 chân, đuôi dày, 2 mắt, mõm) & hàm biến đổi thuần (không `tkinter`, không SQL) | `ui.ui_config` |
-| `ui/pet_canvas.py` | Toán học vùng màn hình/bong bóng/tư thế (`ACTIVE_FRAME_MS` lúc preview/di chuyển/hoạt động, `IDLE_FRAME_MS` lúc nhàn) & bộ vẽ đa giác phẳng `tk.Canvas` (không anti-alias) cho đủ 6 trường biểu cảm Pebble | `core.body_state`, `ui.pet_geometry`, `ui.ui_config` |
-| `ui/pet_body.py` | Vật thể nổi tự do `-topmost` + `-transparentcolor`, bong bóng `Toplevel`, ô nhập `-toolwindow`, nút tròn gọi lại, scale DPI 1 lần lúc mở, chạy hoạt ảnh preview 16 FPS & quay về `350 ms` khi thoát preview qua `root.after()` | `tkinter`, `core.*`, `sensors.screen_workarea`, `ui.*` |
+| `ui/pet_canvas.py` | Toán học vùng màn hình/bong bóng/tư thế/bước chân (`compute_walk_offsets`, `render_pet_frame`, giữ `draw_pet` 6 tham số) & bộ vẽ đa giác phẳng `tk.Canvas` (không anti-alias) | `core.body_state`, `ui.pet_geometry`, `ui.ui_config` |
+| `ui/character_painter.py` | Giao diện `CharacterPainter`, `PebblePainter` (mặc định), `SpritePainter` (Pillow **import mềm** chỉ trong `ui/`, LRU cache `PhotoImage`, chuyển động & overlay chung, validate/import 1 ảnh) | `core.body_state`, `ui.pet_canvas`, `ui.ui_config`, `PIL` (soft) |
+| `ui/character_dialog.py` | Hộp thoại `Toplevel` quản lý nhân vật: cảnh báo bản quyền, danh sách gói, upload 1 PNG, bấm lên ảnh đặt `anchor_feet`/`anchor_mouth`, hướng ảnh gốc, nút "Về Pebble mặc định" | `tkinter`, `ui.character_painter`, `ui.ui_config` |
+| `ui/pet_body.py` | Vật thể nổi tự do `-topmost` + `-transparentcolor`, gọi `self.painter.draw(...)`, menu chuột phải `"Nhân vật..."`/`"Về Pebble mặc định"`, bong bóng `Toplevel`, ô nhập `-toolwindow`, nút tròn gọi lại, `root.after()` | `tkinter`, `core.*`, `sensors.screen_workarea`, `ui.*` |
 | `ui/debug_panel.py` | Cửa sổ debug (`debug=True`): bảng trạng thái, RAM, tua thời gian (`AdjustableClock`), đặt trạng thái mẫu chỉ trong RAM, reset | `tkinter`, `core.*`, `mind.expressions`, `ui.ui_config` |
 | `ui/chat_window.py` | Cửa sổ chat dự phòng (`--ui chat`), nút `Nhật ký`, nút ngữ cảnh, `root.after()` cập nhật debug, ghi `storage/error.log` | `tkinter`, `core.engine`, `mind.vitality` (`UI_ENERGY_REFRESH_MS`) |
 | `sensors/mem_stats.py` | Đọc `WorkingSetSize` và `PeakWorkingSetSize` qua Windows `ctypes` (`GetProcessMemoryInfo`), an toàn ngoài Windows, không SQL | `ctypes`, `os` |
@@ -159,6 +162,9 @@ Toàn bộ hằng số tuning (tên, giá trị, file, ý nghĩa) được tách
 | (g1) `PetBodyWindow` mở & nhàn rỗi (`slice-4a`) | DB tạm mới / Bản sao `mind.db` | `32.1` / `33.3 MB` (`32.14` / `33.27`) | `32.1` / `33.3 MB` (`32.14` / `33.27`) | Đạt (~9.5% / ~6.7%) |
 | (g2) `PetBodyWindow` sau 20 lượt + 9 biểu cảm (`slice-4a`) | DB tạm mới / Bản sao `mind.db` | `32.9` / `32.8 MB` (`32.92` / `32.78`) | `32.9` / `32.8 MB` (`32.92` / `32.79`) | Đạt (~9.4% / ~6.6%) |
 | (g3) `PetBodyWindow` + `DebugPanel` + preview + tua (`slice-4a`) | DB tạm mới / Bản sao `mind.db` | `32.9` / `33.1 MB` (`32.90` / `33.14`) | `32.9` / `33.1 MB` (`32.91` / `33.15`) | Đạt (~9.5% / ~6.6%) |
+| (h) `PetBodyWindow` đi dạo 60 khung (`slice-4a.5`, vẽ thuần ~`4.6 ms` / full ~`14.9 ms`) | DB tạm mới | `34.07 MB` | `34.09 MB` | Đạt (~9.7% / ~6.8%) |
+| (i1) `PetBodyWindow` Pebble / 1 sprite / 13 sprite ở **DPI 100% `200×200`** (`slice-4d.1`, cold ~`21.8 ms`, warm ~`0.66 ms` thuần) | DB tạm mới | `36.12` / `41.91` / `45.94 MB` | `36.13` / `41.91` / `45.94 MB` | Đạt (~13.1% / ~9.2%) |
+| (i2) `PetBodyWindow` Pebble / 1 sprite / 13 sprite ở **DPI 150% `300×300`** (`slice-4d.1`, cold ~`44.6 ms`, warm ~`2.49 ms` thuần) | DB tạm mới | `36.06` / `46.15` / `55.21 MB` | `36.07` / `46.16` / `55.21 MB` | Đạt (~15.8% / ~11.0%) |
 
 ## 7. Quy ước làm việc
 
@@ -172,13 +178,14 @@ Toàn bộ hằng số tuning (tên, giá trị, file, ý nghĩa) được tách
 
 ## 8. Trạng thái hiện tại
 
-- **Các slice đã xong theo `git tag`:** `slice-2` (gồm lát 1+2), `slice-2.1`, `slice-3a`, `slice-3a.1`, `slice-3a.2`, `slice-3a.3`, `slice-3a.4`, `slice-3a.5`, `slice-3a.6`, `slice-3a.7`, `slice-3b.1`, `slice-3b.2`, `slice-3b.2.1`, `slice-3b.2.2`, `slice-3b.2.2.1`, `slice-3b.2.3`, `slice-3b.2.3.1`, `slice-3b.4`, `slice-3b.4.1`, `slice-3b.5`, `slice-3b.5.1`, `slice-3b.5.2`, `slice-3b.3`, `slice-3b.6`, `slice-3b.6.1`, `slice-4a`.
-- **Trạng thái phiên bản:** tag `slice-4a` (200/200 test pass, schema version `12`, migration mới nhất: `012_personality.sql`).
-- **Thứ tự slice còn lại:** `SPIKE B` (`experiments/godot_spike/`, đo & so sánh, không merge) → `slice-4b` (chán/cô đơn) → `slice-4c` (leo/treo cửa sổ) → lớp 1 (5 bước) *(ghi chú: lớp 1 lùi sau `slice 4` nên giữa hai giai đoạn pet chỉ hiểu chửi bằng luật)* → phần sau (đề xuất, chưa duyệt): nhận biết hoàn cảnh → trò nhỏ với pet → xem cùng → khung kỹ năng → thao tác bằng làm mẫu.
+- **Các slice đã xong theo `git tag`:** `slice-2` (gồm lát 1+2), `slice-2.1`, `slice-3a`, `slice-3a.1`..`3a.7`, `slice-3b.1`, `slice-3b.2`, `slice-3b.2.1`, `slice-3b.2.2`, `slice-3b.2.2.1`, `slice-3b.2.3`, `slice-3b.2.3.1`, `slice-3b.4`, `slice-3b.4.1`, `slice-3b.5`, `slice-3b.5.1`, `slice-3b.5.2`, `slice-3b.3`, `slice-3b.6`, `slice-3b.6.1`, `slice-4a`, `slice-4a.1`, `slice-4a.1.1`, `slice-4a.1.2`, `slice-4a.2`, `slice-4a.3`, `slice-4a.3.0`, `slice-4a.3.1`, `slice-4a.3.2`, `slice-4a.4`, `slice-4a.4.1`, `slice-4a.4.2`, `slice-4a.4.3`, `slice-4a.5`, `slice-4d.1`, `slice-4d.1.1`.
+- **Module mới bổ sung sau `4a`:** `ui/character_painter.py` (`CharacterPainter`, `PebblePainter`, `SpritePainter`), `ui/character_dialog.py`.
+- **Trạng thái phiên bản:** tag `slice-4d.1.1` (**`244/244`** test pass, schema version `12`, migration mới nhất: `012_personality.sql`).
+- **Thứ tự slice còn lại:** `slice-4c` (leo lên / đi xuống / cắn rồi treo; PLAN trước; cả Pebble và sprite; đề xuất `4c.1` leo cạnh màn hình, `4c.2` cạnh cửa sổ thật cần ngoại lệ `ctypes` ở `sensors/window_edges.py`, `4c.3` cắn treo) → `slice-4b` (chán/cô đơn; không thúc giục, không phạt khi vắng) → `slice-5a` (đóng gói `.exe` PyInstaller one-folder cho Windows) → lớp 1 (5 bước) → phần sau (đề xuất, chưa duyệt): nhận biết hoàn cảnh → trò nhỏ với pet → xem cùng → khung kỹ năng → thao tác bằng làm mẫu. *(`slice-4d.2` tạm dừng theo yêu cầu; `SPIKE B` hoãn hẳn.)*
 
 ## 9. Lệch / Rủi ro
 
-1. **Chưa có tính năng đã chốt cho các slice sắp tới:** chưa có phần `4b` (chán/cô đơn), `4c` (leo/treo cửa sổ), SPIKE B Godot (`experiments/godot_spike/`) và phần `consolidation`.
+1. **Chưa có tính năng sắp tới:** chưa có phần `4c` (leo/xuống/cắn treo), `4b` (chán/cô đơn), `5a` (đóng gói `.exe` Windows) và phần `consolidation`. `slice-4d.2` (bộ ảnh cảm xúc) đang tạm dừng; `SPIKE B` (Godot) đã hoãn hẳn. Rủi ro `slice-4d.1`: cache-miss xoay góc `150% DPI` có thể lên ~`44.6 ms` (sát khung `60 ms`).
 2. **Dữ liệu chồng chéo trong schema:** tồn tại song song `vital_state` (thang `0..1`, bị `/chieu` sửa `energy`, `hunger`, `irritation` trong `mind/rules.py`) với `pet_study_energy` và `pet_stress` (thang `0..100` trong `mind/vitality.py`) — giữ nguyên tách biệt tới `slice 4`.
 3. **Bảng & trường chưa khai thác:** bảng `memories` / `memories_fts` chỉ được test FTS ở `tests/test_slice1.py`, chưa có luồng sản phẩm nào ghi/đọc; hai chỉ số `memory` và `stubbornness` trong `pet_traits` mới chỉ lưu, chưa tác động hành vi.
 4. **Luồng `phrase_memory` bị rẽ nhánh một nửa:** `Engine` vẫn hỗ trợ dạy `dạy nói:` vào `phrase_memory`, nhưng nhánh `chat` không còn gọi `language.generate()` từ Slice 3a.3; hàm `language.correct()` giữ lại chỉ để phục vụ test cũ (`test_slice2.py`), và `language.find_unknown_word()` vẫn đọc `phrase_memory` (`next_token` và `context_key`) làm từ đã biết.
@@ -194,3 +201,7 @@ Toàn bộ hằng số tuning (tên, giá trị, file, ý nghĩa) được tách
 2. **Đã quyết (Q4):** giữ nguyên `phrase_memory`.
 3. **Đã quyết (Q5 — `slice-3b.5.1`):** câu vừa khen vừa chửi nhắm vào pet được coi là **chửi nhẹ** — nhân `MIXED_INSULT_FACTOR = 0.6` lên stress, hurt và sẹo; phần khen bị vô hiệu hoàn toàn; đáp theo nhánh chửi.
 4. **Backlog chửi không dấu mở rộng:** tạm hoãn ở `3b.2.3` (ví dụ `"do khon nan"` xung đột `"do"` = `"vì"`), chờ thiết kế riêng nếu muốn mở rộng sau.
+5. **Biểu cảm Pebble đã đạt chưa:** tạm dừng chỉnh để ưu tiên `slice-4c`, chờ người dùng quay lại liệt kê trạng thái cần sửa.
+6. **Pebble chỉ là mặc định tạm thời**, chưa phải nhân vật vĩnh viễn.
+7. **Nhân vật upload:** chốt dùng bộ ảnh theo cảm xúc (`slice-4d.2`, đang tạm dừng) hay chỉ giữ một ảnh duy nhất.
+8. **Đóng gói đa nền tảng:** bạn bè sẽ chạy bản đóng gói Windows (`slice-5a`) hay cần hỗ trợ thêm nền tảng khác.
