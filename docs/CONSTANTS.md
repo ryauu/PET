@@ -1,6 +1,6 @@
 # Bảng hằng số cấu hình ProjectPet (`my_pet`)
 
-Tài liệu liệt kê toàn bộ các hằng số điều chỉnh và tham số mặc định có trong code tại thời điểm `slice-4c.1` (gồm các hằng số lõi `mind/vitality.py`, hằng số `WALK_*` tại `slice-4a.5`, `CHARACTER_*` tại `slice-4d.1`, `CLIMB_*` tại `slice-4c.1` trong `ui/ui_config.py`, `249/249` test).
+Tài liệu liệt kê toàn bộ các hằng số điều chỉnh và tham số mặc định có trong code tại thời điểm `slice-4c.1.1` (gồm các hằng số lõi `mind/vitality.py`, hằng số `WALK_*` tại `slice-4a.5`, `CHARACTER_*` tại `slice-4d.1`, `CLIMB_*` tại `slice-4c.1`/`slice-4c.1.1` trong `ui/ui_config.py`, `254/254` test).
 
 ## 1. Chỉ số bẩm sinh, năng lượng học, cảm xúc và stress (`mind/vitality.py`)
 
@@ -193,6 +193,14 @@ Tài liệu liệt kê toàn bộ các hằng số điều chỉnh và tham số
 | `CHARACTER_DEFAULT_ANCHOR_FEET` / `ANCHOR_MOUTH` | `(0.50, 0.96)` / `(0.50, 0.45)` | Điểm neo chân/miệng mặc định khi upload nhanh 1 ảnh (có thể bấm lên ảnh để chỉnh lại) |
 | `CLIMB_STEP_UP_PX` / `CLIMB_STEP_DOWN_PX` | `2` / `3` | Bước leo lên / đi xuống mỗi khung `ACTIVE_FRAME_MS` (px) |
 | `CLIMB_FALL_ACCEL_PX` / `CLIMB_FALL_MAX_SPEED_PX` | `2.0` / `12.0` | Gia tốc rơi và vận tốc rơi tối đa khi rời tường (px/khung) |
-| `CLIMB_COOLDOWN_MIN_SEC` / `MAX_SEC` | `180.0` / `300.0` | Cooldown giữa 2 lần tự leo (chỉ đếm khi pet nhàn rỗi hoàn toàn) |
+| `CLIMB_COOLDOWN_BASE_SEC` / `JITTER` | `60.0` / `0.2` | Mốc nền cooldown leo tường (`48.0..72.0 s`, thay `180/300 s` cũ ở `4c.1`) |
+| `CLIMB_COOLDOWN_EMOTION_FACTORS` | `phan_khich 0.5, vui/hanh_dien 0.7, to_mo 0.8, binh_thuong 1.0` | Hệ số chia tốc độ đếm cooldown theo `state.primary` (nhỏ hơn = nhanh hơn) |
 | `CLIMB_DURATION_MIN_SEC` / `MAX_SEC` | `8.0` / `15.0` | Thời lượng mỗi đợt leo tường (giây) |
 | `CLIMB_ANGLE_STEP_DEG` | `2.0` | Bước lượng tử góc xoay cache `prebuild_rotation_cache()` (`23` góc: `-20..+20` + `±90°`) |
+| `CLIMB_FALL_BASE_RATE_PER_SEC` / `TIME_SLOPE` | `0.015` / `0.08` | Tỉ lệ trượt nền mỗi giây và hệ số tăng theo thời gian bám tường |
+| `CLIMB_FALL_MIN_ELAPSED_SEC` / `MIN_HEIGHT_PX` | `2.5` / `80` | Cận an toàn: không xét trượt khi mới leo `< 2.5 s` hoặc cách sàn `< 80 px` |
+| `CLIMB_FALL_EMOTION_FACTORS` | `phan_khich 3.3, vui/to_mo/hanh_dien 1.0, binh_thuong 0.25` | Hệ số rủi ro trượt (xác suất 10 s leo: `38.28%`, `13.61%`, `3.59%`, bị chặn `0.00%`) |
+| `CLIMB_LAND_DURATION_SEC` | `0.30` | Thời lượng cú hạ cánh squash + bụi (giây, `5` khung `60 ms`) |
+| `CLIMB_RECOVER_DURATION_SEC` / `SIT_DURATION_SEC` | `1.4` / `2.0` | Thời lượng phản ứng sau té (`laugh_bounce`/`look_up`/`brush_off` vs `sit_quiet`) |
+| `CLIMB_SLIP_TILT_DEG` | `18.0` | Biên độ chao đảo thân khi rơi vì trượt (`±18°`, bước `2°`) |
+| `COLOR_DUST_FILL` / `OUTLINE` / `COLOR_MOTION_LINE` | `"#b5b5b5"` / `"#6b6b6b"` / `"#444444"` | Màu cụm bụi hạ cánh và vạch chuyển động khi trượt |

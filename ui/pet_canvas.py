@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
 from core.body_state import BodyState
@@ -1002,6 +1003,109 @@ def compute_walk_offsets(
     }
 
 
+def _clamp_px(val: float, canvas_size: int, margin: float = 2.0) -> float:
+    hi = max(margin, float(canvas_size) - margin)
+    return max(margin, min(hi, float(val)))
+
+
+def _land_squish_for_progress(progress: float) -> float:
+    p = max(0.0, min(1.0, float(progress)))
+    if p < 0.35:
+        return 0.78
+    if p < 0.65:
+        return 0.86
+    if p < 0.90:
+        return 0.94
+    return 1.0
+
+
+def _draw_effect_overlay_pebble(
+    canvas: tk.Canvas,
+    *,
+    effect: str,
+    progress: float,
+    phase: int,
+    canvas_size: int,
+    wall_side: str,
+    outline_w: int,
+    has_curious_motif: bool = False,
+) -> None:
+    """Draw UI-only visual overlays for slip / land / recover strictly inside canvas bounds."""
+    s = float(canvas_size)
+    scale = s / float(cfg.PET_BASE_SIZE)
+    line_w = max(2, round(2.2 * scale))
+    thin_w = max(1, round(1.5 * scale))
+    p = max(0.0, min(1.0, float(progress)))
+
+    if effect == "slip":
+        shift = 0.015 if ((phase // 2) % 2 == 0) else -0.015
+        for u, v0, v1 in ((0.08, 0.18, 0.36), (0.84, 0.10, 0.26), (0.91, 0.20, 0.38)):
+            x = _clamp_px((u + shift) * s, canvas_size)
+            y0 = _clamp_px(v0 * s, canvas_size)
+            y1 = _clamp_px(v1 * s, canvas_size)
+            canvas.create_line(x, y0, x, y1, fill=cfg.COLOR_MOTION_LINE, width=line_w)
+        # Small "!" mark near top-right corner
+        ex = _clamp_px(0.89 * s, canvas_size)
+        canvas.create_line(ex, _clamp_px(0.05 * s, canvas_size), ex, _clamp_px(0.13 * s, canvas_size), fill=cfg.COLOR_OUTLINE, width=line_w)
+        r = max(2.0, 2.0 * scale)
+        ey = _clamp_px(0.165 * s, canvas_size, margin=r + 2.0)
+        canvas.create_oval(ex - r, ey - r, ex + r, ey + r, fill=cfg.COLOR_OUTLINE, outline="")
+    elif effect == "land":
+        spread = (0.24 + 0.14 * p) * s
+        r = max(2.5, (10.5 * (1.0 - 0.65 * p)) * scale)
+        ry = max(2.0, r * 0.62)
+        cy = _clamp_px(0.86 * s, canvas_size, margin=ry + 2.0)
+        for sign in (-1.0, 1.0):
+            cx = _clamp_px(0.50 * s + sign * spread, canvas_size, margin=r + 2.0)
+            canvas.create_oval(
+                cx - r,
+                cy - ry,
+                cx + r,
+                cy + ry,
+                fill=cfg.COLOR_DUST_FILL,
+                outline=cfg.COLOR_DUST_OUTLINE,
+                width=thin_w,
+            )
+    elif effect == "recover_laugh_bounce":
+        for su, sv, sr in ((0.78, 0.11, 0.032), (0.88, 0.24, 0.026)):
+            cx = _clamp_px(su * s, canvas_size, margin=sr * s + 2.0)
+            cy = _clamp_px(sv * s, canvas_size, margin=sr * s + 2.0)
+            r = sr * s
+            canvas.create_line(cx - r, cy, cx + r, cy, fill=cfg.COLOR_SPARKLE, width=line_w)
+            canvas.create_line(cx, cy - r, cx, cy + r, fill=cfg.COLOR_SPARKLE, width=line_w)
+    elif effect == "recover_look_up":
+        if has_curious_motif:
+            return
+        qu = 0.22 if wall_side == "left" else 0.78
+        pts = [
+            _clamp_px((qu - 0.025) * s, canvas_size), _clamp_px(0.11 * s, canvas_size),
+            _clamp_px(qu * s, canvas_size), _clamp_px(0.08 * s, canvas_size),
+            _clamp_px((qu + 0.025) * s, canvas_size), _clamp_px(0.11 * s, canvas_size),
+            _clamp_px(qu * s, canvas_size), _clamp_px(0.14 * s, canvas_size),
+            _clamp_px(qu * s, canvas_size), _clamp_px(0.165 * s, canvas_size),
+        ]
+        canvas.create_line(pts, fill=cfg.COLOR_OUTLINE, width=max(2, round(outline_w * 0.65)))
+        r = max(2.0, 2.0 * scale)
+        qx = _clamp_px(qu * s, canvas_size, margin=r + 2.0)
+        qy = _clamp_px(0.195 * s, canvas_size, margin=r + 2.0)
+        canvas.create_oval(qx - r, qy - r, qx + r, qy + r, fill=cfg.COLOR_OUTLINE, outline="")
+    elif effect == "recover_brush_off":
+        drift = (0.04 + 0.10 * p) * s
+        r = max(2.0, 3.2 * (1.0 - 0.4 * p) * scale)
+        for sign, v_pos in ((-1.0, 0.84), (1.0, 0.87)):
+            cx = _clamp_px(0.50 * s + sign * (0.20 * s + drift), canvas_size, margin=r + 2.0)
+            cy = _clamp_px(v_pos * s, canvas_size, margin=r + 2.0)
+            canvas.create_oval(
+                cx - r,
+                cy - r,
+                cx + r,
+                cy + r,
+                fill=cfg.COLOR_DUST_FILL,
+                outline=cfg.COLOR_DUST_OUTLINE,
+                width=thin_w,
+            )
+
+
 def render_pet_frame(
     canvas: tk.Canvas,
     state: BodyState,
@@ -1013,14 +1117,17 @@ def render_pet_frame(
     is_moving: bool = False,
     climb_mode: str = "idle",
     wall_side: str = "left",
+    climb_effect: str = "",
+    climb_progress: float = 0.0,
 ) -> None:
-    """Render BodyState onto a Tkinter Canvas with optional strolling or wall-climb motion."""
+    """Render BodyState onto a Tkinter Canvas with strolling, wall-climb, slip/land/recover effects."""
     canvas.delete("all")
     canvas_size = _read_canvas_size(canvas)
     outline_w = geo.compute_outline_width(canvas_size)
     seam_w = max(2, round(outline_w * 0.72))
     clover_w = max(2, round(outline_w * 0.72))
 
+    draw_state = state
     eff_facing = facing
     eff_tilt = tilt_offset
     eff_moving = is_moving
@@ -1028,19 +1135,54 @@ def render_pet_frame(
         climb_rot, eff_facing = climb_motion.compute_climb_pose(climb_mode, wall_side)
         eff_tilt = climb_rot
         eff_moving = True
+    elif climb_effect == "slip":
+        draw_state = replace(state, eyes="wide_shaky", mouth="small_o")
+        sign = 1.0 if ((phase // 2) % 2 == 0) else -1.0
+        eff_tilt = sign * float(cfg.CLIMB_SLIP_TILT_DEG)
+        eff_moving = False
+    elif climb_effect == "recover_look_up":
+        eff_facing = -1 if wall_side == "left" else 1
+        eff_tilt = (-12.0 if wall_side == "left" else 12.0) * (1.0 if (phase // 4) % 2 == 0 else 0.75)
+        eff_moving = False
+    elif climb_effect == "recover_sit_quiet":
+        eff_tilt = 0.0
+        eff_moving = False
+    elif climb_effect in ("land", "recover_laugh_bounce", "recover_brush_off"):
+        eff_tilt = 0.0
+        eff_moving = False
 
     tf = compute_posture_transform(
-        state.posture,
+        draw_state.posture,
         phase=phase,
         facing=eff_facing,
         tilt_offset=eff_tilt,
     )
-    walk = compute_walk_offsets(phase, is_moving=eff_moving, posture=state.posture)
+    scale = float(canvas_size) / float(cfg.PET_BASE_SIZE)
+    if climb_effect == "land":
+        sq = _land_squish_for_progress(climb_progress)
+        tf["squish_y"] = sq
+        tf["dy"] = float(tf["dy"]) + (1.0 - sq) * 18.0 * scale
+    elif climb_effect == "recover_laugh_bounce":
+        beat = int(round(max(0.0, min(1.0, climb_progress)) * 7.0)) % 4
+        if beat in (0, 2):
+            tf["dy"] = float(tf["dy"]) - 8.0 * scale
+            tf["squish_y"] = 1.04
+        else:
+            tf["squish_y"] = 0.94
+    elif climb_effect == "recover_sit_quiet":
+        tf["squish_y"] = 0.92
+        tf["dy"] = float(tf["dy"]) + 3.0 * scale
+    elif climb_effect == "recover_brush_off":
+        shake = 4.0 if (int(round(max(0.0, min(1.0, climb_progress)) * 10.0)) % 2 == 0) else -4.0
+        tf["dx"] = float(tf["dx"]) + shake * scale
+
+    walk = compute_walk_offsets(phase, is_moving=eff_moving, posture=draw_state.posture)
     leg_du: dict[str, float] = walk["leg_du"]  # type: ignore[assignment]
     leg_dv: dict[str, float] = walk["leg_dv"]  # type: ignore[assignment]
     tf["dy"] = float(tf["dy"]) + float(walk["body_dy"])  # type: ignore[arg-type]
     tail_dv = float(tf.get("tail_dv", 0.0)) + float(walk["tail_dv"])  # type: ignore[arg-type]
     facing = eff_facing
+    state = draw_state
 
     # 1. Aura behind character (strictly inside canvas bounds, never TRANSPARENT_KEY)
     if state.aura == "warm_calm":
@@ -1249,6 +1391,18 @@ def render_pet_frame(
             tf=tf,
             fill=cfg.COLOR_OUTLINE,
             outline="",
+        )
+
+    if climb_effect:
+        _draw_effect_overlay_pebble(
+            canvas,
+            effect=climb_effect,
+            progress=climb_progress,
+            phase=phase,
+            canvas_size=canvas_size,
+            wall_side=wall_side,
+            outline_w=outline_w,
+            has_curious_motif=(state.expression == "curious"),
         )
 
 

@@ -59,6 +59,7 @@ class DebugPanel:
         is_real_db: bool = True,
         on_refresh: Callable[[], None] | None = None,
         on_trigger_climb: Callable[[], None] | None = None,
+        on_trigger_slip: Callable[[], None] | None = None,
     ) -> None:
         if not engine.debug:
             raise RuntimeError("DebugPanel cannot open when debug=False")
@@ -69,6 +70,7 @@ class DebugPanel:
         self.is_real_db = bool(is_real_db)
         self.on_refresh = on_refresh
         self.on_trigger_climb = on_trigger_climb
+        self.on_trigger_slip = on_trigger_slip
         self._closed = False
 
         self.win = tk.Toplevel(parent)
@@ -172,6 +174,12 @@ class DebugPanel:
                 reset_frame,
                 text="Thử leo tường",
                 command=self.on_trigger_climb,
+            ).pack(side=tk.LEFT, padx=(6, 0))
+        if self.on_trigger_slip is not None:
+            tk.Button(
+                reset_frame,
+                text="Thử té",
+                command=self.on_trigger_slip,
             ).pack(side=tk.LEFT, padx=(6, 0))
 
         self.refresh()

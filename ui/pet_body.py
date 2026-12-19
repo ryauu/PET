@@ -68,6 +68,7 @@ class PetBodyWindow:
         self._rng = random.Random()
         self._last_tick_mono = time.monotonic()
         self._allow_window_climb = climb_motion.load_allow_window_climb(self._config_path)
+        self._playful_climb = climb_motion.load_playful_climb(self._config_path)
         self.climb = climb_motion.ClimbController(rng=self._rng)
 
         self._anim_timer_id: str | None = None
@@ -258,6 +259,12 @@ class PetBodyWindow:
             variable=self._allow_climb_var,
             command=self._on_toggle_window_climb,
         )
+        self._playful_climb_var = tk.BooleanVar(value=self._playful_climb)
+        self.menu.add_checkbutton(
+            label="Cho phép té/nghịch khi leo",
+            variable=self._playful_climb_var,
+            command=self._on_toggle_playful_climb,
+        )
         self.menu.add_command(label="Ẩn pet", command=self.hide_pet)
         if self.engine.debug:
             self.menu.add_command(label="Bảng debug", command=self._open_debug_panel)
@@ -298,6 +305,8 @@ class PetBodyWindow:
             is_moving=False,
             climb_mode=self.climb.state.mode,
             wall_side=self.climb.state.wall_side,
+            climb_effect=self.climb.current_effect(),
+            climb_progress=self.climb.current_progress(),
         )
         if shown.bubble_text:
             self._show_bubble(shown.bubble_text, shown.bubble_kind, shown.bubble_data)
@@ -612,8 +621,37 @@ class PetBodyWindow:
             climb_motion.save_allow_window_climb(allowed, self._config_path)
         except Exception:
             pass
-        if not allowed and self.climb.state.mode in ("climb_up", "climb_down"):
-            self.climb.start_fall()
+        if not allowed:
+            if self.climb.state.mode in ("climb_up", "climb_down"):
+                self.climb.start_fall(reason="blocked")
+            elif self.climb.state.mode in ("land", "recover"):
+                self.climb.cancel_for_drag()
+
+    def _on_toggle_playful_climb(self) -> None:
+        playful = bool(self._playful_climb_var.get())
+        self._playful_climb = playful
+        try:
+            climb_motion.save_playful_climb(playful, self._config_path)
+        except Exception:
+            pass
+        if not playful and self.climb.state.mode in ("land", "recover"):
+            self.climb.cancel_for_drag()
+
+    def trigger_debug_slip(self) -> None:
+        """Force a visual slip fall right away for hands-on testing (zero DB/emotion side effects)."""
+        if self._closed or self._hidden or not self._allow_window_climb:
+            return
+        self._is_moving = False
+        self._tilt_offset = 0.0
+        nx, ny = self.climb.trigger_debug_slip(
+            self._pet_x,
+            self._pet_y,
+            self._canvas_size,
+            self._work_area(),
+        )
+        self._pet_x, self._pet_y = nx, ny
+        self.root.geometry(f"+{nx}+{ny}")
+        self.render(self._current_state)
 
     def trigger_debug_climb(self) -> None:
         """Force a screen-edge climb right away for hands-on testing (when allowed and not blocked)."""
@@ -653,6 +691,7 @@ class PetBodyWindow:
             is_real_db=self.is_real_db,
             on_refresh=lambda: self._refresh_from_engine(clear_bubble=False),
             on_trigger_climb=self.trigger_debug_climb,
+            on_trigger_slip=self.trigger_debug_slip,
         )
 
     def _dispatch(self, command: str) -> None:
@@ -738,6 +777,7 @@ class PetBodyWindow:
                     work_area=wa,
                     state=self._current_state,
                     allow_climb=self._allow_window_climb,
+                    playful_climb=self._playful_climb,
                     is_walking=self._is_moving,
                     preview_active=self.preview.is_active,
                     input_open=bool(self.input_win.winfo_ismapped()),
@@ -810,6 +850,8 @@ class PetBodyWindow:
                     is_moving=self._is_moving,
                     climb_mode=self.climb.state.mode,
                     wall_side=self.climb.state.wall_side,
+                    climb_effect=self.climb.current_effect(),
+                    climb_progress=self.climb.current_progress(),
                 )
                 if self.debug_panel is not None and (self._phase % 5 == 0):
                     self.debug_panel.refresh()

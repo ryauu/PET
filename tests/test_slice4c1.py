@@ -82,8 +82,12 @@ class TestSlice4c1(unittest.TestCase):
 
         ctrl = cm.ClimbController(rng=random.Random(7))
         start_cd = ctrl.state.idle_cooldown_left_sec
-        self.assertGreaterEqual(start_cd, cfg.CLIMB_COOLDOWN_MIN_SEC)
-        self.assertLessEqual(start_cd, cfg.CLIMB_COOLDOWN_MAX_SEC)
+        lo_cd, hi_cd = (
+            cfg.CLIMB_COOLDOWN_BASE_SEC * (1.0 - cfg.CLIMB_COOLDOWN_JITTER),
+            cfg.CLIMB_COOLDOWN_BASE_SEC * (1.0 + cfg.CLIMB_COOLDOWN_JITTER),
+        )
+        self.assertGreaterEqual(start_cd, lo_cd)
+        self.assertLessEqual(start_cd, hi_cd)
 
         # Every non-eligible condition must freeze cooldown.
         for kw in (
@@ -179,8 +183,12 @@ class TestSlice4c1(unittest.TestCase):
         )
         self.assertEqual((nx, ny), (900, 350))
         self.assertEqual(ctrl.state.mode, "idle")
-        self.assertGreaterEqual(ctrl.state.idle_cooldown_left_sec, cfg.CLIMB_COOLDOWN_MIN_SEC)
-        self.assertLessEqual(ctrl.state.idle_cooldown_left_sec, cfg.CLIMB_COOLDOWN_MAX_SEC)
+        lo_cd, hi_cd = (
+            cfg.CLIMB_COOLDOWN_BASE_SEC * (1.0 - cfg.CLIMB_COOLDOWN_JITTER),
+            cfg.CLIMB_COOLDOWN_BASE_SEC * (1.0 + cfg.CLIMB_COOLDOWN_JITTER),
+        )
+        self.assertGreaterEqual(ctrl.state.idle_cooldown_left_sec, lo_cd)
+        self.assertLessEqual(ctrl.state.idle_cooldown_left_sec, hi_cd)
 
         with tempfile.TemporaryDirectory() as tmp:
             cfg_path = Path(tmp) / "config.json"

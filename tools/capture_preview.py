@@ -736,6 +736,165 @@ def generate_climb4c1(slice_name: str, out_root: Path | None = None) -> Path:
     )
 
 
+def generate_climb4c11(slice_name: str, out_root: Path | None = None) -> Path:
+    """Render 4x4 slip/land/recover preview sheet (Pebble & sample sprite) + 4 APNGs."""
+    import tempfile
+
+    from ui import character_painter as cp
+
+    root_dir = out_root if out_root is not None else (PROJECT_DIR / "design" / "preview")
+    slice_dir = root_dir / slice_name
+    detail_dir = slice_dir / "detail"
+    detail_dir.mkdir(parents=True, exist_ok=True)
+
+    cell_w = cfg.PET_CANVAS_WIDTH
+    cell_h = cfg.PET_CANVAS_HEIGHT
+    label_h = 24
+    st_neutral = BodyState.from_expression_dict(expressions.get_expression("binh_thuong"))
+    st_happy = BodyState.from_expression_dict(expressions.get_expression("vui"))
+    st_curious = BodyState.from_expression_dict(expressions.get_expression("to_mo"))
+    st_sad = BodyState.from_expression_dict(expressions.get_expression("buon"))
+    sample_png = _create_sample_sprite_png(detail_dir / "sample_sprite.png")
+
+    grid_specs = (
+        ("slip_p0", "slip p0", st_neutral, "fall", "slip", 0.0, 0),
+        ("slip_p1", "slip p1", st_neutral, "fall", "slip", 0.5, 2),
+        ("land_p0", "land p0", st_neutral, "land", "land", 0.15, 0),
+        ("land_p1", "land p1", st_neutral, "land", "land", 0.55, 1),
+        ("laugh", "laugh", st_happy, "recover", "recover_laugh_bounce", 0.0, 0),
+        ("look_up", "look_up", st_curious, "recover", "recover_look_up", 0.25, 0),
+        ("sit_quiet", "sit_quiet", st_sad, "recover", "recover_sit_quiet", 0.5, 0),
+        ("brush_off", "brush_off", st_neutral, "recover", "recover_brush_off", 0.4, 1),
+    )
+
+    slots: list[tuple[str, Path | None, bool]] = []
+    with tempfile.TemporaryDirectory() as tmp_chars:
+        pack = cp.import_single_sprite(sample_png, name="Mèo Mẫu", default_facing=-1, characters_dir=tmp_chars)
+        pebble_painter = cp.PebblePainter()
+        sprite_painter = cp.SpritePainter(pack)
+
+        tk_root = tk.Tk()
+        tk_root.overrideredirect(True)
+        tk_root.geometry(f"{cell_w}x{cell_h}+80+80")
+        tk_root.attributes("-topmost", True)
+        canvas = tk.Canvas(tk_root, width=cell_w, height=cell_h, bg="#f4f4f4", highlightthickness=0, bd=0)
+        canvas.pack(fill=tk.BOTH, expand=True)
+        tk_root.update_idletasks()
+        tk_root.update()
+        time.sleep(0.12)
+        tk_root.update_idletasks()
+        tk_root.update()
+
+        try:
+            for who, label_prefix, painter in (
+                ("pebble", "Pebble", pebble_painter),
+                ("sprite", "Sprite", sprite_painter),
+            ):
+                for key, short_lbl, st, mode, eff, prog, ph in grid_specs:
+                    painter.draw(
+                        canvas,
+                        st,
+                        phase=ph,
+                        facing=-1,
+                        blink=False,
+                        tilt_offset=0.0,
+                        is_moving=False,
+                        climb_mode=mode,
+                        wall_side="left",
+                        climb_effect=eff,
+                        climb_progress=prog,
+                    )
+                    tk_root.update_idletasks()
+                    tk_root.update()
+                    rows = capture_hwnd_rgb(canvas.winfo_id(), cell_w, cell_h)
+                    tile_path = detail_dir / f"{who}_{key}.png"
+                    write_png(tile_path, cell_w, cell_h, rows)
+                    slots.append((f"{label_prefix} {short_lbl}", tile_path, False))
+                    print(f"saved {tile_path}")
+
+                # Animated APNG 1: slip -> land
+                slip_land_seq = (
+                    ("fall", "slip", 0.0, 0),
+                    ("fall", "slip", 0.2, 2),
+                    ("fall", "slip", 0.4, 4),
+                    ("fall", "slip", 0.6, 6),
+                    ("land", "land", 0.10, 0),
+                    ("land", "land", 0.45, 1),
+                    ("land", "land", 0.75, 2),
+                    ("land", "land", 0.95, 3),
+                )
+                sl_frames: list[list[bytes]] = []
+                for mode, eff, prog, ph in slip_land_seq:
+                    painter.draw(
+                        canvas,
+                        st_neutral,
+                        phase=ph,
+                        facing=-1,
+                        blink=False,
+                        tilt_offset=0.0,
+                        is_moving=False,
+                        climb_mode=mode,
+                        wall_side="left",
+                        climb_effect=eff,
+                        climb_progress=prog,
+                    )
+                    tk_root.update_idletasks()
+                    tk_root.update()
+                    sl_frames.append(capture_hwnd_rgb(canvas.winfo_id(), cell_w, cell_h))
+                sl_apng = detail_dir / f"{who}_slip_land.apng"
+                write_apng(sl_apng, cell_w, cell_h, sl_frames, delay_ms=140)
+                print(f"saved {sl_apng}")
+
+                # Animated APNG 2: 4 recover styles showcase
+                rec_seq = (
+                    (st_happy, "recover_laugh_bounce", 0.0, 0),
+                    (st_happy, "recover_laugh_bounce", 0.2, 1),
+                    (st_happy, "recover_laugh_bounce", 0.4, 2),
+                    (st_curious, "recover_look_up", 0.2, 0),
+                    (st_curious, "recover_look_up", 0.6, 4),
+                    (st_sad, "recover_sit_quiet", 0.3, 0),
+                    (st_sad, "recover_sit_quiet", 0.7, 1),
+                    (st_neutral, "recover_brush_off", 0.2, 0),
+                    (st_neutral, "recover_brush_off", 0.5, 1),
+                    (st_neutral, "recover_brush_off", 0.8, 2),
+                )
+                rec_frames: list[list[bytes]] = []
+                for st, eff, prog, ph in rec_seq:
+                    painter.draw(
+                        canvas,
+                        st,
+                        phase=ph,
+                        facing=-1,
+                        blink=False,
+                        tilt_offset=0.0,
+                        is_moving=False,
+                        climb_mode="recover",
+                        wall_side="left",
+                        climb_effect=eff,
+                        climb_progress=prog,
+                    )
+                    tk_root.update_idletasks()
+                    tk_root.update()
+                    rec_frames.append(capture_hwnd_rgb(canvas.winfo_id(), cell_w, cell_h))
+                rec_apng = detail_dir / f"{who}_recover.apng"
+                write_apng(rec_apng, cell_w, cell_h, rec_frames, delay_ms=220)
+                print(f"saved {rec_apng}")
+        finally:
+            sprite_painter.cleanup()
+            tk_root.destroy()
+
+    return _compose_grid_png(
+        slots,
+        grid_cols=4,
+        grid_rows=4,
+        cell_w=cell_w,
+        cell_h=cell_h,
+        label_h=label_h,
+        ref_path=None,
+        out_path=slice_dir / "SEND_ME.png",
+    )
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Render my_pet expression previews into design/preview/<slice>/")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -752,6 +911,8 @@ def main() -> None:
     ps13.add_argument("--slice", default="4d.1", help="Target slice subfolder name under design/preview/")
     pc1 = sub.add_parser("climb4c1", help="Render 4x4 climb_up/climb_down preview sheet + 4 APNGs")
     pc1.add_argument("--slice", default="4c.1", help="Target slice subfolder name under design/preview/")
+    pc11 = sub.add_parser("climb4c11", help="Render 4x4 slip/land/recover preview sheet + 4 APNGs")
+    pc11.add_argument("--slice", default="4c.1.1", help="Target slice subfolder name under design/preview/")
     args = parser.parse_args()
     if args.cmd == "sheet16":
         generate_sheet16(args.slice, snout_zoom=args.snout_zoom)
@@ -761,6 +922,8 @@ def main() -> None:
         generate_sprite13(args.slice)
     elif args.cmd == "climb4c1":
         generate_climb4c1(args.slice)
+    elif args.cmd == "climb4c11":
+        generate_climb4c11(args.slice)
 
 
 if __name__ == "__main__":
