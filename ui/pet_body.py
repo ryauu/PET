@@ -819,10 +819,17 @@ class PetBodyWindow:
             except Exception:
                 pass
 
-    def trigger_debug_drop(self) -> str | None:
-        """Force a drop fall from height for ANY emotion (including negatives & preview_active)."""
+    def _is_debug_action_allowed(self) -> bool:
+        if app_paths.is_frozen() and not app_paths.is_dev_override_enabled():
+            return False
         engine = getattr(self, "engine", None)
         if engine is not None and not engine.debug:
+            return False
+        return True
+
+    def trigger_debug_drop(self) -> str | None:
+        """Force a drop fall from height for ANY emotion (including negatives & preview_active)."""
+        if not self._is_debug_action_allowed():
             return "Chế độ debug đang tắt."
         if self._closed:
             return "Cửa sổ đã đóng."
@@ -846,8 +853,7 @@ class PetBodyWindow:
 
     def trigger_debug_slip(self) -> str | None:
         """Force a climb-then-slip sequence right away (bypasses preview & cooldown; respects allow & blocks)."""
-        engine = getattr(self, "engine", None)
-        if engine is not None and not engine.debug:
+        if not self._is_debug_action_allowed():
             return "Chế độ debug đang tắt."
         if self._closed:
             return "Cửa sổ đã đóng."
@@ -874,8 +880,7 @@ class PetBodyWindow:
 
     def trigger_debug_climb(self) -> str | None:
         """Force a screen-edge climb right away (bypasses preview & cooldown; respects allow & blocks)."""
-        engine = getattr(self, "engine", None)
-        if engine is not None and not engine.debug:
+        if not self._is_debug_action_allowed():
             return "Chế độ debug đang tắt."
         if self._closed:
             return "Cửa sổ đã đóng."
@@ -903,8 +908,7 @@ class PetBodyWindow:
 
     def toggle_debug_floor(self) -> str:
         """Toggle simulated floor between system taskbar and monitor bottom (works in preview)."""
-        engine = getattr(self, "engine", None)
-        if engine is not None and not engine.debug:
+        if not self._is_debug_action_allowed():
             return "Chế độ debug đang tắt."
         self._debug_floor_override = not self._debug_floor_override
         new_raw = self._raw_work_area()
@@ -933,7 +937,7 @@ class PetBodyWindow:
         self.render(self._current_state)
 
     def _open_debug_panel(self) -> None:
-        if not self.engine.debug or self._closed:
+        if not self._is_debug_action_allowed() or self._closed:
             return
         if self.debug_panel is not None:
             try:
