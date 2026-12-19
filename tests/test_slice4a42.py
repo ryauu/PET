@@ -90,12 +90,13 @@ class TestSlice4a42(unittest.TestCase):
             for px, py in _to_pairs(it["coords"]):  # type: ignore[arg-type]
                 self.assertFalse(geo.point_in_polygon(px, py, main_eye_pts))
 
-    def test_2_phan_khich_big_grin_is_wide_dark_smile_below_inverted_y(self) -> None:
-        """phan_khich replaces white big_grin polygon with a wide black smile curve below inverted-Y."""
+    def test_2_phan_khich_big_grin_is_wide_y_mouth_without_extra_mouth(self) -> None:
+        """phan_khich deforms the Y-mouth itself into a wide 7-point smile with zero white/extra mouth."""
         rec = _RecorderCanvas(200)
         vui_state = BodyState.from_expression_dict(expressions.get_expression("vui"))
         pet_canvas.draw_pet(rec, vui_state, phase=1, facing=-1, blink=False)  # type: ignore[arg-type]
-        vui_smile = [it for it in rec.items if it["kind"] == "line"][-1]
+        vui_lines = [it for it in rec.items if it["kind"] == "line"]
+        vui_smile = next(ln for ln in vui_lines if len(ln["coords"]) == 10)  # type: ignore[arg-type]
         vui_span = _bbox_size(vui_smile["coords"])[0]  # type: ignore[arg-type]
 
         pk_state = BodyState.from_expression_dict(expressions.get_expression("phan_khich"))
@@ -111,25 +112,12 @@ class TestSlice4a42(unittest.TestCase):
         self.assertEqual(len(white_outlined), 2)
 
         lines = [it for it in rec.items if it["kind"] == "line"]
-        # Match exact transformed inverted-Y and the unique 7-point (14-coord) big_grin smile line.
-        tf_pk = pet_canvas.compute_posture_transform(pk_state.posture, phase=1, facing=-1)
-        sn = geo.SNOUT
-        mu = float(sn["mouth_u"])  # type: ignore[arg-type]
-        mv = float(sn["mouth_v"])  # type: ignore[arg-type]
-        top_u, top_v = sn["philtrum"][-1]  # type: ignore[index]
-        inv_y_pts = geo.transform_poly(
-            [(mu - 0.028, mv + 0.008), (top_u, top_v), (mu + 0.020, mv + 0.014)],
-            canvas_size=200,
-            facing=-1,
-            tf=tf_pk,
-        )
-        inv_y_coords = geo.flatten_pts(inv_y_pts)
-        self.assertIn(inv_y_coords, [ln["coords"] for ln in lines])
-        big_grin_line = next(ln for ln in lines if len(ln["coords"]) == 14)  # type: ignore[arg-type]
-        big_grin_pts = _to_pairs(big_grin_line["coords"])  # type: ignore[arg-type]
-        self.assertGreater(min(p[1] for p in big_grin_pts), max(p[1] for p in inv_y_pts) + 2.0)
-        self.assertEqual(big_grin_line.get("fill"), cfg.COLOR_OUTLINE)
-        self.assertGreater(_bbox_size(big_grin_line["coords"])[0], vui_span)  # type: ignore[arg-type]
+        # Only one mouth branch line (unique 7-point / 14-coord big_grin Y branches).
+        grin_lines = [ln for ln in lines if len(ln["coords"]) == 14]  # type: ignore[arg-type]
+        self.assertEqual(len(grin_lines), 1)
+        self.assertEqual(len([ln for ln in lines if len(ln["coords"]) == 10]), 0)  # type: ignore[arg-type]
+        self.assertEqual(grin_lines[0].get("fill"), cfg.COLOR_OUTLINE)
+        self.assertGreater(_bbox_size(grin_lines[0]["coords"])[0], vui_span)  # type: ignore[arg-type]
 
     def test_3_hanh_dien_main_eye_matches_vui_size_differs_by_sparkles(self) -> None:
         """hanh_dien main sclera and pupil match vui dimensions within 1px; sparkles distinguish them."""

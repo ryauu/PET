@@ -203,12 +203,92 @@ def _compose_grid_png(
     return out_path
 
 
+def _crop_and_scale_rgb(
+    rows: list[bytes],
+    *,
+    x0: int,
+    y0: int,
+    w: int,
+    h: int,
+    scale: int,
+) -> list[bytes]:
+    out: list[bytes] = []
+    for y in range(y0, y0 + h):
+        src = rows[y]
+        scaled_row = bytearray()
+        for x in range(x0, x0 + w):
+            px = src[x * 3 : x * 3 + 3]
+            scaled_row.extend(px * scale)
+        row_bytes = bytes(scaled_row)
+        for _ in range(scale):
+            out.append(row_bytes)
+    return out
+
+
+def _write_snout_zoom_3x(
+    primary_rows: list[tuple[str, list[bytes]]],
+    *,
+    out_path: Path,
+    crop_x0: int = 20,
+    crop_y0: int = 8,
+    crop_w: int = 72,
+    crop_h: int = 68,
+    scale: int = 3,
+    label_h: int = 24,
+) -> Path:
+    panel_w = crop_w * scale
+    body_h = crop_h * scale
+    panel_h = label_h + body_h
+
+    p_root = tk.Tk()
+    p_root.overrideredirect(True)
+    p_root.geometry(f"{panel_w}x{panel_h}+60+60")
+    p_root.attributes("-topmost", True)
+    p_canvas = tk.Canvas(p_root, width=panel_w, height=panel_h, bg="#f4f4f4", highlightthickness=0, bd=0)
+    p_canvas.pack(fill=tk.BOTH, expand=True)
+
+    panel_blocks: list[list[bytes]] = []
+    temp_tile = out_path.parent / "_tmp_zoom_panel.png"
+    try:
+        for label, rows in primary_rows:
+            zoomed_rows = _crop_and_scale_rgb(rows, x0=crop_x0, y0=crop_y0, w=crop_w, h=crop_h, scale=scale)
+            write_png(temp_tile, panel_w, body_h, zoomed_rows)
+            img = tk.PhotoImage(file=str(temp_tile))
+            p_canvas.delete("all")
+            p_canvas.create_rectangle(0, 0, panel_w, label_h, fill="#ececec", outline="#d0d0d0")
+            p_canvas.create_text(
+                panel_w // 2,
+                label_h // 2,
+                text=label,
+                font=("Segoe UI", 9, "bold"),
+                fill="#111111",
+            )
+            p_canvas.create_image(0, label_h, anchor=tk.NW, image=img)
+            p_canvas.create_rectangle(0, label_h, panel_w - 1, panel_h - 1, outline="#d0d0d0")
+            p_root.update_idletasks()
+            p_root.update()
+            time.sleep(0.04)
+            p_root.update_idletasks()
+            p_root.update()
+            panel_blocks.append(capture_hwnd_rgb(p_canvas.winfo_id(), panel_w, panel_h))
+    finally:
+        p_root.destroy()
+        if temp_tile.exists():
+            temp_tile.unlink()
+
+    merged_rows = [b"".join(block[y] for block in panel_blocks) for y in range(panel_h)]
+    total_w = panel_w * len(panel_blocks)
+    write_png(out_path, total_w, panel_h, merged_rows)
+    print(f"saved {out_path} ({total_w}x{panel_h})")
+    return out_path
+
+
 def generate_sheet16(
     slice_name: str,
     out_root: Path | None = None,
-    compare_from: str | None = None,
+    snout_zoom: bool = False,
 ) -> Path:
-    """Render 4x4 full-expression sheet (optionally +Row 5 comparisons) into SEND_ME.png."""
+    """Render 4x4 full-expression sheet (and optional 3x snout zoom strip) into SEND_ME.png."""
     root_dir = out_root if out_root is not None else (PROJECT_DIR / "design" / "preview")
     slice_dir = root_dir / slice_name
     detail_dir = slice_dir / "detail"
@@ -232,6 +312,7 @@ def generate_sheet16(
     tk_root.update()
 
     tile_paths: dict[str, Path] = {}
+    primary_rows: list[tuple[str, list[bytes]]] = []
     for label, primary, tags in CELL_SPEC_4X4:
         expr = expressions.get_expression(primary, tags)
         state = BodyState.from_expression_dict(expr, bubble_text=None)
@@ -243,36 +324,15 @@ def generate_sheet16(
         tile_path = detail_dir / f"{safe_name}.png"
         write_png(tile_path, cell_w, cell_h, rows)
         tile_paths[label] = tile_path
+        if not tags:
+            primary_rows.append((label, rows))
         print(f"saved {tile_path}")
-
-    extra_paths: dict[str, Path] = {}
-    if compare_from:
-        cg_expr = expressions.get_expression("binh_thuong", ("canh_giac",))
-        cg_state = BodyState.from_expression_dict(cg_expr, bubble_text=None)
-
-        orig_factor = pet_canvas._tense_pupil_factor
-        try:
-            pet_canvas._tense_pupil_factor = lambda _p: 1.0  # type: ignore[assignment]
-            pet_canvas.draw_pet(canvas, cg_state, phase=1, facing=-1, blink=False, tilt_offset=0.0)
-            tk_root.update_idletasks()
-            tk_root.update()
-            pa_a_path = detail_dir / "canh_giac_pa_a.png"
-            write_png(pa_a_path, cell_w, cell_h, capture_hwnd_rgb(canvas.winfo_id(), cell_w, cell_h))
-            extra_paths["pa_a"] = pa_a_path
-            print(f"saved {pa_a_path}")
-        finally:
-            pet_canvas._tense_pupil_factor = orig_factor
-
-        pet_canvas.draw_pet(canvas, cg_state, phase=1, facing=-1, blink=False, tilt_offset=0.0)
-        tk_root.update_idletasks()
-        tk_root.update()
-        pa_b_path = detail_dir / "canh_giac_pa_b.png"
-        write_png(pa_b_path, cell_w, cell_h, capture_hwnd_rgb(canvas.winfo_id(), cell_w, cell_h))
-        extra_paths["pa_b"] = pa_b_path
-        print(f"saved {pa_b_path}")
     tk_root.destroy()
 
-    # Step 2: Compose 4 cols x 4 rows grid (plus optional Row 5 comparison row)
+    if snout_zoom:
+        _write_snout_zoom_3x(primary_rows, out_path=detail_dir / "snout_zoom_3x.png")
+
+    # Step 2: Compose 4 cols x 4 rows grid
     ref_path = _find_ref_path(PROJECT_DIR)
     slots: list[tuple[str, Path | None, bool]] = [
         ("Ref (binh_thuong)", ref_path, True),
@@ -293,55 +353,11 @@ def generate_sheet16(
         ("", None, False),
     ]
 
-    grid_cols = 4
-    grid_rows = 4
-    if compare_from:
-        prev_phan_khich = root_dir / compare_from / "detail" / "phan_khich.png"
-        if not prev_phan_khich.exists():
-            raise FileNotFoundError(f"Missing baseline comparison tile: {prev_phan_khich}")
-
-        _compose_grid_png(
-            [
-                ("binh_thuong", tile_paths["binh_thuong"], False),
-                ("+canh_giac PA-A (tense)", extra_paths["pa_a"], False),
-                ("+canh_giac PA-B (tense -10%)", extra_paths["pa_b"], False),
-            ],
-            grid_cols=3,
-            grid_rows=1,
-            cell_w=cell_w,
-            cell_h=cell_h,
-            label_h=label_h,
-            ref_path=None,
-            out_path=detail_dir / "canh_giac_compare.png",
-        )
-        _compose_grid_png(
-            [
-                (f"phan_khich Trước ({compare_from})", prev_phan_khich, False),
-                (f"phan_khich Sau ({slice_name})", tile_paths["phan_khich"], False),
-            ],
-            grid_cols=2,
-            grid_rows=1,
-            cell_w=cell_w,
-            cell_h=cell_h,
-            label_h=label_h,
-            ref_path=None,
-            out_path=detail_dir / "phan_khich_before_after.png",
-        )
-        slots.extend(
-            [
-                ("+canh_giac PA-A (tense)", extra_paths["pa_a"], False),
-                ("+canh_giac PA-B (tense -10%)", extra_paths["pa_b"], False),
-                (f"phan_khich Trước ({compare_from})", prev_phan_khich, False),
-                (f"phan_khich Sau ({slice_name})", tile_paths["phan_khich"], False),
-            ]
-        )
-        grid_rows = 5
-
     send_me_path = slice_dir / "SEND_ME.png"
     return _compose_grid_png(
         slots,
-        grid_cols=grid_cols,
-        grid_rows=grid_rows,
+        grid_cols=4,
+        grid_rows=4,
         cell_w=cell_w,
         cell_h=cell_h,
         label_h=label_h,
@@ -356,13 +372,13 @@ def main() -> None:
     p16 = sub.add_parser("sheet16", help="Render 4x4 full expression sheet into design/preview/<slice>/SEND_ME.png")
     p16.add_argument("--slice", default="4a.1.2", help="Target slice subfolder name under design/preview/")
     p16.add_argument(
-        "--compare-from",
-        default=None,
-        help="Optional previous slice folder under design/preview/ to append Row 5 comparisons",
+        "--snout-zoom",
+        action="store_true",
+        help="Also save 3x nearest-neighbor snout zoom strip for the 9 primaries into detail/snout_zoom_3x.png",
     )
     args = parser.parse_args()
     if args.cmd == "sheet16":
-        generate_sheet16(args.slice, compare_from=args.compare_from)
+        generate_sheet16(args.slice, snout_zoom=args.snout_zoom)
 
 
 if __name__ == "__main__":

@@ -71,23 +71,40 @@ class TestSlice4a41(unittest.TestCase):
                 msg=f"Brow {brow!r} unexpectedly drew extra canvas items",
             )
 
-    def test_2_fixed_inverted_y_always_drawn_across_all_mouths(self) -> None:
-        """Every mouth variant keeps the fixed inverted-Y snout line; emotional mouths sit cleanly below it."""
+    def test_2_fixed_nose_and_single_y_mouth_across_all_mouths(self) -> None:
+        """Every mouth keeps the fixed oval nose and draws only a single deformed Y-mouth (no chin/extra)."""
         rec = _RecorderCanvas(200)
         tf = pet_canvas.compute_posture_transform("upright", phase=1, facing=-1)
         sn = geo.SNOUT
-        mu = float(sn["mouth_u"])  # type: ignore[arg-type]
-        mv = float(sn["mouth_v"])  # type: ignore[arg-type]
-        philtrum: list[tuple[float, float]] = sn["philtrum"]  # type: ignore[assignment]
-        top_u, top_v = philtrum[-1]
-        expected_y_pts = geo.transform_poly(
-            [(mu - 0.028, mv + 0.008), (top_u, top_v), (mu + 0.020, mv + 0.014)],
-            canvas_size=200,
-            facing=-1,
-            tf=tf,
+        expected_nose = geo.flatten_pts(
+            geo.transform_poly(
+                geo.make_oval_poly(
+                    float(sn["nose_u"]),  # type: ignore[arg-type]
+                    float(sn["nose_v"]),  # type: ignore[arg-type]
+                    float(sn["nose_rx"]),  # type: ignore[arg-type]
+                    float(sn["nose_ry"]),  # type: ignore[arg-type]
+                    steps=14,
+                ),
+                canvas_size=200,
+                facing=-1,
+                tf=tf,
+            )
         )
-        expected_y_coords = geo.flatten_pts(expected_y_pts)
-        y_bottom = max(pt[1] for pt in expected_y_pts)
+        chin_coords = geo.flatten_pts(
+            geo.transform_poly(sn["chin"], canvas_size=200, facing=-1, tf=tf)  # type: ignore[arg-type]
+        )
+
+        # Baseline count of body seam lines (drawn before _draw_snout)
+        base = BodyState(
+            expression="binh_thuong",
+            eyes="normal",
+            mouth="neutral",
+            posture="upright",
+            brow="neutral",
+            aura="none",
+        )
+        pet_canvas.draw_pet(rec, base, phase=1, facing=-1, blink=False)  # type: ignore[arg-type]
+        base_line_count = len([it for it in rec.items if it["kind"] == "line"])
 
         for mouth in sorted(pet_canvas.SUPPORTED_MOUTHS):
             state = BodyState(
@@ -99,21 +116,23 @@ class TestSlice4a41(unittest.TestCase):
                 aura="none",
             )
             pet_canvas.draw_pet(rec, state, phase=1, facing=-1, blink=False)  # type: ignore[arg-type]
-            lines = [it for it in rec.items if it["kind"] == "line"]
-            self.assertIn(
-                expected_y_coords,
-                [ln["coords"] for ln in lines],
-                msg=f"Fixed inverted-Y missing for mouth={mouth!r}",
-            )
+            nose_polys = [
+                it
+                for it in rec.items
+                if it["kind"] == "polygon"
+                and it.get("fill") == cfg.COLOR_OUTLINE
+                and it["coords"] == expected_nose
+            ]
+            self.assertEqual(len(nose_polys), 1, msg=f"Fixed nose oval missing/altered for mouth={mouth!r}")
 
-            if mouth in ("smile", "proud_smile", "big_grin", "frown", "frown_small", "pout", "tremble"):
-                mouth_line = lines[-1]
-                ys = [pt[1] for pt in _to_pairs(mouth_line["coords"])]  # type: ignore[arg-type]
-                self.assertGreater(
-                    min(ys),
-                    y_bottom + 2.0,
-                    msg=f"Emotional mouth {mouth!r} overlapped inverted-Y",
-                )
+            lines = [it for it in rec.items if it["kind"] == "line"]
+            self.assertNotIn(chin_coords, [ln["coords"] for ln in lines], msg=f"Chin tick remained for {mouth!r}")
+            expected_lines = base_line_count - 1 if mouth in ("small_o", "soft_sigh") else base_line_count
+            self.assertEqual(
+                len(lines),
+                expected_lines,
+                msg=f"Unexpected extra mouth line count for mouth={mouth!r}",
+            )
 
     def test_3_vui_and_hanh_dien_open_eyes_and_distinct_sparkles(self) -> None:
         """Phương án B: vui & hanh_dien draw open eyes; hanh_dien has more sparkles than vui."""
