@@ -10,3 +10,4 @@ __pycache__/
 storage/error.log
 *.db
 design/
+characters/

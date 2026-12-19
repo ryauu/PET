@@ -507,6 +507,143 @@ def generate_walk4(slice_name: str, out_root: Path | None = None) -> Path:
     )
 
 
+def _create_sample_sprite_png(path: Path) -> Path:
+    """Generate a cute original pastel cat-blob RGBA sprite via Pillow for 4d.1 previews."""
+    from PIL import Image, ImageDraw
+
+    img = Image.new("RGBA", (240, 240), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(img)
+    # Ears
+    draw.polygon([(54, 96), (68, 30), (112, 74)], fill=(252, 224, 198, 255), outline=(45, 38, 38, 255), width=6)
+    draw.polygon([(186, 96), (172, 30), (128, 74)], fill=(252, 224, 198, 255), outline=(45, 38, 38, 255), width=6)
+    draw.polygon([(68, 86), (76, 48), (102, 76)], fill=(244, 168, 178, 255))
+    draw.polygon([(172, 86), (164, 48), (138, 76)], fill=(244, 168, 178, 255))
+    # Tail (right side -> default_facing = -1 faces left)
+    draw.rounded_rectangle((176, 152, 222, 194), radius=18, fill=(252, 224, 198, 255), outline=(45, 38, 38, 255), width=6)
+    # Plump body
+    draw.rounded_rectangle((42, 66, 198, 212), radius=68, fill=(255, 241, 224, 255), outline=(45, 38, 38, 255), width=6)
+    # Paws
+    draw.ellipse((68, 194, 108, 224), fill=(255, 241, 224, 255), outline=(45, 38, 38, 255), width=6)
+    draw.ellipse((128, 194, 168, 224), fill=(255, 241, 224, 255), outline=(45, 38, 38, 255), width=6)
+    # Blush cheeks
+    draw.ellipse((54, 134, 80, 152), fill=(255, 175, 185, 255))
+    draw.ellipse((142, 134, 168, 152), fill=(255, 175, 185, 255))
+    # Eyes (shifted slightly left so facing=-1 reads clearly)
+    draw.ellipse((74, 106, 98, 136), fill=(45, 38, 38, 255))
+    draw.ellipse((124, 106, 148, 136), fill=(45, 38, 38, 255))
+    draw.ellipse((78, 111, 88, 121), fill=(255, 255, 255, 255))
+    draw.ellipse((128, 111, 138, 121), fill=(255, 255, 255, 255))
+    # Tiny smile
+    draw.arc((98, 122, 116, 138), start=0, end=180, fill=(45, 38, 38, 255), width=4)
+    draw.arc((112, 122, 130, 138), start=0, end=180, fill=(45, 38, 38, 255), width=4)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    img.save(path, format="PNG")
+    return path
+
+
+def generate_sprite13(slice_name: str, out_root: Path | None = None) -> Path:
+    """Render 1 sample uploaded sprite across all 13 states + 2 walk-hop frames into SEND_ME.png."""
+    import tempfile
+
+    from ui import character_painter as cp
+
+    root_dir = out_root if out_root is not None else (PROJECT_DIR / "design" / "preview")
+    slice_dir = root_dir / slice_name
+    detail_dir = slice_dir / "detail"
+    detail_dir.mkdir(parents=True, exist_ok=True)
+
+    sample_png = _create_sample_sprite_png(detail_dir / "sample_sprite.png")
+    print(f"saved {sample_png}")
+
+    cell_w = cfg.PET_CANVAS_WIDTH
+    cell_h = cfg.PET_CANVAS_HEIGHT
+    label_h = 24
+
+    with tempfile.TemporaryDirectory() as tmp_chars:
+        pack = cp.import_single_sprite(sample_png, name="Mèo Mẫu", default_facing=-1, characters_dir=tmp_chars)
+        painter = cp.SpritePainter(pack)
+
+        tk_root = tk.Tk()
+        tk_root.overrideredirect(True)
+        tk_root.geometry(f"{cell_w}x{cell_h}+80+80")
+        tk_root.attributes("-topmost", True)
+        canvas = tk.Canvas(tk_root, width=cell_w, height=cell_h, bg="#f4f4f4", highlightthickness=0, bd=0)
+        canvas.pack(fill=tk.BOTH, expand=True)
+        tk_root.update_idletasks()
+        tk_root.update()
+        time.sleep(0.12)
+        tk_root.update_idletasks()
+        tk_root.update()
+
+        tile_paths: dict[str, Path] = {}
+        try:
+            for label, primary, tags in CELL_SPEC_4X4:
+                expr = expressions.get_expression(primary, tags)
+                state = BodyState.from_expression_dict(expr, bubble_text=None)
+                painter.draw(canvas, state, phase=1, facing=-1, blink=False, tilt_offset=0.0, is_moving=False)
+                tk_root.update_idletasks()
+                tk_root.update()
+                safe_name = label.replace("+", "tag_")
+                tile_path = detail_dir / f"{safe_name}.png"
+                write_png(tile_path, cell_w, cell_h, capture_hwnd_rgb(canvas.winfo_id(), cell_w, cell_h))
+                tile_paths[label] = tile_path
+                print(f"saved {tile_path}")
+
+            # 2 walk-hop frames (air phase=0, land phase=2) mirrored right (facing=+1) to verify mirror + shadow
+            neutral_state = BodyState.from_expression_dict(expressions.get_expression("binh_thuong"))
+            for key, ph, f_dir, fname in (
+                ("walk_hop", 0, -1, "walk_hop_0.png"),
+                ("walk_land", 2, 1, "walk_land_1.png"),
+            ):
+                painter.draw(
+                    canvas,
+                    neutral_state,
+                    phase=ph,
+                    facing=f_dir,
+                    blink=False,
+                    tilt_offset=5.0 * f_dir,
+                    is_moving=True,
+                )
+                tk_root.update_idletasks()
+                tk_root.update()
+                out_tile = detail_dir / fname
+                write_png(out_tile, cell_w, cell_h, capture_hwnd_rgb(canvas.winfo_id(), cell_w, cell_h))
+                tile_paths[key] = out_tile
+                print(f"saved {out_tile}")
+        finally:
+            painter.cleanup()
+            tk_root.destroy()
+
+    slots: list[tuple[str, Path | None, bool]] = [
+        ("Ảnh gốc (upload)", sample_png, False),
+        ("binh_thuong", tile_paths["binh_thuong"], False),
+        ("vui", tile_paths["vui"], False),
+        ("to_mo", tile_paths["to_mo"], False),
+        ("hanh_dien", tile_paths["hanh_dien"], False),
+        ("phan_khich", tile_paths["phan_khich"], False),
+        ("buon", tile_paths["buon"], False),
+        ("tui", tile_paths["tui"], False),
+        ("doi", tile_paths["doi"], False),
+        ("so_set", tile_paths["so_set"], False),
+        ("+met", tile_paths["+met"], False),
+        ("+canh_giac", tile_paths["+canh_giac"], False),
+        ("+dang_nguoi", tile_paths["+dang_nguoi"], False),
+        ("+yen_tam", tile_paths["+yen_tam"], False),
+        ("walk hop (trái)", tile_paths["walk_hop"], False),
+        ("walk land (mirror phải)", tile_paths["walk_land"], False),
+    ]
+    return _compose_grid_png(
+        slots,
+        grid_cols=4,
+        grid_rows=4,
+        cell_w=cell_w,
+        cell_h=cell_h,
+        label_h=label_h,
+        ref_path=None,
+        out_path=slice_dir / "SEND_ME.png",
+    )
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Render my_pet expression previews into design/preview/<slice>/")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -519,11 +656,15 @@ def main() -> None:
     )
     pw4 = sub.add_parser("walk4", help="Render 4-phase strolling stride sheet + APNGs into design/preview/<slice>/")
     pw4.add_argument("--slice", default="4a.5", help="Target slice subfolder name under design/preview/")
+    ps13 = sub.add_parser("sprite13", help="Render 1 sample sprite across 13 states + walk hop/mirror")
+    ps13.add_argument("--slice", default="4d.1", help="Target slice subfolder name under design/preview/")
     args = parser.parse_args()
     if args.cmd == "sheet16":
         generate_sheet16(args.slice, snout_zoom=args.snout_zoom)
     elif args.cmd == "walk4":
         generate_walk4(args.slice)
+    elif args.cmd == "sprite13":
+        generate_sprite13(args.slice)
 
 
 if __name__ == "__main__":

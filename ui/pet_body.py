@@ -14,8 +14,10 @@ from core.body_state import BodyState
 from core.clock import AdjustableClock
 from core.engine import CORRECTION_TTL_SECONDS, Engine, Reply
 from sensors import screen_workarea
+from ui import character_painter as cp
 from ui import pet_canvas, pet_geometry
 from ui import ui_config as cfg
+from ui.character_dialog import CharacterDialog
 from ui.debug_panel import DebugPanel, DebugPreviewController
 
 DEFAULT_ERROR_LOG = Path(__file__).resolve().parent.parent / "storage" / "error.log"
@@ -42,11 +44,15 @@ class PetBodyWindow:
         on_close: Callable[[], None] | None = None,
         error_log_path: Path | str | None = None,
         initial_greeting: str | None = None,
+        config_path: Path | str | None = None,
+        characters_dir: Path | str | None = None,
     ) -> None:
         self.engine = engine
         self.clock = clock
         self.is_real_db = bool(is_real_db)
         self.on_close = on_close
+        self._config_path = config_path
+        self._characters_dir = cp.get_characters_dir(characters_dir)
         self.error_log_path = (
             Path(error_log_path) if error_log_path is not None else DEFAULT_ERROR_LOG
         )
@@ -66,6 +72,12 @@ class PetBodyWindow:
 
         self.preview = DebugPreviewController()
         self.debug_panel: DebugPanel | None = None
+        self.character_dialog: CharacterDialog | None = None
+        requested_char = cp.load_character_selection(self._config_path)
+        self.painter, self._character_id = cp.build_painter(
+            requested_char,
+            characters_dir=self._characters_dir,
+        )
         self._current_state = self.engine.get_body_state(bubble_text=initial_greeting)
 
         self.root = tk.Tk()
@@ -230,6 +242,11 @@ class PetBodyWindow:
         self.menu = tk.Menu(self.root, tearoff=0)
         self.menu.add_command(label="Nói chuyện", command=self._show_input_popup)
         self.menu.add_command(label="Nhật ký", command=lambda: self._dispatch("/nhatky"))
+        self.menu.add_command(label="Nhân vật...", command=self._open_character_dialog)
+        self.menu.add_command(
+            label="Về Pebble mặc định",
+            command=lambda: self.set_character(cfg.CHARACTER_DEFAULT_ID),
+        )
         self.menu.add_command(label="Ẩn pet", command=self.hide_pet)
         if self.engine.debug:
             self.menu.add_command(label="Bảng debug", command=self._open_debug_panel)
@@ -260,13 +277,14 @@ class PetBodyWindow:
         self._current_state = state
         shown = self.preview.resolve(state)
         blink = (self._phase % cfg.BLINK_EVERY_TICKS) == 0
-        pet_canvas.draw_pet(
+        self.painter.draw(
             self.canvas,
             shown,
             phase=self._phase,
             facing=self._facing,
             blink=blink,
             tilt_offset=self._tilt_offset,
+            is_moving=False,
         )
         if shown.bubble_text:
             self._show_bubble(shown.bubble_text, shown.bubble_kind, shown.bubble_data)
@@ -531,6 +549,48 @@ class PetBodyWindow:
         self.root.lift()
         self._refresh_from_engine(clear_bubble=True)
 
+    def set_character(self, pack_id: str, *, persist: bool = True) -> bool:
+        """Hot-swap character painter between Pebble and a custom sprite pack."""
+        new_painter, resolved_id = cp.build_painter(
+            pack_id,
+            characters_dir=self._characters_dir,
+        )
+        old_painter = self.painter
+        self.painter = new_painter
+        self._character_id = resolved_id
+        old_painter.cleanup()
+        if persist:
+            try:
+                cp.save_character_selection(resolved_id, self._config_path)
+            except Exception:
+                pass
+        if not self._closed:
+            self.render(self._current_state)
+        return resolved_id == (pack_id or cfg.CHARACTER_DEFAULT_ID)
+
+    def _open_character_dialog(self) -> None:
+        if self._closed:
+            return
+        if self.character_dialog is not None:
+            try:
+                if self.character_dialog.win.winfo_exists():
+                    self.character_dialog.win.deiconify()
+                    self.character_dialog.win.lift()
+                    return
+            except tk.TclError:
+                pass
+
+        def _clear_dialog() -> None:
+            self.character_dialog = None
+
+        self.character_dialog = CharacterDialog(
+            self.root,
+            current_id=self._character_id,
+            characters_dir=self._characters_dir,
+            on_pick=lambda pid: self.set_character(pid, persist=True),
+            on_close=_clear_dialog,
+        )
+
     def _open_debug_panel(self) -> None:
         if not self.engine.debug or self._closed:
             return
@@ -608,13 +668,14 @@ class PetBodyWindow:
             if self.preview.is_active:
                 shown = self.preview.resolve(self._current_state)
                 blink = (self._phase % cfg.BLINK_EVERY_TICKS) == 0
-                pet_canvas.draw_pet(
+                self.painter.draw(
                     self.canvas,
                     shown,
                     phase=self._phase,
                     facing=self._facing,
                     blink=blink,
                     tilt_offset=0.0,
+                    is_moving=False,
                 )
                 if self.debug_panel is not None and (self._phase % 5 == 0):
                     self.debug_panel.refresh()
@@ -669,7 +730,7 @@ class PetBodyWindow:
                 )
                 self._current_state = shown
                 blink = (self._phase % cfg.BLINK_EVERY_TICKS) == 0
-                pet_canvas.render_pet_frame(
+                self.painter.draw(
                     self.canvas,
                     shown,
                     phase=self._phase,
@@ -717,6 +778,9 @@ class PetBodyWindow:
         self._cancel_bubble_timer()
         if self.debug_panel is not None:
             self.debug_panel.close()
+        if self.character_dialog is not None:
+            self.character_dialog.close()
+        self.painter.cleanup()
         if self.on_close is not None:
             self.on_close()
         try:

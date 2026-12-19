@@ -184,3 +184,10 @@ Tài liệu liệt kê toàn bộ các hằng số điều chỉnh và tham số
 | `INPUT_POPUP_WIDTH` / `HEIGHT` | `340` / `76` | Kích thước mặc định khung nhập liệu nổi |
 | `RESTORE_DOT_SIZE` / `MARGIN` / `WORK_AREA_MARGIN` | `38` / `16` / `4` | Kích thước và lề nút tròn nổi khi ẩn pet; lề vùng làm việc |
 | `DEBUG_TIME_STEP_SHORT/MEDIUM/LONG_SEC` | `600.0` / `21600.0` / `86400.0` | Các bước tua thời gian `+10 phút`, `+6 giờ`, `+1 ngày` trong `DebugPanel` |
+| `CHARACTER_DIR_NAME` / `DEFAULT_ID` | `"characters"` / `"pebble"` | Thư mục lưu gói nhân vật tùy biến (trong `.gitignore`) và mã nhân vật mặc định |
+| `CHARACTER_MAX_FILE_MB` / `MAX_SRC_DIM` / `MAX_PIXELS` | `5.0` / `2048` / `4_194_304` | Giới hạn dung lượng, độ phân giải gốc và trần pixel chống bom giải nén khi upload |
+| `CHARACTER_MAX_IMPORT_DIM` / `ALPHA_THRESHOLD` | `400` / `128` | Cạnh dài tối đa sau khi chuẩn hóa (đủ 200% DPI) và ngưỡng ép alpha cứng cho `-transparentcolor` |
+| `CHARACTER_CACHE_SIZE` / `ANGLE_STEP_DEG` / `SQUISH_STEP` | `32` / `1.0` / `0.02` | Trần LRU cache `ImageTk.PhotoImage` và bước lượng tử góc xoay/co giãn |
+| `CHARACTER_WALK_HOP_PX` / `LAND_SQUISH` / `AIR_SQUISH` | `6.0` / `0.94` / `1.04` | Nhảy bước lên, co khi chạm đất và giãn nhẹ khi bật nhảy cho sprite phẳng |
+| `CHARACTER_SHADOW_COLOR` | `"#444444"` | Màu elip bóng dưới `anchor_feet` khi sprite đi dạo |
+| `CHARACTER_DEFAULT_ANCHOR_FEET` / `ANCHOR_MOUTH` | `(0.50, 0.96)` / `(0.50, 0.45)` | Điểm neo chân/miệng mặc định khi upload nhanh 1 ảnh (có thể bấm lên ảnh để chỉnh lại) |
