@@ -895,6 +895,153 @@ def generate_climb4c11(slice_name: str, out_root: Path | None = None) -> Path:
     )
 
 
+def generate_drop4c13(slice_name: str, out_root: Path | None = None) -> Path:
+    """Render 5x4 drop/down/get_up/react preview sheet (all 10 Pebble emotions + Sprite) + 5 APNGs."""
+    import tempfile
+
+    from ui import character_painter as cp
+
+    root_dir = out_root if out_root is not None else (PROJECT_DIR / "design" / "preview")
+    slice_dir = root_dir / slice_name
+    detail_dir = slice_dir / "detail"
+    detail_dir.mkdir(parents=True, exist_ok=True)
+
+    cell_w = cfg.PET_CANVAS_WIDTH
+    cell_h = cfg.PET_CANVAS_HEIGHT
+    label_h = 24
+    sample_png = _create_sample_sprite_png(detail_dir / "sample_sprite.png")
+
+    def _bs(primary: str, tags: tuple[str, ...] = ()) -> BodyState:
+        return BodyState.from_expression_dict(expressions.get_expression(primary, tags))
+
+    tiles = (
+        # Row 1: Pebble fall (positive / neutral)
+        ("pebble", "p_fall_vui", "fall vui", _bs("vui"), "fall", "slip", 0.0, 0),
+        ("pebble", "p_fall_pk", "fall phan_khich", _bs("phan_khich"), "fall", "slip", 0.0, 0),
+        ("pebble", "p_fall_hd", "fall hanh_dien", _bs("hanh_dien"), "fall", "slip", 0.0, 0),
+        ("pebble", "p_fall_tm", "fall to_mo", _bs("to_mo"), "fall", "slip", 0.0, 0),
+        ("pebble", "p_fall_bt", "fall binh_thuong", _bs("binh_thuong"), "fall", "slip", 0.0, 0),
+        # Row 2: Pebble fall (negative / +met)
+        ("pebble", "p_fall_doi", "fall doi", _bs("doi"), "fall", "slip", 0.0, 0),
+        ("pebble", "p_fall_buon", "fall buon", _bs("buon"), "fall", "slip", 0.0, 0),
+        ("pebble", "p_fall_tui", "fall tui", _bs("tui"), "fall", "slip", 0.0, 0),
+        ("pebble", "p_fall_so", "fall so_set", _bs("so_set"), "fall", "slip", 0.0, 0),
+        ("pebble", "p_fall_met", "fall +met", _bs("binh_thuong", ("met",)), "fall", "slip", 0.0, 0),
+        # Row 3: Pebble down / get_up / react
+        ("pebble", "p_down_60", "down 60 (bt)", _bs("binh_thuong"), "recover", "recover_brush_off", 0.12, 0),
+        ("pebble", "p_getup_30", "get_up 30 (bt)", _bs("binh_thuong"), "recover", "recover_brush_off", 0.36, 0),
+        ("pebble", "p_doi_sulk", "doi sulk", _bs("doi"), "recover", "recover_sulk_recover", 0.80, 0),
+        ("pebble", "p_so_cower", "so_set cower", _bs("so_set"), "recover", "recover_cower_recover", 0.80, 0),
+        ("pebble", "p_met_75", "met down 75", _bs("binh_thuong", ("met",)), "recover", "recover_tired_recover", 0.12, 0),
+        # Row 4: Sprite fall / down / get_up / react
+        ("sprite", "s_fall_vui", "Sprite vui", _bs("vui"), "fall", "slip", 0.0, 0),
+        ("sprite", "s_fall_so", "Sprite so_set", _bs("so_set"), "fall", "slip", 0.0, 0),
+        ("sprite", "s_down_60", "Sprite down 60", _bs("binh_thuong"), "recover", "recover_brush_off", 0.12, 0),
+        ("sprite", "s_getup_30", "Sprite get_up 30", _bs("binh_thuong"), "recover", "recover_brush_off", 0.36, 0),
+        ("sprite", "s_met_75", "Sprite met 75", _bs("binh_thuong", ("met",)), "recover", "recover_tired_recover", 0.12, 0),
+    )
+
+    slots: list[tuple[str, Path | None, bool]] = []
+    with tempfile.TemporaryDirectory() as tmp_chars:
+        pack = cp.import_single_sprite(sample_png, name="Mèo Mẫu", default_facing=-1, characters_dir=tmp_chars)
+        pebble_painter = cp.PebblePainter()
+        sprite_painter = cp.SpritePainter(pack)
+
+        tk_root = tk.Tk()
+        tk_root.overrideredirect(True)
+        tk_root.geometry(f"{cell_w}x{cell_h}+80+80")
+        tk_root.attributes("-topmost", True)
+        canvas = tk.Canvas(tk_root, width=cell_w, height=cell_h, bg="#f4f4f4", highlightthickness=0, bd=0)
+        canvas.pack(fill=tk.BOTH, expand=True)
+        tk_root.update_idletasks()
+        tk_root.update()
+        time.sleep(0.12)
+        tk_root.update_idletasks()
+        tk_root.update()
+
+        try:
+            for who, fname, lbl, st, mode, eff, prog, ph in tiles:
+                painter = pebble_painter if who == "pebble" else sprite_painter
+                painter.draw(
+                    canvas,
+                    st,
+                    phase=ph,
+                    facing=-1,
+                    blink=False,
+                    tilt_offset=0.0,
+                    is_moving=False,
+                    climb_mode=mode,
+                    wall_side="left",
+                    climb_effect=eff,
+                    climb_progress=prog,
+                )
+                tk_root.update_idletasks()
+                tk_root.update()
+                rows = capture_hwnd_rgb(canvas.winfo_id(), cell_w, cell_h)
+                tile_path = detail_dir / f"{fname}.png"
+                write_png(tile_path, cell_w, cell_h, rows)
+                slots.append((lbl, tile_path, False))
+                print(f"saved {tile_path}")
+
+            # 5 looping APNGs showing full fall -> land -> down -> get_up -> react
+            apng_specs = (
+                ("pebble", "pebble_drop_vui.apng", _bs("vui"), "recover_laugh_bounce"),
+                ("pebble", "pebble_drop_so_set.apng", _bs("so_set"), "recover_cower_recover"),
+                ("pebble", "pebble_drop_met.apng", _bs("binh_thuong", ("met",)), "recover_tired_recover"),
+                ("sprite", "sprite_drop_vui.apng", _bs("vui"), "recover_laugh_bounce"),
+                ("sprite", "sprite_drop_buon.apng", _bs("buon"), "recover_sit_quiet"),
+            )
+            seq = (
+                ("fall", "slip", 0.0, 0),
+                ("fall", "slip", 0.5, 2),
+                ("land", "land", 0.15, 0),
+                ("land", "land", 0.65, 1),
+                ("recover", "REC", 0.12, 0),
+                ("recover", "REC", 0.24, 2),
+                ("recover", "REC", 0.36, 0),
+                ("recover", "REC", 0.48, 2),
+                ("recover", "REC", 0.65, 0),
+                ("recover", "REC", 0.85, 2),
+            )
+            for who, apng_name, st, rec_eff in apng_specs:
+                painter = pebble_painter if who == "pebble" else sprite_painter
+                frames: list[list[bytes]] = []
+                for mode, eff, prog, ph in seq:
+                    painter.draw(
+                        canvas,
+                        st,
+                        phase=ph,
+                        facing=-1,
+                        blink=False,
+                        tilt_offset=0.0,
+                        is_moving=False,
+                        climb_mode=mode,
+                        wall_side="left",
+                        climb_effect=(rec_eff if eff == "REC" else eff),
+                        climb_progress=prog,
+                    )
+                    tk_root.update_idletasks()
+                    tk_root.update()
+                    frames.append(capture_hwnd_rgb(canvas.winfo_id(), cell_w, cell_h))
+                out_apng = detail_dir / apng_name
+                write_apng(out_apng, cell_w, cell_h, frames, delay_ms=190)
+                print(f"saved {out_apng}")
+        finally:
+            sprite_painter.cleanup()
+            tk_root.destroy()
+
+    return _compose_grid_png(
+        slots,
+        grid_cols=5,
+        grid_rows=4,
+        cell_w=cell_w,
+        cell_h=cell_h,
+        label_h=label_h,
+        ref_path=None,
+        out_path=slice_dir / "SEND_ME.png",
+    )
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Render my_pet expression previews into design/preview/<slice>/")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -913,6 +1060,8 @@ def main() -> None:
     pc1.add_argument("--slice", default="4c.1", help="Target slice subfolder name under design/preview/")
     pc11 = sub.add_parser("climb4c11", help="Render 4x4 slip/land/recover preview sheet + 4 APNGs")
     pc11.add_argument("--slice", default="4c.1.1", help="Target slice subfolder name under design/preview/")
+    pd13 = sub.add_parser("drop4c13", help="Render 5x4 drop/down/get_up/react preview sheet + 5 APNGs")
+    pd13.add_argument("--slice", default="4c.1.3", help="Target slice subfolder name under design/preview/")
     args = parser.parse_args()
     if args.cmd == "sheet16":
         generate_sheet16(args.slice, snout_zoom=args.snout_zoom)
@@ -924,6 +1073,8 @@ def main() -> None:
         generate_climb4c1(args.slice)
     elif args.cmd == "climb4c11":
         generate_climb4c11(args.slice)
+    elif args.cmd == "drop4c13":
+        generate_drop4c13(args.slice)
 
 
 if __name__ == "__main__":

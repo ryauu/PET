@@ -1019,6 +1019,134 @@ def _land_squish_for_progress(progress: float) -> float:
     return 1.0
 
 
+FALL_VISUAL_PROFILES: dict[str, dict[str, object]] = {
+    "vui": {
+        "eyes": "happy_arc",
+        "mouth": "smile",
+        "fall_tilt": 16.0,
+        "down_angle": 45.0,
+        "getup_steps": (45.0, 16.0, 0.0),
+        "down_blink": True,
+        "dust_scale": 1.0,
+        "fall_shake": False,
+        "fall_mark": "sparkle",
+    },
+    "phan_khich": {
+        "eyes": "sparkle_wide",
+        "mouth": "big_grin",
+        "fall_tilt": 20.0,
+        "down_angle": 60.0,
+        "getup_steps": (60.0, 30.0, 0.0),
+        "down_blink": False,
+        "dust_scale": 1.3,
+        "fall_shake": False,
+        "fall_mark": "sparkle",
+    },
+    "hanh_dien": {
+        "eyes": "confident_smile",
+        "mouth": "pout",
+        "fall_tilt": 10.0,
+        "down_angle": 45.0,
+        "getup_steps": (45.0, 16.0, 0.0),
+        "down_blink": False,
+        "dust_scale": 0.9,
+        "fall_shake": False,
+        "fall_mark": "none",
+    },
+    "to_mo": {
+        "eyes": "wide_tilt",
+        "mouth": "small_o",
+        "fall_tilt": 14.0,
+        "down_angle": 30.0,
+        "getup_steps": (30.0, 12.0, 0.0),
+        "down_blink": False,
+        "dust_scale": 0.9,
+        "fall_shake": False,
+        "fall_mark": "question",
+    },
+    "binh_thuong": {
+        "eyes": "wide_shaky",
+        "mouth": "small_o",
+        "fall_tilt": 18.0,
+        "down_angle": 60.0,
+        "getup_steps": (60.0, 30.0, 12.0, 0.0),
+        "down_blink": True,
+        "dust_scale": 1.0,
+        "fall_shake": False,
+        "fall_mark": "bang",
+    },
+    "doi": {
+        "eyes": "glare_side",
+        "mouth": "pout",
+        "fall_tilt": 12.0,
+        "down_angle": 60.0,
+        "getup_steps": (60.0, 30.0, 0.0),
+        "down_blink": False,
+        "dust_scale": 1.0,
+        "fall_shake": False,
+        "fall_mark": "none",
+    },
+    "buon": {
+        "eyes": "downcast",
+        "mouth": "frown",
+        "fall_tilt": 8.0,
+        "down_angle": 60.0,
+        "getup_steps": (60.0, 30.0, 12.0, 0.0),
+        "down_blink": True,
+        "dust_scale": 0.8,
+        "fall_shake": False,
+        "fall_mark": "none",
+    },
+    "tui": {
+        "eyes": "teary",
+        "mouth": "frown_small",
+        "fall_tilt": 10.0,
+        "down_angle": 60.0,
+        "getup_steps": (60.0, 30.0, 12.0, 0.0),
+        "down_blink": False,
+        "dust_scale": 0.8,
+        "fall_shake": False,
+        "fall_mark": "none",
+    },
+    "so_set": {
+        "eyes": "wide_shaky",
+        "mouth": "tremble",
+        "fall_tilt": 18.0,
+        "down_angle": 30.0,
+        "getup_steps": (30.0, 12.0, 0.0),
+        "down_blink": False,
+        "dust_scale": 0.9,
+        "fall_shake": True,
+        "fall_mark": "bang",
+    },
+    "met": {
+        "eyes": "droopy",
+        "mouth": "soft_sigh",
+        "fall_tilt": 6.0,
+        "down_angle": 75.0,
+        "getup_steps": (75.0, 45.0, 16.0, 0.0),
+        "down_blink": True,
+        "dust_scale": 1.0,
+        "fall_shake": False,
+        "fall_mark": "none",
+    },
+}
+
+
+def compute_fall_visual_profile(state: BodyState) -> dict[str, object]:
+    """Return shared fall/down/get_up visual profile for Pebble & Sprite (tag 'met' wins)."""
+    if "met" in state.tags:
+        return FALL_VISUAL_PROFILES["met"]
+    return FALL_VISUAL_PROFILES.get(state.primary, FALL_VISUAL_PROFILES["binh_thuong"])
+
+
+def _step_angle_from_progress(steps: tuple[float, ...], sub_p: float) -> float:
+    if not steps:
+        return 0.0
+    idx = min(len(steps) - 1, max(0, int(sub_p * len(steps))))
+    return float(steps[idx])
+
+
 def _draw_effect_overlay_pebble(
     canvas: tk.Canvas,
     *,
@@ -1029,6 +1157,10 @@ def _draw_effect_overlay_pebble(
     wall_side: str,
     outline_w: int,
     has_curious_motif: bool = False,
+    dust_scale: float = 1.0,
+    fall_mark: str = "bang",
+    recover_subphase: str = "react",
+    sub_progress: float = 0.0,
 ) -> None:
     """Draw UI-only visual overlays for slip / land / recover strictly inside canvas bounds."""
     s = float(canvas_size)
@@ -1044,15 +1176,34 @@ def _draw_effect_overlay_pebble(
             y0 = _clamp_px(v0 * s, canvas_size)
             y1 = _clamp_px(v1 * s, canvas_size)
             canvas.create_line(x, y0, x, y1, fill=cfg.COLOR_MOTION_LINE, width=line_w)
-        # Small "!" mark near top-right corner
-        ex = _clamp_px(0.89 * s, canvas_size)
-        canvas.create_line(ex, _clamp_px(0.05 * s, canvas_size), ex, _clamp_px(0.13 * s, canvas_size), fill=cfg.COLOR_OUTLINE, width=line_w)
-        r = max(2.0, 2.0 * scale)
-        ey = _clamp_px(0.165 * s, canvas_size, margin=r + 2.0)
-        canvas.create_oval(ex - r, ey - r, ex + r, ey + r, fill=cfg.COLOR_OUTLINE, outline="")
+        if fall_mark == "bang":
+            ex = _clamp_px(0.89 * s, canvas_size)
+            canvas.create_line(ex, _clamp_px(0.05 * s, canvas_size), ex, _clamp_px(0.13 * s, canvas_size), fill=cfg.COLOR_OUTLINE, width=line_w)
+            r = max(2.0, 2.0 * scale)
+            ey = _clamp_px(0.165 * s, canvas_size, margin=r + 2.0)
+            canvas.create_oval(ex - r, ey - r, ex + r, ey + r, fill=cfg.COLOR_OUTLINE, outline="")
+        elif fall_mark == "sparkle":
+            for su, sv, sr in ((0.80, 0.08, 0.028), (0.90, 0.17, 0.022)):
+                r = sr * s
+                cx = _clamp_px(su * s, canvas_size, margin=r + 2.0)
+                cy = _clamp_px(sv * s, canvas_size, margin=r + 2.0)
+                canvas.create_line(cx - r, cy, cx + r, cy, fill=cfg.COLOR_SPARKLE, width=line_w)
+                canvas.create_line(cx, cy - r, cx, cy + r, fill=cfg.COLOR_SPARKLE, width=line_w)
+        elif fall_mark == "question" and not has_curious_motif:
+            qu = 0.86
+            pts = [
+                _clamp_px((qu - 0.022) * s, canvas_size), _clamp_px(0.09 * s, canvas_size),
+                _clamp_px(qu * s, canvas_size), _clamp_px(0.065 * s, canvas_size),
+                _clamp_px((qu + 0.022) * s, canvas_size), _clamp_px(0.09 * s, canvas_size),
+                _clamp_px(qu * s, canvas_size), _clamp_px(0.115 * s, canvas_size),
+                _clamp_px(qu * s, canvas_size), _clamp_px(0.135 * s, canvas_size),
+            ]
+            canvas.create_line(pts, fill=cfg.COLOR_OUTLINE, width=max(2, round(outline_w * 0.65)))
+            r = max(2.0, 1.8 * scale)
+            canvas.create_oval(qu * s - r, 0.16 * s - r, qu * s + r, 0.16 * s + r, fill=cfg.COLOR_OUTLINE, outline="")
     elif effect == "land":
         spread = (0.24 + 0.14 * p) * s
-        r = max(2.5, (10.5 * (1.0 - 0.65 * p)) * scale)
+        r = max(2.5, (10.5 * dust_scale * (1.0 - 0.65 * p)) * scale)
         ry = max(2.0, r * 0.62)
         cy = _clamp_px(0.86 * s, canvas_size, margin=ry + 2.0)
         for sign in (-1.0, 1.0):
@@ -1066,6 +1217,18 @@ def _draw_effect_overlay_pebble(
                 outline=cfg.COLOR_DUST_OUTLINE,
                 width=thin_w,
             )
+    elif effect.startswith("recover_") and recover_subphase == "down":
+        # Small subtle impact dust specks while lying down
+        r = max(2.0, (4.0 * dust_scale * (1.0 - 0.5 * sub_progress)) * scale)
+        for sign, v_pos in ((-1.0, 0.86), (1.0, 0.88)):
+            cx = _clamp_px(0.50 * s + sign * (0.26 + 0.06 * sub_progress) * s, canvas_size, margin=r + 2.0)
+            cy = _clamp_px(v_pos * s, canvas_size, margin=r + 2.0)
+            canvas.create_oval(
+                cx - r, cy - r * 0.7, cx + r, cy + r * 0.7,
+                fill=cfg.COLOR_DUST_FILL, outline=cfg.COLOR_DUST_OUTLINE, width=thin_w,
+            )
+    elif effect.startswith("recover_") and recover_subphase == "get_up":
+        return
     elif effect == "recover_laugh_bounce":
         for su, sv, sr in ((0.78, 0.11, 0.032), (0.88, 0.24, 0.026)):
             cx = _clamp_px(su * s, canvas_size, margin=sr * s + 2.0)
@@ -1090,8 +1253,8 @@ def _draw_effect_overlay_pebble(
         qy = _clamp_px(0.195 * s, canvas_size, margin=r + 2.0)
         canvas.create_oval(qx - r, qy - r, qx + r, qy + r, fill=cfg.COLOR_OUTLINE, outline="")
     elif effect == "recover_brush_off":
-        drift = (0.04 + 0.10 * p) * s
-        r = max(2.0, 3.2 * (1.0 - 0.4 * p) * scale)
+        drift = (0.04 + 0.10 * sub_progress) * s
+        r = max(2.0, 3.2 * (1.0 - 0.4 * sub_progress) * scale)
         for sign, v_pos in ((-1.0, 0.84), (1.0, 0.87)):
             cx = _clamp_px(0.50 * s + sign * (0.20 * s + drift), canvas_size, margin=r + 2.0)
             cy = _clamp_px(v_pos * s, canvas_size, margin=r + 2.0)
@@ -1127,24 +1290,48 @@ def render_pet_frame(
     seam_w = max(2, round(outline_w * 0.72))
     clover_w = max(2, round(outline_w * 0.72))
 
+    profile = compute_fall_visual_profile(state)
+    recover_subphase = "react"
+    recover_sub_p = 0.0
+    if climb_effect.startswith("recover_"):
+        recover_subphase, recover_sub_p = climb_motion.get_recover_subphase(climb_progress)
+
     draw_state = state
     eff_facing = facing
     eff_tilt = tilt_offset
     eff_moving = is_moving
+    eff_blink = blink
     if climb_mode in ("climb_up", "climb_down"):
         climb_rot, eff_facing = climb_motion.compute_climb_pose(climb_mode, wall_side)
         eff_tilt = climb_rot
         eff_moving = True
     elif climb_effect == "slip":
-        draw_state = replace(state, eyes="wide_shaky", mouth="small_o")
+        draw_state = replace(
+            state,
+            eyes=str(profile["eyes"]),
+            mouth=str(profile["mouth"]),
+        )
         sign = 1.0 if ((phase // 2) % 2 == 0) else -1.0
-        eff_tilt = sign * float(cfg.CLIMB_SLIP_TILT_DEG)
+        eff_tilt = sign * float(profile["fall_tilt"])  # type: ignore[arg-type]
+        eff_moving = False
+        eff_blink = False
+    elif climb_effect.startswith("recover_") and recover_subphase == "down":
+        eff_tilt = float(profile["down_angle"]) * (1.0 if wall_side == "left" else -1.0)  # type: ignore[arg-type]
+        eff_blink = bool(profile["down_blink"]) or blink
+        eff_moving = False
+    elif climb_effect.startswith("recover_") and recover_subphase == "get_up":
+        steps: tuple[float, ...] = profile["getup_steps"]  # type: ignore[assignment]
+        eff_tilt = _step_angle_from_progress(steps, recover_sub_p) * (1.0 if wall_side == "left" else -1.0)
         eff_moving = False
     elif climb_effect == "recover_look_up":
         eff_facing = -1 if wall_side == "left" else 1
         eff_tilt = (-12.0 if wall_side == "left" else 12.0) * (1.0 if (phase // 4) % 2 == 0 else 0.75)
         eff_moving = False
-    elif climb_effect == "recover_sit_quiet":
+    elif climb_effect == "recover_sulk_recover":
+        eff_facing = 1 if wall_side == "left" else -1
+        eff_tilt = -8.0 if eff_facing > 0 else 8.0
+        eff_moving = False
+    elif climb_effect in ("recover_sit_quiet", "recover_cower_recover", "recover_tired_recover"):
         eff_tilt = 0.0
         eff_moving = False
     elif climb_effect in ("land", "recover_laugh_bounce", "recover_brush_off"):
@@ -1158,22 +1345,42 @@ def render_pet_frame(
         tilt_offset=eff_tilt,
     )
     scale = float(canvas_size) / float(cfg.PET_BASE_SIZE)
-    if climb_effect == "land":
+    if climb_effect == "slip" and bool(profile.get("fall_shake", False)):
+        tf["dx"] = float(tf["dx"]) + (3.0 if (phase % 2 == 0) else -3.0) * scale
+    elif climb_effect == "land":
         sq = _land_squish_for_progress(climb_progress)
         tf["squish_y"] = sq
         tf["dy"] = float(tf["dy"]) + (1.0 - sq) * 18.0 * scale
+    elif climb_effect.startswith("recover_") and recover_subphase == "down":
+        if state.primary == "so_set":
+            tf["squish_y"] = 0.84
+            tf["dx"] = float(tf["dx"]) + (2.5 if (phase % 2 == 0) else -2.5) * scale
+        elif state.primary == "doi":
+            tf["dx"] = float(tf["dx"]) + (1.8 if (phase % 2 == 0) else -1.8) * scale
+        else:
+            tf["squish_y"] = 0.94
+        tf["dy"] = float(tf["dy"]) - (4.0 if abs(eff_tilt) >= 60.0 else 0.0) * scale
+    elif climb_effect.startswith("recover_") and recover_subphase == "get_up":
+        tf["squish_y"] = 0.94 if recover_sub_p < 0.5 else 1.02
     elif climb_effect == "recover_laugh_bounce":
-        beat = int(round(max(0.0, min(1.0, climb_progress)) * 7.0)) % 4
+        hop_px = -11.0 if state.primary == "phan_khich" else -8.0
+        beat = int(round(recover_sub_p * 7.0)) % 4
         if beat in (0, 2):
-            tf["dy"] = float(tf["dy"]) - 8.0 * scale
+            tf["dy"] = float(tf["dy"]) + hop_px * scale
             tf["squish_y"] = 1.04
         else:
             tf["squish_y"] = 0.94
     elif climb_effect == "recover_sit_quiet":
         tf["squish_y"] = 0.92
         tf["dy"] = float(tf["dy"]) + 3.0 * scale
+    elif climb_effect == "recover_cower_recover":
+        tf["squish_y"] = 0.86
+        tf["dx"] = float(tf["dx"]) + (2.0 if (phase % 2 == 0) else -2.0) * scale
+    elif climb_effect == "recover_tired_recover":
+        tf["squish_y"] = 0.90
+        tf["dy"] = float(tf["dy"]) + 4.0 * scale
     elif climb_effect == "recover_brush_off":
-        shake = 4.0 if (int(round(max(0.0, min(1.0, climb_progress)) * 10.0)) % 2 == 0) else -4.0
+        shake = 4.0 if (int(round(recover_sub_p * 10.0)) % 2 == 0) else -4.0
         tf["dx"] = float(tf["dx"]) + shake * scale
 
     walk = compute_walk_offsets(phase, is_moving=eff_moving, posture=draw_state.posture)
@@ -1182,6 +1389,7 @@ def render_pet_frame(
     tf["dy"] = float(tf["dy"]) + float(walk["body_dy"])  # type: ignore[arg-type]
     tail_dv = float(tf.get("tail_dv", 0.0)) + float(walk["tail_dv"])  # type: ignore[arg-type]
     facing = eff_facing
+    blink = eff_blink
     state = draw_state
 
     # 1. Aura behind character (strictly inside canvas bounds, never TRANSPARENT_KEY)
@@ -1403,6 +1611,10 @@ def render_pet_frame(
             wall_side=wall_side,
             outline_w=outline_w,
             has_curious_motif=(state.expression == "curious"),
+            dust_scale=float(profile["dust_scale"]),  # type: ignore[arg-type]
+            fall_mark=str(profile["fall_mark"]),
+            recover_subphase=recover_subphase,
+            sub_progress=recover_sub_p,
         )
 
 

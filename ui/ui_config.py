@@ -157,3 +157,24 @@ FLOOR_SNAP_TOLERANCE_PX = 8
 FLOOR_DROP_MIN_PX = 20
 FLOOR_FULLSCREEN_TOLERANCE_PX = 2
 FLOOR_DEBUG_OFFSET_PX = 48
+
+# Drag-drop falling & per-emotion down/get_up/react animation (slice-4c.1.3)
+DROP_FALL_MIN_HEIGHT_PX = 40
+DROP_DEBUG_HEIGHT_PX = 220
+DROP_FALL_ACCEL_PX = 4.5
+DROP_FALL_MAX_SPEED_PX = 48.0
+DROP_GENTLE_SPEED_PX = 10
+DROP_DOWN_RATIO = 0.28
+DROP_GETUP_RATIO = 0.27
+DROP_RECOVER_DURATIONS: dict[str, float] = {
+    "vui": 2.0,
+    "phan_khich": 2.0,
+    "hanh_dien": 2.0,
+    "to_mo": 2.0,
+    "binh_thuong": 2.0,
+    "doi": 2.6,
+    "buon": 2.8,
+    "tui": 2.8,
+    "so_set": 3.0,
+    "met": 3.2,
+}

@@ -1,6 +1,6 @@
 # Bảng hằng số cấu hình ProjectPet (`my_pet`)
 
-Tài liệu liệt kê toàn bộ các hằng số điều chỉnh và tham số mặc định có trong code tại thời điểm `slice-4c.1.2` (gồm các hằng số lõi `mind/vitality.py`, hằng số `WALK_*` tại `slice-4a.5`, `CHARACTER_*` tại `slice-4d.1`, `CLIMB_*`/`FLOOR_*` tại `slice-4c.1`–`slice-4c.1.2` trong `ui/ui_config.py`, `266/266` test).
+Tài liệu liệt kê toàn bộ các hằng số điều chỉnh và tham số mặc định có trong code tại thời điểm `slice-4c.1.3` (gồm các hằng số lõi `mind/vitality.py`, hằng số `WALK_*` tại `slice-4a.5`, `CHARACTER_*` tại `slice-4d.1`, `CLIMB_*`/`FLOOR_*`/`DROP_*` tại `slice-4c.1`–`slice-4c.1.3` trong `ui/ui_config.py`, `272/272` test).
 
 ## 1. Chỉ số bẩm sinh, năng lượng học, cảm xúc và stress (`mind/vitality.py`)
 
@@ -208,3 +208,8 @@ Tài liệu liệt kê toàn bộ các hằng số điều chỉnh và tham số
 | `FLOOR_POLL_INTERVAL_SEC` / `FLOOR_CONFIRM_POLLS` | `0.5` / `2` | Chu kỳ poll sàn (giây) và số lần poll liên tiếp ổn định trước khi đổi sàn (chống nhấp nháy Alt+Tab) |
 | `FLOOR_SNAP_TOLERANCE_PX` / `FLOOR_DROP_MIN_PX` | `8` / `20` | Dung sai nhận diện pet đang đứng trên sàn cũ (px) và độ hạ sàn tối thiểu để kích hoạt rơi (px) |
 | `FLOOR_FULLSCREEN_TOLERANCE_PX` / `FLOOR_DEBUG_OFFSET_PX` | `2` / `48` | Dung sai nhận diện cửa sổ foreground phủ kín `rcMonitor` (px) và độ hạ sàn giả lập khi taskbar đã tự ẩn |
+| `DROP_FALL_MIN_HEIGHT_PX` / `DROP_DEBUG_HEIGHT_PX` | `40` / `220` | Độ cao tối thiểu khi thả để tính là té (px; `< 40 px` đặt êm) và độ cao nút `"Thử thả rơi"` |
+| `DROP_FALL_ACCEL_PX` / `DROP_FALL_MAX_SPEED_PX` | `4.5` / `48.0` | Gia tốc và vận tốc tối đa cho thả rơi (px/khung `60 ms`, tách riêng khỏi `CLIMB_FALL_*`; `200 px` = `9` khung / `0.54 s`, `520 px` = `16` khung / `0.96 s`) |
+| `DROP_GENTLE_SPEED_PX` | `10` | Tốc độ hạ êm xuống sàn khi tắt `drop_fall` (px/khung, không ngã, Q1) |
+| `DROP_DOWN_RATIO` / `DROP_GETUP_RATIO` | `0.28` / `0.27` | Tỉ lệ tiểu pha `down` (`28%`), `get_up` (`27%`), phần còn lại `react` (`45%`) |
+| `DROP_RECOVER_DURATIONS` | Tích cực/trung tính `2.0`, `doi` `2.6`, `buon`/`tui` `2.8`, `so_set` `3.0`, `met` `3.2` | Tổng thời lượng `recover` (giây) cho `slip`/`drop`/`floor_drop` (giữ nguyên `CLIMB_RECOVER_*` cũ cho nhánh `blocked`) |

@@ -60,6 +60,7 @@ class DebugPanel:
         on_refresh: Callable[[], None] | None = None,
         on_trigger_climb: Callable[[], str | None] | None = None,
         on_trigger_slip: Callable[[], str | None] | None = None,
+        on_trigger_drop: Callable[[], str | None] | None = None,
         on_toggle_floor: Callable[[], str] | None = None,
         on_panel_close: Callable[[], None] | None = None,
     ) -> None:
@@ -73,6 +74,7 @@ class DebugPanel:
         self.on_refresh = on_refresh
         self.on_trigger_climb = on_trigger_climb
         self.on_trigger_slip = on_trigger_slip
+        self.on_trigger_drop = on_trigger_drop
         self.on_toggle_floor = on_toggle_floor
         self.on_panel_close = on_panel_close
         self._closed = False
@@ -165,32 +167,38 @@ class DebugPanel:
             command=self._clear_preset,
         ).pack(side=tk.LEFT)
 
-        # Section 3: Reset formed personality
+        # Section 3: Motion tests & reset formed personality (2 clean rows, never clipped)
+        motion_frame = tk.Frame(self.win)
+        motion_frame.pack(fill=tk.X, padx=10, pady=(6, 2))
+        if self.on_trigger_climb is not None:
+            tk.Button(
+                motion_frame,
+                text="Thử leo tường",
+                command=self._on_click_climb,
+            ).pack(side=tk.LEFT, padx=(0, 6))
+        if self.on_trigger_slip is not None:
+            tk.Button(
+                motion_frame,
+                text="Thử té",
+                command=self._on_click_slip,
+            ).pack(side=tk.LEFT, padx=(0, 6))
+        if self.on_trigger_drop is not None:
+            tk.Button(
+                motion_frame,
+                text="Thử thả rơi",
+                command=self._on_click_drop,
+            ).pack(side=tk.LEFT)
+
         reset_frame = tk.Frame(self.win)
-        reset_frame.pack(fill=tk.X, padx=10, pady=6)
+        reset_frame.pack(fill=tk.X, padx=10, pady=(2, 4))
         tk.Button(
             reset_frame,
             text="Đặt lại tính cách (/tinhcach reset)",
             command=self._reset_personality,
-        ).pack(side=tk.LEFT)
-        if self.on_trigger_climb is not None:
-            tk.Button(
-                reset_frame,
-                text="Thử leo tường",
-                command=self._on_click_climb,
-            ).pack(side=tk.LEFT, padx=(6, 0))
-        if self.on_trigger_slip is not None:
-            tk.Button(
-                reset_frame,
-                text="Thử té",
-                command=self._on_click_slip,
-            ).pack(side=tk.LEFT, padx=(6, 0))
-
+        ).pack(side=tk.LEFT, padx=(0, 6))
         if self.on_toggle_floor is not None:
-            floor_frame = tk.Frame(self.win)
-            floor_frame.pack(fill=tk.X, padx=10, pady=(0, 4))
             tk.Button(
-                floor_frame,
+                reset_frame,
                 text="Sàn: Taskbar ↔ Mép dưới",
                 command=self._on_click_toggle_floor,
             ).pack(side=tk.LEFT)
@@ -202,9 +210,16 @@ class DebugPanel:
             font=("Segoe UI", 8),
             anchor="w",
         )
-        self.action_msg_label.pack(fill=tk.X, padx=10, pady=(0, 4))
+        self.action_msg_label.pack(fill=tk.X, padx=10, pady=(0, 6))
 
         self.refresh()
+        self.win.update_idletasks()
+        req_w = max(480, self.win.winfo_reqwidth() + 20)
+        max_h = max(520, self.win.winfo_screenheight() - 80)
+        req_h = min(max(520, self.win.winfo_reqheight() + 20), max_h)
+        self.win.minsize(480, min(req_h, 520))
+        self.win.geometry(f"{req_w}x{req_h}")
+        self.win.resizable(True, True)
 
     def _warp(self, seconds: float) -> None:
         if self.is_real_db or self.clock is None:
@@ -224,6 +239,12 @@ class DebugPanel:
         if self.on_trigger_slip is None:
             return
         msg = self.on_trigger_slip()
+        self.action_msg_label.configure(text=msg or "")
+
+    def _on_click_drop(self) -> None:
+        if self.on_trigger_drop is None:
+            return
+        msg = self.on_trigger_drop()
         self.action_msg_label.configure(text=msg or "")
 
     def _on_click_toggle_floor(self) -> None:

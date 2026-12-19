@@ -199,10 +199,10 @@ class TestSlice4c12(unittest.TestCase):
             "binh_thuong": "brush_off",
             "buon": "sit_quiet",
             "tui": "sit_quiet",
-            "doi": None,
-            "so_set": None,
+            "doi": "sulk_recover",
+            "so_set": "cower_recover",
         }
-        cases = [(p, (), exp) for p, exp in expected_recover.items()] + [("binh_thuong", ("met",), None)]
+        cases = [(p, (), exp) for p, exp in expected_recover.items()] + [("binh_thuong", ("met",), "tired_recover")]
         for primary, tags, exp_style in cases:
             st = BodyState.from_expression_dict(expressions.get_expression(primary, tags))
             ctrl = cm.ClimbController(rng=random.Random(3))

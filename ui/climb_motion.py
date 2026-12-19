@@ -14,7 +14,7 @@ from ui import ui_config as cfg
 PROJECT_DIR = Path(__file__).resolve().parent.parent
 DEFAULT_CONFIG_PATH = PROJECT_DIR / "config.json"
 
-CLIMB_MODES = frozenset({"idle", "climb_up", "climb_down", "fall", "land", "recover"})
+CLIMB_MODES = frozenset({"idle", "climb_up", "climb_down", "fall", "glide", "land", "recover"})
 
 
 def is_climb_blocked(state: BodyState) -> bool:
@@ -85,19 +85,56 @@ def compute_slip_probability(
     return min(0.5, 1.0 - math.exp(-rate * float(dt_sec)))
 
 
-def choose_recover_style(state: BodyState) -> str | None:
-    """Map current BodyState primary emotion to post-fall recovery animation style."""
-    if ("met" in state.tags) or (state.primary in ("so_set", "doi")):
-        return None
+def choose_recover_style(state: BodyState, *, reason: str = "slip") -> str | None:
+    """Map current BodyState + fall reason to post-fall recovery animation style."""
+    if reason == "blocked":
+        if ("met" in state.tags) or (state.primary in ("so_set", "doi")):
+            return None
+        if state.primary in ("vui", "phan_khich"):
+            return "laugh_bounce"
+        if state.primary == "to_mo":
+            return "look_up"
+        if state.primary in ("buon", "tui"):
+            return "sit_quiet"
+        return "brush_off"
+    if "met" in state.tags:
+        return "tired_recover"
     if state.primary in ("vui", "phan_khich"):
         return "laugh_bounce"
     if state.primary == "to_mo":
         return "look_up"
     if state.primary in ("buon", "tui"):
         return "sit_quiet"
-    if state.primary in ("binh_thuong", "hanh_dien"):
-        return "brush_off"
+    if state.primary == "doi":
+        return "sulk_recover"
+    if state.primary == "so_set":
+        return "cower_recover"
     return "brush_off"
+
+
+def get_recover_duration(state: BodyState, *, reason: str = "slip") -> float:
+    """Return total recover duration (seconds) for current emotion and fall reason."""
+    if reason == "blocked":
+        return float(
+            cfg.CLIMB_RECOVER_SIT_DURATION_SEC
+            if state.primary in ("buon", "tui")
+            else cfg.CLIMB_RECOVER_DURATION_SEC
+        )
+    if "met" in state.tags:
+        return float(cfg.DROP_RECOVER_DURATIONS["met"])
+    return float(cfg.DROP_RECOVER_DURATIONS.get(state.primary, 2.0))
+
+
+def get_recover_subphase(progress: float) -> tuple[str, float]:
+    """Split recover progress [0..1] into ('down' | 'get_up' | 'react', sub_progress [0..1])."""
+    p = min(1.0, max(0.0, float(progress)))
+    d_end = float(cfg.DROP_DOWN_RATIO)
+    g_end = d_end + float(cfg.DROP_GETUP_RATIO)
+    if p < d_end:
+        return ("down", p / max(1e-6, d_end))
+    if p < g_end:
+        return ("get_up", (p - d_end) / max(1e-6, g_end - d_end))
+    return ("react", (p - g_end) / max(1e-6, 1.0 - g_end))
 
 
 def _load_config_flag(key: str, config_path: Path | str | None, default: bool = True) -> bool:
@@ -144,6 +181,16 @@ def save_playful_climb(playful: bool, config_path: Path | str | None = None) -> 
     _save_config_flag("playful_climb", playful, config_path)
 
 
+def load_drop_fall(config_path: Path | str | None = None) -> bool:
+    """Read drop_fall flag from config.json (defaults to True; independent of allow_window_climb)."""
+    return _load_config_flag("drop_fall", config_path, default=True)
+
+
+def save_drop_fall(enabled: bool, config_path: Path | str | None = None) -> None:
+    """Persist drop_fall flag into config.json while preserving other keys."""
+    _save_config_flag("drop_fall", enabled, config_path)
+
+
 @dataclass
 class ClimbState:
     mode: str = "idle"
@@ -188,7 +235,7 @@ class ClimbController:
 
     def current_effect(self) -> str:
         """Return active visual overlay key for renderers ('slip', 'land', 'recover_*', or '')."""
-        if self.state.mode == "fall" and self.state.fall_reason in ("slip", "floor_drop"):
+        if self.state.mode == "fall" and self.state.fall_reason in ("slip", "drop", "floor_drop"):
             return "slip"
         if self.state.mode == "land":
             return "land"
@@ -324,6 +371,71 @@ class ClimbController:
         self.state.debug_slip_after_sec = 0.0
         return (nx, ny)
 
+    def start_drop_fall(
+        self,
+        pet_x: int,
+        pet_y: int,
+        canvas_size: int,
+        work_area: tuple[int, int, int, int],
+        *,
+        debug_forced: bool = False,
+    ) -> tuple[int, int]:
+        """Start a gravity fall from dragging & dropping above the floor (all emotions)."""
+        wa_l, wa_t, wa_r, wa_b = work_area
+        floor_y = max(wa_t, wa_b - canvas_size)
+        nx = min(max(pet_x, wa_l), max(wa_l, wa_r - canvas_size))
+        ny = min(max(pet_y, wa_t), floor_y)
+        self.state.mode = "fall"
+        self.state.fall_reason = "drop"
+        self.state.fall_speed = 0.0
+        self.state.recover_style = ""
+        self.state.sub_elapsed_sec = 0.0
+        self.state.sub_duration_sec = 0.0
+        self.state.active_elapsed_sec = 0.0
+        self.state.active_limit_sec = 0.0
+        self.state.debug_forced = bool(debug_forced)
+        self.state.debug_slip_after_sec = 0.0
+        return (nx, ny)
+
+    def start_debug_drop(
+        self,
+        pet_x: int,
+        pet_y: int,
+        canvas_size: int,
+        work_area: tuple[int, int, int, int],
+    ) -> tuple[int, int]:
+        """Lift pet to DROP_DEBUG_HEIGHT_PX above floor and drop immediately (works in preview & negatives)."""
+        _wa_l, wa_t, _wa_r, wa_b = work_area
+        floor_y = max(wa_t, wa_b - canvas_size)
+        start_y = min(floor_y, max(wa_t + 20, floor_y - int(cfg.DROP_DEBUG_HEIGHT_PX)))
+        return self.start_drop_fall(pet_x, start_y, canvas_size, work_area, debug_forced=True)
+
+    def start_gentle_glide(
+        self,
+        pet_x: int,
+        pet_y: int,
+        canvas_size: int,
+        work_area: tuple[int, int, int, int],
+        *,
+        debug_forced: bool = False,
+    ) -> tuple[int, int]:
+        """Smoothly lower pet onto the floor without tumbling (Q1 when drop_fall is disabled)."""
+        wa_l, wa_t, wa_r, wa_b = work_area
+        floor_y = max(wa_t, wa_b - canvas_size)
+        nx = min(max(pet_x, wa_l), max(wa_l, wa_r - canvas_size))
+        ny = min(max(pet_y, wa_t), floor_y)
+        self.state.mode = "glide"
+        self.state.fall_reason = "gentle"
+        self.state.fall_speed = 0.0
+        self.state.recover_style = ""
+        self.state.sub_elapsed_sec = 0.0
+        self.state.sub_duration_sec = 0.0
+        self.state.active_elapsed_sec = 0.0
+        self.state.active_limit_sec = 0.0
+        self.state.debug_forced = bool(debug_forced)
+        self.state.debug_slip_after_sec = 0.0
+        return (nx, ny)
+
     def cancel_for_drag(self) -> None:
         self.state.mode = "idle"
         self.state.fall_speed = 0.0
@@ -371,19 +483,36 @@ class ClimbController:
                 self.cancel_for_drag()
             return (pet_x, pet_y)
 
-        is_floor_drop = self.state.fall_reason == "floor_drop" and self.state.mode != "idle"
+        is_drop_chain = (
+            self.state.fall_reason in ("drop", "floor_drop")
+            and self.state.mode != "idle"
+        )
+        is_glide = self.state.mode == "glide"
 
-        if preview_active and (not self.state.debug_forced) and (not is_floor_drop):
+        if preview_active and (not self.state.debug_forced) and (not is_drop_chain) and (not is_glide):
             if self.state.mode != "idle":
                 self.cancel_for_drag()
             return (pet_x, pet_y)
 
-        if (not allow_climb) and (not is_floor_drop):
+        if (not allow_climb) and (not is_drop_chain) and (not is_glide):
             self.state.debug_forced = False
             self.state.debug_slip_after_sec = 0.0
             if preview_active and self.state.mode != "idle":
                 self.cancel_for_drag()
                 return (pet_x, pet_y)
+
+        if self.state.mode == "glide":
+            nx = min(max(pet_x, wa_l), max(wa_l, wa_r - canvas_size))
+            ny = min(floor_y, pet_y + max(1, int(cfg.DROP_GENTLE_SPEED_PX)))
+            if ny >= floor_y:
+                # End glide cleanly without resetting climb cooldown.
+                self.state.mode = "idle"
+                self.state.fall_reason = ""
+                self.state.fall_speed = 0.0
+                self.state.debug_forced = False
+                self.state.debug_slip_after_sec = 0.0
+                return (nx, floor_y)
+            return (nx, ny)
 
         if self.state.mode in ("climb_up", "climb_down"):
             if (not allow_climb) or is_climb_blocked(state):
@@ -426,17 +555,20 @@ class ClimbController:
 
         if self.state.mode == "fall":
             self.state.sub_elapsed_sec += dt
-            self.state.fall_speed = min(
-                cfg.CLIMB_FALL_MAX_SPEED_PX,
-                self.state.fall_speed + cfg.CLIMB_FALL_ACCEL_PX,
-            )
+            if self.state.fall_reason == "drop":
+                accel = float(cfg.DROP_FALL_ACCEL_PX)
+                max_spd = float(cfg.DROP_FALL_MAX_SPEED_PX)
+            else:
+                accel = float(cfg.CLIMB_FALL_ACCEL_PX)
+                max_spd = float(cfg.CLIMB_FALL_MAX_SPEED_PX)
+            self.state.fall_speed = min(max_spd, self.state.fall_speed + accel)
             ny = min(floor_y, pet_y + round(self.state.fall_speed))
             nx = min(max(pet_x, wa_l), max(wa_l, wa_r - canvas_size))
             if ny >= floor_y:
-                if (not allow_climb) and (not is_floor_drop):
+                if (not allow_climb) and (not is_drop_chain):
                     self.cancel_for_drag()
                     return (nx, floor_y)
-                should_land = is_floor_drop or (
+                should_land = is_drop_chain or (
                     (playful_climb or self.state.debug_forced)
                     and (
                         (self.state.fall_reason == "slip")
@@ -454,39 +586,43 @@ class ClimbController:
             return (nx, ny)
 
         if self.state.mode == "land":
-            if (not is_floor_drop) and ((not allow_climb) or (not (playful_climb or self.state.debug_forced))):
+            if (not is_drop_chain) and ((not allow_climb) or (not (playful_climb or self.state.debug_forced))):
                 self.cancel_for_drag()
                 return (pet_x, floor_y)
             self.state.sub_elapsed_sec += dt
             if self.state.sub_elapsed_sec >= self.state.sub_duration_sec:
-                style = choose_recover_style(state)
+                style = choose_recover_style(state, reason=self.state.fall_reason)
                 if style is None:
                     self.cancel_for_drag()
                 else:
                     self.state.mode = "recover"
                     self.state.recover_style = style
                     self.state.sub_elapsed_sec = 0.0
-                    self.state.sub_duration_sec = float(
-                        cfg.CLIMB_RECOVER_SIT_DURATION_SEC
-                        if style == "sit_quiet"
-                        else cfg.CLIMB_RECOVER_DURATION_SEC
+                    self.state.sub_duration_sec = get_recover_duration(
+                        state,
+                        reason=self.state.fall_reason,
                     )
             return (pet_x, floor_y)
 
         if self.state.mode == "recover":
-            if (not is_floor_drop) and (
+            if (not is_drop_chain) and (
                 (not allow_climb)
                 or (not (playful_climb or self.state.debug_forced))
-                or ("met" in state.tags)
-                or (state.primary in ("so_set", "doi"))
+                or (
+                    self.state.fall_reason == "blocked"
+                    and (("met" in state.tags) or (state.primary in ("so_set", "doi")))
+                )
             ):
                 self.cancel_for_drag()
                 return (pet_x, floor_y)
             self.state.sub_elapsed_sec += dt
             if self.state.sub_elapsed_sec >= self.state.sub_duration_sec:
-                was_sit = self.state.recover_style == "sit_quiet"
+                reset_max_cd = (
+                    self.state.fall_reason in ("slip", "drop", "floor_drop")
+                    or self.state.recover_style == "sit_quiet"
+                )
                 self.cancel_for_drag()
-                if was_sit:
+                if reset_max_cd:
                     self.state.idle_cooldown_left_sec = compute_cooldown_bounds()[1]
             return (pet_x, floor_y)
 
@@ -603,8 +739,8 @@ def apply_floor_change(
             return (dx, dy, False, False)
         return (nx, new_floor_y, False, False)
 
-    # Already falling: keep horizontal clamp and ensure pet is not below new floor.
-    if ctrl.state.mode == "fall":
+    # Already falling or gliding: keep horizontal clamp and ensure pet is not below new floor.
+    if ctrl.state.mode in ("fall", "glide"):
         return (nx, min(max(pet_y, new_wa_t), new_floor_y), False, False)
 
     # Land / recover: follow floor up or drop if floor lowered significantly beneath pet.

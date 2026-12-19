@@ -72,6 +72,7 @@ class PetBodyWindow:
         self._deferred_floor_change = False
         self._allow_window_climb = climb_motion.load_allow_window_climb(self._config_path)
         self._playful_climb = climb_motion.load_playful_climb(self._config_path)
+        self._drop_fall = climb_motion.load_drop_fall(self._config_path)
         self.climb = climb_motion.ClimbController(rng=self._rng)
 
         self._anim_timer_id: str | None = None
@@ -268,6 +269,12 @@ class PetBodyWindow:
             label="Cho phép té/nghịch khi leo",
             variable=self._playful_climb_var,
             command=self._on_toggle_playful_climb,
+        )
+        self._drop_fall_var = tk.BooleanVar(value=self._drop_fall)
+        self.menu.add_checkbutton(
+            label="Cho phép té khi thả",
+            variable=self._drop_fall_var,
+            command=self._on_toggle_drop_fall,
         )
         self.menu.add_command(label="Ẩn pet", command=self.hide_pet)
         if self.engine.debug:
@@ -641,16 +648,40 @@ class PetBodyWindow:
         moved = self._drag_moved
         self._drag_origin = None
         self._drag_moved = False
+        wa = self._work_area()
+        new_floor_y = max(wa[1], wa[3] - self._canvas_size)
         if self._deferred_floor_change:
             self._deferred_floor_change = False
-            wa = self._work_area()
-            new_floor_y = max(wa[1], wa[3] - self._canvas_size)
             if self._pet_y > new_floor_y:
                 self._pet_y = new_floor_y
                 self.root.geometry(f"+{self._pet_x}+{self._pet_y}")
                 self._reposition_popups()
         if not moved:
             self._toggle_input_popup()
+            return
+        if self._pet_y > new_floor_y:
+            self._pet_y = new_floor_y
+            self.root.geometry(f"+{self._pet_x}+{self._pet_y}")
+            self._reposition_popups()
+            return
+        drop_h = new_floor_y - self._pet_y
+        if drop_h <= 0:
+            return
+        if drop_h < cfg.DROP_FALL_MIN_HEIGHT_PX:
+            self._pet_y = new_floor_y
+            self.root.geometry(f"+{self._pet_x}+{self._pet_y}")
+            self._reposition_popups()
+            return
+        self._is_moving = False
+        self._tilt_offset = 0.0
+        if getattr(self, "_drop_fall", True):
+            nx, ny = self.climb.start_drop_fall(self._pet_x, self._pet_y, self._canvas_size, wa)
+        else:
+            nx, ny = self.climb.start_gentle_glide(self._pet_x, self._pet_y, self._canvas_size, wa)
+        self._pet_x, self._pet_y = nx, ny
+        self.root.geometry(f"+{nx}+{ny}")
+        self._reposition_popups()
+        self.render(self._current_state)
 
     def _on_right_click(self, event: tk.Event[tk.Misc]) -> None:
         try:
@@ -750,6 +781,42 @@ class PetBodyWindow:
             pass
         if not playful and self.climb.state.mode in ("land", "recover"):
             self.climb.cancel_for_drag()
+
+    def _on_toggle_drop_fall(self) -> None:
+        enabled = bool(self._drop_fall_var.get())
+        self._drop_fall = enabled
+        try:
+            climb_motion.save_drop_fall(enabled, self._config_path)
+        except Exception:
+            pass
+        if not enabled and self.climb.state.fall_reason == "drop" and self.climb.state.mode != "idle":
+            self.climb.state.debug_forced = False
+            if self.climb.state.mode == "fall":
+                self.climb.start_gentle_glide(self._pet_x, self._pet_y, self._canvas_size, self._work_area())
+            else:
+                self.climb.cancel_for_drag()
+
+    def trigger_debug_drop(self) -> str | None:
+        """Force a drop fall from height for ANY emotion (including negatives & preview_active)."""
+        if self._closed:
+            return "Cửa sổ đã đóng."
+        if self._hidden:
+            return "Pet đang ẩn."
+        if not getattr(self, "_drop_fall", True):
+            return "Đã tắt Cho phép té khi thả."
+        self._is_moving = False
+        self._tilt_offset = 0.0
+        nx, ny = self.climb.start_debug_drop(
+            self._pet_x,
+            self._pet_y,
+            self._canvas_size,
+            self._work_area(),
+        )
+        self._pet_x, self._pet_y = nx, ny
+        self.root.geometry(f"+{nx}+{ny}")
+        self._reposition_popups()
+        self.render(self._current_state)
+        return None
 
     def trigger_debug_slip(self) -> str | None:
         """Force a climb-then-slip sequence right away (bypasses preview & cooldown; respects allow & blocks)."""
@@ -851,6 +918,7 @@ class PetBodyWindow:
             on_refresh=lambda: self._refresh_from_engine(clear_bubble=False),
             on_trigger_climb=self.trigger_debug_climb,
             on_trigger_slip=self.trigger_debug_slip,
+            on_trigger_drop=self.trigger_debug_drop,
             on_toggle_floor=self.toggle_debug_floor,
             on_panel_close=self.reset_debug_floor,
         )
@@ -920,11 +988,12 @@ class PetBodyWindow:
             if self.preview.is_active:
                 shown = self.preview.resolve(self._current_state)
                 blink = (self._phase % cfg.BLINK_EVERY_TICKS) == 0
-                is_floor_drop = (
-                    self.climb.state.fall_reason == "floor_drop"
-                    and self.climb.state.mode != "idle"
+                is_active_override = (
+                    self.climb.state.debug_forced
+                    or self.climb.state.fall_reason in ("drop", "floor_drop")
+                    or self.climb.state.mode == "glide"
                 )
-                if (self.climb.state.debug_forced or is_floor_drop) and self.climb.state.mode != "idle":
+                if is_active_override and self.climb.state.mode != "idle":
                     wa = self._work_area()
                     nx, ny = self.climb.step(
                         dt_sec,

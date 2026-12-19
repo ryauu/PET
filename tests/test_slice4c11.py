@@ -215,14 +215,18 @@ class TestSlice4c11(unittest.TestCase):
         work_area = (0, 0, 1000, 800)
         floor_y = 600
         cases = (
-            ("vui", "laugh_bounce", cfg.CLIMB_RECOVER_DURATION_SEC),
-            ("phan_khich", "laugh_bounce", cfg.CLIMB_RECOVER_DURATION_SEC),
-            ("to_mo", "look_up", cfg.CLIMB_RECOVER_DURATION_SEC),
-            ("buon", "sit_quiet", cfg.CLIMB_RECOVER_SIT_DURATION_SEC),
-            ("tui", "sit_quiet", cfg.CLIMB_RECOVER_SIT_DURATION_SEC),
-            ("binh_thuong", "brush_off", cfg.CLIMB_RECOVER_DURATION_SEC),
-            ("hanh_dien", "brush_off", cfg.CLIMB_RECOVER_DURATION_SEC),
+            ("vui", "laugh_bounce", cfg.DROP_RECOVER_DURATIONS["vui"]),
+            ("phan_khich", "laugh_bounce", cfg.DROP_RECOVER_DURATIONS["phan_khich"]),
+            ("to_mo", "look_up", cfg.DROP_RECOVER_DURATIONS["to_mo"]),
+            ("buon", "sit_quiet", cfg.DROP_RECOVER_DURATIONS["buon"]),
+            ("tui", "sit_quiet", cfg.DROP_RECOVER_DURATIONS["tui"]),
+            ("binh_thuong", "brush_off", cfg.DROP_RECOVER_DURATIONS["binh_thuong"]),
+            ("hanh_dien", "brush_off", cfg.DROP_RECOVER_DURATIONS["hanh_dien"]),
         )
+        positive_react_sec = cfg.DROP_RECOVER_DURATIONS["vui"] * (
+            1.0 - cfg.DROP_DOWN_RATIO - cfg.DROP_GETUP_RATIO
+        )
+        self.assertGreaterEqual(positive_react_sec, 0.8)
         for primary, expected_style, expected_dur in cases:
             st = BodyState.from_expression_dict(expressions.get_expression(primary))
             ctrl = cm.ClimbController(rng=random.Random(9))

@@ -535,6 +535,10 @@ def _draw_climb_effect_overlays(
     canvas_size: int,
     wall_side: str,
     has_curious_motif: bool = False,
+    dust_scale: float = 1.0,
+    fall_mark: str = "bang",
+    recover_subphase: str = "react",
+    sub_progress: float = 0.0,
 ) -> None:
     """Draw reusable Canvas slip/land/recover overlays over any sprite strictly inside bounds."""
     s = float(canvas_size)
@@ -551,18 +555,37 @@ def _draw_climb_effect_overlays(
         for u, v0, v1 in ((0.30, 0.04, 0.14), (0.50, 0.02, 0.12), (0.70, 0.05, 0.15)):
             x = _cl((u + shift) * s)
             canvas.create_line(x, _cl(v0 * s), x, _cl(v1 * s), fill=cfg.COLOR_MOTION_LINE, width=line_w)
-        # Small "!" mark near top-right corner
-        ex = _cl(0.84 * s)
-        canvas.create_line(ex, _cl(0.08 * s), ex, _cl(0.16 * s), fill=cfg.COLOR_OUTLINE, width=line_w)
-        r = max(2.0, 2.0 * scale)
-        ey = _cl(0.20 * s, margin=r + 2.0)
-        canvas.create_oval(ex - r, ey - r, ex + r, ey + r, fill=cfg.COLOR_OUTLINE, outline="")
+        if fall_mark == "bang":
+            ex = _cl(0.84 * s)
+            canvas.create_line(ex, _cl(0.08 * s), ex, _cl(0.16 * s), fill=cfg.COLOR_OUTLINE, width=line_w)
+            r = max(2.0, 2.0 * scale)
+            ey = _cl(0.20 * s, margin=r + 2.0)
+            canvas.create_oval(ex - r, ey - r, ex + r, ey + r, fill=cfg.COLOR_OUTLINE, outline="")
+        elif fall_mark == "sparkle":
+            for su, sv, sr in ((0.80, 0.09, 0.028), (0.89, 0.18, 0.022)):
+                r = sr * s
+                cx = _cl(su * s, margin=r + 2.0)
+                cy = _cl(sv * s, margin=r + 2.0)
+                canvas.create_line(cx - r, cy, cx + r, cy, fill=cfg.COLOR_SPARKLE, width=line_w)
+                canvas.create_line(cx, cy - r, cx, cy + r, fill=cfg.COLOR_SPARKLE, width=line_w)
+        elif fall_mark == "question" and not has_curious_motif:
+            qu = 0.85
+            pts = [
+                _cl((qu - 0.022) * s), _cl(0.09 * s),
+                _cl(qu * s), _cl(0.065 * s),
+                _cl((qu + 0.022) * s), _cl(0.09 * s),
+                _cl(qu * s), _cl(0.115 * s),
+                _cl(qu * s), _cl(0.135 * s),
+            ]
+            canvas.create_line(pts, fill=cfg.COLOR_OUTLINE, width=line_w)
+            r = max(2.0, 1.8 * scale)
+            canvas.create_oval(qu * s - r, 0.16 * s - r, qu * s + r, 0.16 * s + r, fill=cfg.COLOR_OUTLINE, outline="")
     elif effect == "land":
         pad = s * cfg.PET_PADDING_RATIO
         inner = max(16.0, s - 2.0 * pad)
         base_y = pad + pack.anchor_feet[1] * inner
         spread = (0.14 + 0.16 * p) * s
-        r = max(2.5, (11.0 * (1.0 - 0.65 * p)) * scale)
+        r = max(2.5, (11.0 * dust_scale * (1.0 - 0.65 * p)) * scale)
         ry = max(2.0, r * 0.62)
         cy = _cl(base_y - ry, margin=ry + 2.0)
         for sign in (-1.0, 1.0):
@@ -576,6 +599,17 @@ def _draw_climb_effect_overlays(
                 outline=cfg.COLOR_DUST_OUTLINE,
                 width=thin_w,
             )
+    elif effect.startswith("recover_") and recover_subphase == "down":
+        r = max(2.0, (4.0 * dust_scale * (1.0 - 0.5 * sub_progress)) * scale)
+        for sign, v_pos in ((-1.0, 0.86), (1.0, 0.88)):
+            cx = _cl(0.50 * s + sign * (0.26 + 0.06 * sub_progress) * s, margin=r + 2.0)
+            cy = _cl(v_pos * s, margin=r + 2.0)
+            canvas.create_oval(
+                cx - r, cy - r * 0.7, cx + r, cy + r * 0.7,
+                fill=cfg.COLOR_DUST_FILL, outline=cfg.COLOR_DUST_OUTLINE, width=thin_w,
+            )
+    elif effect.startswith("recover_") and recover_subphase == "get_up":
+        return
     elif effect == "recover_laugh_bounce":
         for su, sv, sr in ((0.22, 0.16, 0.032), (0.78, 0.14, 0.038)):
             r = sr * s
@@ -603,8 +637,8 @@ def _draw_climb_effect_overlays(
         pad = s * cfg.PET_PADDING_RATIO
         inner = max(16.0, s - 2.0 * pad)
         base_y = pad + pack.anchor_feet[1] * inner
-        drift = (0.04 + 0.10 * p) * s
-        r = max(2.0, 3.2 * (1.0 - 0.4 * p) * scale)
+        drift = (0.04 + 0.10 * sub_progress) * s
+        r = max(2.0, 3.2 * (1.0 - 0.4 * sub_progress) * scale)
         for sign, dy_off in ((-1.0, -6.0), (1.0, -3.0)):
             cx = _cl(0.50 * s + sign * (0.20 * s + drift), margin=r + 2.0)
             cy = _cl(base_y + dy_off * scale, margin=r + 2.0)
@@ -749,6 +783,12 @@ class SpritePainter:
         canvas.delete("all")
         canvas_size = pet_canvas._read_canvas_size(canvas)
         scale = float(canvas_size) / float(cfg.PET_BASE_SIZE)
+        profile = pet_canvas.compute_fall_visual_profile(state)
+        recover_subphase = "react"
+        recover_sub_p = 0.0
+        if climb_effect.startswith("recover_"):
+            recover_subphase, recover_sub_p = climb_motion.get_recover_subphase(climb_progress)
+
         if climb_mode in ("climb_up", "climb_down"):
             climb_rot, eff_facing = climb_motion.compute_climb_pose(climb_mode, wall_side)
             mirror = (1 if eff_facing >= 0 else -1) != (1 if self.pack.default_facing >= 0 else -1)
@@ -765,9 +805,9 @@ class SpritePainter:
             shadow_scale = 0.0
         elif climb_effect == "slip":
             sign = 1.0 if ((phase // 2) % 2 == 0) else -1.0
-            dx = 0.0
+            dx = (3.0 if (phase % 2 == 0) else -3.0) * scale if bool(profile.get("fall_shake", False)) else 0.0
             dy = 0.0
-            angle_deg = _quantize(sign * float(cfg.CLIMB_SLIP_TILT_DEG), cfg.CLIMB_ANGLE_STEP_DEG)
+            angle_deg = _quantize(sign * float(profile["fall_tilt"]), cfg.CLIMB_ANGLE_STEP_DEG)  # type: ignore[arg-type]
             squish_y = 1.0
             mirror = (1 if facing >= 0 else -1) != (1 if self.pack.default_facing >= 0 else -1)
             shadow_scale = 0.0
@@ -781,10 +821,36 @@ class SpritePainter:
             angle_deg = 0.0
             mirror = (1 if facing >= 0 else -1) != (1 if self.pack.default_facing >= 0 else -1)
             shadow_scale = 0.0
-        elif climb_effect == "recover_laugh_bounce":
-            beat = int(round(max(0.0, min(1.0, climb_progress)) * 7.0)) % 4
+        elif climb_effect.startswith("recover_") and recover_subphase == "down":
+            dx = (
+                (2.5 if (phase % 2 == 0) else -2.5) * scale
+                if state.primary in ("so_set", "doi")
+                else 0.0
+            )
+            dy = 0.0
+            angle_deg = _quantize(
+                float(profile["down_angle"]) * (1.0 if wall_side == "left" else -1.0),  # type: ignore[arg-type]
+                cfg.CLIMB_ANGLE_STEP_DEG,
+            )
+            squish_y = _quantize(0.84 if state.primary == "so_set" else 0.94, cfg.CHARACTER_SQUISH_STEP)
+            mirror = (1 if facing >= 0 else -1) != (1 if self.pack.default_facing >= 0 else -1)
+            shadow_scale = 0.0
+        elif climb_effect.startswith("recover_") and recover_subphase == "get_up":
+            steps: tuple[float, ...] = profile["getup_steps"]  # type: ignore[assignment]
             dx = 0.0
-            dy = -8.0 * scale if beat in (0, 2) else 0.0
+            dy = 0.0
+            angle_deg = _quantize(
+                pet_canvas._step_angle_from_progress(steps, recover_sub_p) * (1.0 if wall_side == "left" else -1.0),
+                cfg.CLIMB_ANGLE_STEP_DEG,
+            )
+            squish_y = _quantize(0.94 if recover_sub_p < 0.5 else 1.02, cfg.CHARACTER_SQUISH_STEP)
+            mirror = (1 if facing >= 0 else -1) != (1 if self.pack.default_facing >= 0 else -1)
+            shadow_scale = 0.0
+        elif climb_effect == "recover_laugh_bounce":
+            hop_px = -11.0 if state.primary == "phan_khich" else -8.0
+            beat = int(round(recover_sub_p * 7.0)) % 4
+            dx = 0.0
+            dy = hop_px * scale if beat in (0, 2) else 0.0
             squish_y = _quantize(1.04 if beat in (0, 2) else 0.94, cfg.CHARACTER_SQUISH_STEP)
             angle_deg = 0.0
             mirror = (1 if facing >= 0 else -1) != (1 if self.pack.default_facing >= 0 else -1)
@@ -798,6 +864,28 @@ class SpritePainter:
             squish_y = 1.0
             mirror = (1 if eff_facing >= 0 else -1) != (1 if self.pack.default_facing >= 0 else -1)
             shadow_scale = 0.0
+        elif climb_effect == "recover_sulk_recover":
+            eff_facing = 1 if wall_side == "left" else -1
+            dx = 0.0
+            dy = 0.0
+            angle_deg = -8.0 if eff_facing > 0 else 8.0
+            squish_y = 1.0
+            mirror = (1 if eff_facing >= 0 else -1) != (1 if self.pack.default_facing >= 0 else -1)
+            shadow_scale = 0.0
+        elif climb_effect == "recover_cower_recover":
+            dx = (2.0 if (phase % 2 == 0) else -2.0) * scale
+            dy = 0.0
+            angle_deg = 0.0
+            squish_y = _quantize(0.86, cfg.CHARACTER_SQUISH_STEP)
+            mirror = (1 if facing >= 0 else -1) != (1 if self.pack.default_facing >= 0 else -1)
+            shadow_scale = 0.0
+        elif climb_effect == "recover_tired_recover":
+            dx = 0.0
+            dy = 4.0 * scale
+            angle_deg = 0.0
+            squish_y = _quantize(0.90, cfg.CHARACTER_SQUISH_STEP)
+            mirror = (1 if facing >= 0 else -1) != (1 if self.pack.default_facing >= 0 else -1)
+            shadow_scale = 0.0
         elif climb_effect == "recover_sit_quiet":
             dx = 0.0
             dy = 3.0 * scale
@@ -806,7 +894,7 @@ class SpritePainter:
             mirror = (1 if facing >= 0 else -1) != (1 if self.pack.default_facing >= 0 else -1)
             shadow_scale = 0.0
         elif climb_effect == "recover_brush_off":
-            even = int(round(max(0.0, min(1.0, climb_progress)) * 10.0)) % 2 == 0
+            even = int(round(recover_sub_p * 10.0)) % 2 == 0
             dx = (4.0 if even else -4.0) * scale
             dy = 0.0
             angle_deg = 4.0 if even else -4.0
@@ -889,6 +977,10 @@ class SpritePainter:
                     canvas_size=canvas_size,
                     wall_side=wall_side,
                     has_curious_motif=(state.expression == "curious"),
+                    dust_scale=float(profile["dust_scale"]),  # type: ignore[arg-type]
+                    fall_mark=str(profile["fall_mark"]),
+                    recover_subphase=recover_subphase,
+                    sub_progress=recover_sub_p,
                 )
 
     def cleanup(self) -> None:
