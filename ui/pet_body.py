@@ -5,6 +5,7 @@ from __future__ import annotations
 import datetime
 import random
 import sys
+import time
 import tkinter as tk
 import traceback
 from collections.abc import Callable
@@ -15,6 +16,7 @@ from core.clock import AdjustableClock
 from core.engine import CORRECTION_TTL_SECONDS, Engine, Reply
 from sensors import screen_workarea
 from ui import character_painter as cp
+from ui import climb_motion
 from ui import pet_canvas, pet_geometry
 from ui import ui_config as cfg
 from ui.character_dialog import CharacterDialog
@@ -64,6 +66,9 @@ class PetBodyWindow:
         self._walk_ticks_left = cfg.WALK_PAUSE_MIN_TICKS
         self._tilt_offset = 0.0
         self._rng = random.Random()
+        self._last_tick_mono = time.monotonic()
+        self._allow_window_climb = climb_motion.load_allow_window_climb(self._config_path)
+        self.climb = climb_motion.ClimbController(rng=self._rng)
 
         self._anim_timer_id: str | None = None
         self._bubble_timer_id: str | None = None
@@ -247,6 +252,12 @@ class PetBodyWindow:
             label="Về Pebble mặc định",
             command=lambda: self.set_character(cfg.CHARACTER_DEFAULT_ID),
         )
+        self._allow_climb_var = tk.BooleanVar(value=self._allow_window_climb)
+        self.menu.add_checkbutton(
+            label="Cho phép leo/treo cửa sổ",
+            variable=self._allow_climb_var,
+            command=self._on_toggle_window_climb,
+        )
         self.menu.add_command(label="Ẩn pet", command=self.hide_pet)
         if self.engine.debug:
             self.menu.add_command(label="Bảng debug", command=self._open_debug_panel)
@@ -285,6 +296,8 @@ class PetBodyWindow:
             blink=blink,
             tilt_offset=self._tilt_offset,
             is_moving=False,
+            climb_mode=self.climb.state.mode,
+            wall_side=self.climb.state.wall_side,
         )
         if shown.bubble_text:
             self._show_bubble(shown.bubble_text, shown.bubble_kind, shown.bubble_data)
@@ -488,6 +501,7 @@ class PetBodyWindow:
             self._drag_moved = True
             self._is_moving = False
             self._tilt_offset = 0.0
+            self.climb.cancel_for_drag()
             nx, ny = pet_canvas.clamp_position(
                 ox + dx,
                 oy + dy,
@@ -591,6 +605,34 @@ class PetBodyWindow:
             on_close=_clear_dialog,
         )
 
+    def _on_toggle_window_climb(self) -> None:
+        allowed = bool(self._allow_climb_var.get())
+        self._allow_window_climb = allowed
+        try:
+            climb_motion.save_allow_window_climb(allowed, self._config_path)
+        except Exception:
+            pass
+        if not allowed and self.climb.state.mode in ("climb_up", "climb_down"):
+            self.climb.start_fall()
+
+    def trigger_debug_climb(self) -> None:
+        """Force a screen-edge climb right away for hands-on testing (when allowed and not blocked)."""
+        if self._closed or self._hidden or not self._allow_window_climb:
+            return
+        if climb_motion.is_climb_blocked(self._current_state):
+            return
+        self._is_moving = False
+        self._tilt_offset = 0.0
+        nx, ny = self.climb.start_climb(
+            self._pet_x,
+            self._pet_y,
+            self._canvas_size,
+            self._work_area(),
+        )
+        self._pet_x, self._pet_y = nx, ny
+        self.root.geometry(f"+{nx}+{ny}")
+        self.render(self._current_state)
+
     def _open_debug_panel(self) -> None:
         if not self.engine.debug or self._closed:
             return
@@ -610,6 +652,7 @@ class PetBodyWindow:
             clock=self.clock,
             is_real_db=self.is_real_db,
             on_refresh=lambda: self._refresh_from_engine(clear_bubble=False),
+            on_trigger_climb=self.trigger_debug_climb,
         )
 
     def _dispatch(self, command: str) -> None:
@@ -662,10 +705,14 @@ class PetBodyWindow:
         self._anim_timer_id = None
         if self._closed:
             return
+        now_mono = time.monotonic()
+        dt_sec = min(2.0, max(0.0, now_mono - self._last_tick_mono))
+        self._last_tick_mono = now_mono
         self._phase = (self._phase + 1) % 10000
 
         if not self._hidden and self._drag_origin is None:
             if self.preview.is_active:
+                self.climb.cancel_for_drag()
                 shown = self.preview.resolve(self._current_state)
                 blink = (self._phase % cfg.BLINK_EVERY_TICKS) == 0
                 self.painter.draw(
@@ -676,52 +723,75 @@ class PetBodyWindow:
                     blink=blink,
                     tilt_offset=0.0,
                     is_moving=False,
+                    climb_mode="idle",
+                    wall_side=self.climb.state.wall_side,
                 )
                 if self.debug_panel is not None and (self._phase % 5 == 0):
                     self.debug_panel.refresh()
             else:
-                self._walk_ticks_left -= 1
-                if self._walk_ticks_left <= 0:
-                    if self._is_moving:
-                        stride_phase = (self._phase // max(1, cfg.WALK_FRAMES_PER_PHASE)) % 4
-                        if stride_phase in (1, 3):
-                            self._is_moving = False
-                            self._tilt_offset = 0.0
-                            self._walk_ticks_left = self._rng.randint(
-                                cfg.WALK_PAUSE_MIN_TICKS,
-                                cfg.WALK_PAUSE_MAX_TICKS,
-                            )
+                wa = self._work_area()
+                nx, ny = self.climb.step(
+                    dt_sec,
+                    pet_x=self._pet_x,
+                    pet_y=self._pet_y,
+                    canvas_size=self._canvas_size,
+                    work_area=wa,
+                    state=self._current_state,
+                    allow_climb=self._allow_window_climb,
+                    is_walking=self._is_moving,
+                    preview_active=self.preview.is_active,
+                    input_open=bool(self.input_win.winfo_ismapped()),
+                    hidden=self._hidden,
+                    dragging=(self._drag_origin is not None),
+                )
+                if self.climb.state.mode != "idle":
+                    self._is_moving = False
+                    self._tilt_offset = 0.0
+                    if (nx, ny) != (self._pet_x, self._pet_y):
+                        self._pet_x, self._pet_y = nx, ny
+                        self.root.geometry(f"+{nx}+{ny}")
+                else:
+                    self._walk_ticks_left -= 1
+                    if self._walk_ticks_left <= 0:
+                        if self._is_moving:
+                            stride_phase = (self._phase // max(1, cfg.WALK_FRAMES_PER_PHASE)) % 4
+                            if stride_phase in (1, 3):
+                                self._is_moving = False
+                                self._tilt_offset = 0.0
+                                self._walk_ticks_left = self._rng.randint(
+                                    cfg.WALK_PAUSE_MIN_TICKS,
+                                    cfg.WALK_PAUSE_MAX_TICKS,
+                                )
+                            else:
+                                # Wait for landing phase so paws return cleanly without jerking.
+                                self._walk_ticks_left = 1
                         else:
-                            # Wait for landing phase so paws return cleanly without jerking.
-                            self._walk_ticks_left = 1
-                    else:
-                        # Only stroll when calm enough (not cowering or sleeping/tired)
-                        if self._current_state.posture not in ("cower", "turned_away"):
-                            self._is_moving = True
-                            self._facing = self._rng.choice((-1, 1))
-                            self._walk_ticks_left = self._rng.randint(
-                                cfg.WALK_MOVE_MIN_TICKS,
-                                cfg.WALK_MOVE_MAX_TICKS,
-                            )
-                        else:
-                            self._walk_ticks_left = cfg.WALK_PAUSE_MAX_TICKS
+                            # Only stroll when calm enough (not cowering or sleeping/tired)
+                            if self._current_state.posture not in ("cower", "turned_away"):
+                                self._is_moving = True
+                                self._facing = self._rng.choice((-1, 1))
+                                self._walk_ticks_left = self._rng.randint(
+                                    cfg.WALK_MOVE_MIN_TICKS,
+                                    cfg.WALK_MOVE_MAX_TICKS,
+                                )
+                            else:
+                                self._walk_ticks_left = cfg.WALK_PAUSE_MAX_TICKS
 
-                if self._is_moving:
-                    wa = self._work_area()
-                    step = cfg.WALK_STEP_PX * self._facing
-                    nx = self._pet_x + step
-                    clamped_x, clamped_y = pet_canvas.clamp_position(
-                        nx,
-                        self._pet_y,
-                        self._canvas_size,
-                        self._canvas_size,
-                        wa,
-                    )
-                    if clamped_x != nx:
-                        self._facing *= -1
-                    self._pet_x, self._pet_y = clamped_x, clamped_y
-                    self._tilt_offset = 5.0 * self._facing
-                    self.root.geometry(f"+{clamped_x}+{clamped_y}")
+                    if self._is_moving:
+                        step = cfg.WALK_STEP_PX * self._facing
+                        wx = self._pet_x + step
+                        clamped_x, clamped_y = pet_canvas.clamp_position(
+                            wx,
+                            self._pet_y,
+                            self._canvas_size,
+                            self._canvas_size,
+                            wa,
+                        )
+                        if clamped_x != wx:
+                            self._facing *= -1
+                        self._pet_x, self._pet_y = clamped_x, clamped_y
+                        self._tilt_offset = 5.0 * self._facing
+                        self.root.geometry(f"+{clamped_x}+{clamped_y}")
 
                 shown = self.engine.get_body_state(
                     bubble_text=self._current_state.bubble_text,
@@ -738,6 +808,8 @@ class PetBodyWindow:
                     blink=blink,
                     tilt_offset=self._tilt_offset,
                     is_moving=self._is_moving,
+                    climb_mode=self.climb.state.mode,
+                    wall_side=self.climb.state.wall_side,
                 )
                 if self.debug_panel is not None and (self._phase % 5 == 0):
                     self.debug_panel.refresh()
@@ -761,6 +833,7 @@ class PetBodyWindow:
             shown,
             self._is_moving,
             is_preview=self.preview.is_active,
+            climb_mode=self.climb.state.mode,
         )
         self._anim_timer_id = self.root.after(delay, self._step_animation)
 

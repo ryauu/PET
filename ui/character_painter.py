@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
 from core.body_state import BodyState
+from ui import climb_motion
 from ui import pet_canvas
 from ui import ui_config as cfg
 
@@ -62,6 +63,8 @@ class CharacterPainter(Protocol):
         blink: bool = False,
         tilt_offset: float = 0.0,
         is_moving: bool = False,
+        climb_mode: str = "idle",
+        wall_side: str = "left",
     ) -> None: ...
 
     def cleanup(self) -> None: ...
@@ -80,6 +83,8 @@ class PebblePainter:
         blink: bool = False,
         tilt_offset: float = 0.0,
         is_moving: bool = False,
+        climb_mode: str = "idle",
+        wall_side: str = "left",
     ) -> None:
         pet_canvas.render_pet_frame(
             canvas,
@@ -89,6 +94,8 @@ class PebblePainter:
             blink=blink,
             tilt_offset=tilt_offset,
             is_moving=is_moving,
+            climb_mode=climb_mode,
+            wall_side=wall_side,
         )
 
     def cleanup(self) -> None:
@@ -561,32 +568,65 @@ class SpritePainter:
         stretch_x = 1.0 / math.sqrt(max(0.5, squish_y))
         sq_w = max(1, round(base_w * stretch_x))
         sq_h = max(1, round(base_h * squish_y))
-        work = work.resize((sq_w, sq_h), Image.Resampling.BILINEAR)
+        work = (
+            fitted
+            if (sq_w == base_w and sq_h == base_h and not mirror)
+            else work.resize((sq_w, sq_h), Image.Resampling.NEAREST)
+        )
 
+        center_pivot = abs(angle_deg) >= 45.0
         au, av = self.pack.anchor_feet
         if mirror:
             au = 1.0 - au
         target_fx = round(canvas_size * 0.5)
-        target_fy = round(pad + av * inner)
-        paste_x = round(target_fx - au * sq_w)
-        paste_y = round(target_fy - av * sq_h)
+        target_fy = round(canvas_size * 0.5) if center_pivot else round(pad + av * inner)
+        paste_x = round(target_fx - sq_w * 0.5) if center_pivot else round(target_fx - au * sq_w)
+        paste_y = round(target_fy - sq_h * 0.5) if center_pivot else round(target_fy - av * sq_h)
 
         stage = Image.new("RGBA", (canvas_size, canvas_size), (0, 0, 0, 0))
         stage.alpha_composite(work, dest=(paste_x, paste_y))
         if abs(angle_deg) >= 0.5:
+            # NEAREST preserves hard 0/255 alpha & key guard from import without costly post-pass.
             stage = stage.rotate(
                 -angle_deg,
-                resample=Image.Resampling.BILINEAR,
+                resample=Image.Resampling.NEAREST,
                 center=(target_fx, target_fy),
             )
-        hardened = _apply_hard_alpha_and_key_guard(stage, alpha_threshold=cfg.CHARACTER_ALPHA_THRESHOLD)
-        photo = ImageTk.PhotoImage(hardened)
+        photo = ImageTk.PhotoImage(stage)
 
         self._cache[cache_key] = photo
         self._cache.move_to_end(cache_key)
         while len(self._cache) > self._cache_size:
             self._cache.popitem(last=False)
         return photo
+
+    def prebuild_rotation_cache(
+        self,
+        canvas_size: int,
+        *,
+        mirror: bool = False,
+        step_deg: float = cfg.CLIMB_ANGLE_STEP_DEG,
+        image_key: str = "binh_thuong",
+    ) -> int:
+        """Pre-build 23 NEAREST-rotated angles (-20..+20 step 2 deg + -90/+90) for climb/hang."""
+        step = max(1.0, float(step_deg))
+        angles: list[float] = []
+        ang = -20.0
+        while ang <= 20.0 + 1e-6:
+            angles.append(round(ang, 1))
+            ang += step
+        angles.extend((-90.0, 90.0))
+        if self._cache_size < len(angles):
+            self._cache_size = len(angles)
+        for a in angles:
+            self._get_transformed_photo(
+                image_key=image_key,
+                canvas_size=int(canvas_size),
+                mirror=mirror,
+                squish_y=1.0,
+                angle_deg=a,
+            )
+        return len(angles)
 
     def draw(
         self,
@@ -598,24 +638,41 @@ class SpritePainter:
         blink: bool = False,
         tilt_offset: float = 0.0,
         is_moving: bool = False,
+        climb_mode: str = "idle",
+        wall_side: str = "left",
     ) -> None:
         _ = blink
         canvas.delete("all")
         canvas_size = pet_canvas._read_canvas_size(canvas)
-        motion = compute_sprite_motion(
-            state,
-            phase=phase,
-            facing=facing,
-            tilt_offset=tilt_offset,
-            is_moving=is_moving,
-            default_facing=self.pack.default_facing,
-        )
-        dx = float(motion["dx"])  # type: ignore[arg-type]
-        dy = float(motion["dy"])  # type: ignore[arg-type]
-        angle_deg = float(motion["angle_deg"])  # type: ignore[arg-type]
-        squish_y = float(motion["squish_y"])  # type: ignore[arg-type]
-        mirror = bool(motion["mirror"])
-        shadow_scale = float(motion["shadow_scale"])  # type: ignore[arg-type]
+        if climb_mode in ("climb_up", "climb_down"):
+            climb_rot, eff_facing = climb_motion.compute_climb_pose(climb_mode, wall_side)
+            mirror = (1 if eff_facing >= 0 else -1) != (1 if self.pack.default_facing >= 0 else -1)
+            stride_phase = (int(phase) // max(1, cfg.WALK_FRAMES_PER_PHASE)) % 4
+            dx = -3.0 if (wall_side == "left" and stride_phase in (0, 2)) else (
+                3.0 if (wall_side == "right" and stride_phase in (0, 2)) else 0.0
+            )
+            dy = -2.0 if stride_phase in (0, 2) else 2.0
+            angle_deg = climb_rot
+            squish_y = _quantize(
+                cfg.CHARACTER_WALK_AIR_SQUISH if stride_phase in (0, 2) else cfg.CHARACTER_WALK_LAND_SQUISH,
+                cfg.CHARACTER_SQUISH_STEP,
+            )
+            shadow_scale = 0.0
+        else:
+            motion = compute_sprite_motion(
+                state,
+                phase=phase,
+                facing=facing,
+                tilt_offset=tilt_offset,
+                is_moving=is_moving,
+                default_facing=self.pack.default_facing,
+            )
+            dx = float(motion["dx"])  # type: ignore[arg-type]
+            dy = float(motion["dy"])  # type: ignore[arg-type]
+            angle_deg = float(motion["angle_deg"])  # type: ignore[arg-type]
+            squish_y = float(motion["squish_y"])  # type: ignore[arg-type]
+            mirror = bool(motion["mirror"])
+            shadow_scale = float(motion["shadow_scale"])  # type: ignore[arg-type]
 
         if state.aura == "warm_calm":
             outline_w = max(2, round(canvas_size / 66.0))

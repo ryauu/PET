@@ -6,6 +6,7 @@ import math
 from typing import TYPE_CHECKING
 
 from core.body_state import BodyState
+from ui import climb_motion
 from ui import pet_geometry as geo
 from ui import ui_config as cfg
 
@@ -158,9 +159,16 @@ def select_frame_interval_ms(
     is_moving: bool,
     *,
     is_preview: bool = False,
+    climb_mode: str = "idle",
 ) -> int:
-    """Use high FPS during movement, preview, or lively/shaky states; low FPS while idle."""
-    if is_preview or is_moving or state.posture in ("bouncy",) or state.eyes == "wide_shaky":
+    """Use high FPS during movement, climbing/falling, preview, or lively/shaky states."""
+    if (
+        is_preview
+        or is_moving
+        or climb_mode != "idle"
+        or state.posture in ("bouncy",)
+        or state.eyes == "wide_shaky"
+    ):
         return cfg.ACTIVE_FRAME_MS
     return cfg.IDLE_FRAME_MS
 
@@ -1003,25 +1011,36 @@ def render_pet_frame(
     blink: bool = False,
     tilt_offset: float = 0.0,
     is_moving: bool = False,
+    climb_mode: str = "idle",
+    wall_side: str = "left",
 ) -> None:
-    """Render BodyState onto a Tkinter Canvas with optional strolling leg/tail/body motion."""
+    """Render BodyState onto a Tkinter Canvas with optional strolling or wall-climb motion."""
     canvas.delete("all")
     canvas_size = _read_canvas_size(canvas)
     outline_w = geo.compute_outline_width(canvas_size)
     seam_w = max(2, round(outline_w * 0.72))
     clover_w = max(2, round(outline_w * 0.72))
 
+    eff_facing = facing
+    eff_tilt = tilt_offset
+    eff_moving = is_moving
+    if climb_mode in ("climb_up", "climb_down"):
+        climb_rot, eff_facing = climb_motion.compute_climb_pose(climb_mode, wall_side)
+        eff_tilt = climb_rot
+        eff_moving = True
+
     tf = compute_posture_transform(
         state.posture,
         phase=phase,
-        facing=facing,
-        tilt_offset=tilt_offset,
+        facing=eff_facing,
+        tilt_offset=eff_tilt,
     )
-    walk = compute_walk_offsets(phase, is_moving=is_moving, posture=state.posture)
+    walk = compute_walk_offsets(phase, is_moving=eff_moving, posture=state.posture)
     leg_du: dict[str, float] = walk["leg_du"]  # type: ignore[assignment]
     leg_dv: dict[str, float] = walk["leg_dv"]  # type: ignore[assignment]
     tf["dy"] = float(tf["dy"]) + float(walk["body_dy"])  # type: ignore[arg-type]
     tail_dv = float(tf.get("tail_dv", 0.0)) + float(walk["tail_dv"])  # type: ignore[arg-type]
+    facing = eff_facing
 
     # 1. Aura behind character (strictly inside canvas bounds, never TRANSPARENT_KEY)
     if state.aura == "warm_calm":
