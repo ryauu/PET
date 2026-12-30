@@ -1043,137 +1043,149 @@ def generate_drop4c13(slice_name: str, out_root: Path | None = None) -> Path:
 
 
 def generate_drop4c131(slice_name: str, out_root: Path | None = None) -> Path:
-    """Render 6x8 drop-fall mirror & eye PA-A/PA-B preview sheet into design/preview/<slice>/SEND_ME.png."""
-    import tempfile
-
+    """Render compact 4x6 finalized PA-B drop-fall sheet with red bbox + 4x +met eye zoom."""
     from ui import character_painter as cp
+    from ui import pet_geometry as geo
 
     root_dir = out_root if out_root is not None else (PROJECT_DIR / "design" / "preview")
     slice_dir = root_dir / slice_name
     detail_dir = slice_dir / "detail"
     detail_dir.mkdir(parents=True, exist_ok=True)
+    # Remove stale tiles from the earlier PA-A/PA-B comparison preview
+    for old_png in detail_dir.glob("*.png"):
+        old_png.unlink()
 
     cell_w = cfg.PET_CANVAS_WIDTH
     cell_h = cfg.PET_CANVAS_HEIGHT
     label_h = 24
-    sample_png = _create_sample_sprite_png(detail_dir / "sample_sprite.png")
+    pebble = cp.PebblePainter()
 
     def _bs(primary: str, tags: tuple[str, ...] = ()) -> BodyState:
         return BodyState.from_expression_dict(expressions.get_expression(primary, tags))
 
-    tiles: list[tuple[str, str, str, str, BodyState, int, str, str, float, str, str]] = []
-    # (painter_key, eye_mode, fname, label, state, facing, wall_side, effect, prog, reason, climb_mode)
-
-    # Rows 1-4: 4 down_blink=True emotions
+    tiles: list[tuple[str, str, BodyState, int, str, float]] = []
+    # 6 rows: 4 down_blink=True + 2 down_blink=False; 4 cols: down L/R, get_up L/R
     for emo_lbl, primary, tags, rec in (
         ("vui", "vui", (), "recover_laugh_bounce"),
         ("bt", "binh_thuong", (), "recover_brush_off"),
         ("buon", "buon", (), "recover_sit_quiet"),
         ("+met", "binh_thuong", ("met",), "recover_tired_recover"),
+        ("so_set", "so_set", (), "recover_cower_recover"),
+        ("doi", "doi", (), "recover_sulk_recover"),
     ):
         st = _bs(primary, tags)
+        key = f"{primary}_{'_'.join(tags)}" if tags else primary
         tiles.extend([
-            ("pebble", "A", f"{primary}_{'_'.join(tags) or 'p'}_A_dn_L", f"{emo_lbl} PA-A dn L", st, -1, "left", rec, 0.12, "drop", "recover"),
-            ("pebble", "A", f"{primary}_{'_'.join(tags) or 'p'}_A_dn_R", f"{emo_lbl} PA-A dn R", st, 1, "left", rec, 0.12, "drop", "recover"),
-            ("pebble", "B", f"{primary}_{'_'.join(tags) or 'p'}_B_dn_L", f"{emo_lbl} PA-B dn L", st, -1, "left", rec, 0.12, "drop", "recover"),
-            ("pebble", "B", f"{primary}_{'_'.join(tags) or 'p'}_B_dn_R", f"{emo_lbl} PA-B dn R", st, 1, "left", rec, 0.12, "drop", "recover"),
-            ("pebble", "A", f"{primary}_{'_'.join(tags) or 'p'}_up_L", f"{emo_lbl} up L(-1)", st, -1, "left", rec, 0.36, "drop", "recover"),
-            ("pebble", "A", f"{primary}_{'_'.join(tags) or 'p'}_up_R", f"{emo_lbl} up R(+1)", st, 1, "left", rec, 0.36, "drop", "recover"),
+            (f"{key}_dn_L", f"{emo_lbl} dn L(-1)", st, -1, rec, 0.12),
+            (f"{key}_dn_R", f"{emo_lbl} dn R(+1)", st, 1, rec, 0.12),
+            (f"{key}_up_L", f"{emo_lbl} up L(-1)", st, -1, rec, 0.36),
+            (f"{key}_up_R", f"{emo_lbl} up R(+1)", st, 1, rec, 0.36),
         ])
-
-    # Rows 5-6: 2 down_blink=False emotions (so_set, doi)
-    for emo_lbl, primary, rec in (
-        ("so_set", "so_set", "recover_cower_recover"),
-        ("doi", "doi", "recover_sulk_recover"),
-    ):
-        st = _bs(primary)
-        tiles.extend([
-            ("pebble", "A", f"{primary}_dn_L", f"{emo_lbl} dn L(-1)", st, -1, "left", rec, 0.12, "drop", "recover"),
-            ("pebble", "A", f"{primary}_dn_R", f"{emo_lbl} dn R(+1)", st, 1, "left", rec, 0.12, "drop", "recover"),
-            ("pebble", "A", f"{primary}_up_L", f"{emo_lbl} up L(-1)", st, -1, "left", rec, 0.36, "drop", "recover"),
-            ("pebble", "A", f"{primary}_up_R", f"{emo_lbl} up R(+1)", st, 1, "left", rec, 0.36, "drop", "recover"),
-            ("pebble", "A", f"{primary}_re_L", f"{emo_lbl} re L(-1)", st, -1, "left", rec, 0.80, "drop", "recover"),
-            ("pebble", "A", f"{primary}_re_R", f"{emo_lbl} re R(+1)", st, 1, "left", rec, 0.80, "drop", "recover"),
-        ])
-
-    # Row 7: Sprite drop for both default_facing=-1 and +1
-    st_bt = _bs("binh_thuong")
-    tiles.extend([
-        ("spr_l", "A", "spr_defL_dn_L", "Spr def-1 dn L", st_bt, -1, "left", "recover_brush_off", 0.12, "drop", "recover"),
-        ("spr_l", "A", "spr_defL_dn_R", "Spr def-1 dn R", st_bt, 1, "left", "recover_brush_off", 0.12, "drop", "recover"),
-        ("spr_r", "A", "spr_defR_dn_L", "Spr def+1 dn L", st_bt, -1, "left", "recover_brush_off", 0.12, "drop", "recover"),
-        ("spr_r", "A", "spr_defR_dn_R", "Spr def+1 dn R", st_bt, 1, "left", "recover_brush_off", 0.12, "drop", "recover"),
-        ("spr_l", "A", "spr_defL_up_L", "Spr def-1 up L", st_bt, -1, "left", "recover_brush_off", 0.36, "drop", "recover"),
-        ("spr_r", "A", "spr_defR_up_R", "Spr def+1 up R", st_bt, 1, "left", "recover_brush_off", 0.36, "drop", "recover"),
-    ])
-
-    # Row 8: Wall-slip unchanged (left vs right wall regardless of facing)
-    tiles.extend([
-        ("pebble", "A", "slip_WL_fL_dn", "Slip W:L f-1 dn", st_bt, -1, "left", "recover_brush_off", 0.12, "slip", "recover"),
-        ("pebble", "A", "slip_WL_fR_dn", "Slip W:L f+1 dn", st_bt, 1, "left", "recover_brush_off", 0.12, "slip", "recover"),
-        ("pebble", "A", "slip_WR_fL_dn", "Slip W:R f-1 dn", st_bt, -1, "right", "recover_brush_off", 0.12, "slip", "recover"),
-        ("pebble", "A", "slip_WR_fR_dn", "Slip W:R f+1 dn", st_bt, 1, "right", "recover_brush_off", 0.12, "slip", "recover"),
-        ("pebble", "A", "slip_WL_up", "Slip W:L up", st_bt, -1, "left", "recover_brush_off", 0.36, "slip", "recover"),
-        ("pebble", "A", "slip_WR_up", "Slip W:R up", st_bt, -1, "right", "recover_brush_off", 0.36, "slip", "recover"),
-    ])
 
     slots: list[tuple[str, Path | None, bool]] = []
-    orig_eye_mode = cfg.DOWN_EYE_PREVIEW_MODE
-    with tempfile.TemporaryDirectory() as tmp_chars:
-        pack_l = cp.import_single_sprite(sample_png, name="MiuL", default_facing=-1, characters_dir=Path(tmp_chars) / "l")
-        pack_r = cp.import_single_sprite(sample_png, name="MiuR", default_facing=1, characters_dir=Path(tmp_chars) / "r")
-        painters = {
-            "pebble": cp.PebblePainter(),
-            "spr_l": cp.SpritePainter(pack_l),
-            "spr_r": cp.SpritePainter(pack_r),
-        }
+    tk_root = tk.Tk()
+    tk_root.overrideredirect(True)
+    tk_root.geometry(f"{cell_w}x{cell_h}+80+80")
+    tk_root.attributes("-topmost", True)
+    canvas = tk.Canvas(tk_root, width=cell_w, height=cell_h, bg="#f4f4f4", highlightthickness=0, bd=0)
+    canvas.pack(fill=tk.BOTH, expand=True)
+    tk_root.update_idletasks()
+    tk_root.update()
+    time.sleep(0.12)
+    tk_root.update_idletasks()
+    tk_root.update()
 
-        tk_root = tk.Tk()
-        tk_root.overrideredirect(True)
-        tk_root.geometry(f"{cell_w}x{cell_h}+80+80")
-        tk_root.attributes("-topmost", True)
-        canvas = tk.Canvas(tk_root, width=cell_w, height=cell_h, bg="#f4f4f4", highlightthickness=0, bd=0)
-        canvas.pack(fill=tk.BOTH, expand=True)
-        tk_root.update_idletasks()
-        tk_root.update()
-        time.sleep(0.12)
-        tk_root.update_idletasks()
-        tk_root.update()
-
-        try:
-            for p_key, eye_mode, fname, lbl, st, fac, wall, eff, prog, reason, mode in tiles:
-                cfg.DOWN_EYE_PREVIEW_MODE = eye_mode
-                painters[p_key].draw(
-                    canvas,
-                    st,
-                    phase=0,
-                    facing=fac,
-                    blink=False,
-                    tilt_offset=0.0,
-                    is_moving=False,
-                    climb_mode=mode,
-                    wall_side=wall,
-                    climb_effect=eff,
-                    climb_progress=prog,
-                    fall_reason=reason,
+    met_0_rows: list[bytes] = []
+    met_75_rows: list[bytes] = []
+    try:
+        for fname, lbl, st, fac, rec, prog in tiles:
+            pebble.draw(
+                canvas,
+                st,
+                phase=0,
+                facing=fac,
+                blink=False,
+                tilt_offset=0.0,
+                is_moving=False,
+                climb_mode="recover",
+                wall_side="left",
+                climb_effect=rec,
+                climb_progress=prog,
+                fall_reason="drop",
+            )
+            # Draw thin red bounding box around all polygon/line items (excluding oval dust specks)
+            xs: list[float] = []
+            ys: list[float] = []
+            for item_id in canvas.find_all():
+                if canvas.type(item_id) in ("polygon", "line"):
+                    coords = canvas.coords(item_id)
+                    for i in range(0, len(coords), 2):
+                        xs.append(float(coords[i]))
+                        ys.append(float(coords[i + 1]))
+            if xs and ys:
+                canvas.create_rectangle(
+                    min(xs), min(ys), max(xs), max(ys),
+                    outline="#e02020", width=1,
                 )
-                tk_root.update_idletasks()
-                tk_root.update()
-                rows = capture_hwnd_rgb(canvas.winfo_id(), cell_w, cell_h)
-                tile_path = detail_dir / f"{fname}.png"
-                write_png(tile_path, cell_w, cell_h, rows)
-                slots.append((lbl, tile_path, False))
-                print(f"saved {tile_path}")
-        finally:
-            cfg.DOWN_EYE_PREVIEW_MODE = orig_eye_mode
-            painters["spr_l"].cleanup()
-            painters["spr_r"].cleanup()
-            tk_root.destroy()
+            tk_root.update_idletasks()
+            tk_root.update()
+            rows = capture_hwnd_rgb(canvas.winfo_id(), cell_w, cell_h)
+            tile_path = detail_dir / f"{fname}.png"
+            write_png(tile_path, cell_w, cell_h, rows)
+            slots.append((lbl, tile_path, False))
+            print(f"saved {tile_path}")
+
+        # 4x zoom verification for +met PA-B main eye at straight (0 deg) and tilted (-75 deg)
+        st_met = _bs("binh_thuong", ("met",))
+        canvas.delete("all")
+        pet_canvas._draw_main_eye(
+            canvas,
+            st_met,
+            canvas_size=cell_w,
+            facing=-1,
+            tf={"dx": 0.0, "dy": 0.0, "tilt_rad": 0.0, "squish_y": 1.0},
+            outline_w=geo.compute_outline_width(cell_w),
+            blink=False,
+            phase=0,
+            shrink_pupil=True,
+        )
+        tk_root.update_idletasks()
+        tk_root.update()
+        met_0_rows = capture_hwnd_rgb(canvas.winfo_id(), cell_w, cell_h)
+
+        pebble.draw(
+            canvas,
+            st_met,
+            phase=0,
+            facing=-1,
+            blink=False,
+            tilt_offset=0.0,
+            is_moving=False,
+            climb_mode="recover",
+            wall_side="left",
+            climb_effect="recover_tired_recover",
+            climb_progress=0.12,
+            fall_reason="drop",
+        )
+        tk_root.update_idletasks()
+        tk_root.update()
+        met_75_rows = capture_hwnd_rgb(canvas.winfo_id(), cell_w, cell_h)
+    finally:
+        tk_root.destroy()
+
+    # Compose 4x nearest-neighbor zoom side-by-side: [0 deg straight] | [75 deg down L]
+    z0 = _crop_and_scale_rgb(met_0_rows, x0=64, y0=22, w=72, h=72, scale=4)
+    z75 = _crop_and_scale_rgb(met_75_rows, x0=24, y0=48, w=72, h=72, scale=4)
+    sep = b"\xe0\x20\x20" * 4
+    zoom_rows = [r0 + sep + r75 for r0, r75 in zip(z0, z75)]
+    zoom_path = detail_dir / "met_zoom_4x.png"
+    write_png(zoom_path, 72 * 4 * 2 + 4, 72 * 4, zoom_rows)
+    print(f"saved {zoom_path}")
 
     return _compose_grid_png(
         slots,
-        grid_cols=6,
-        grid_rows=8,
+        grid_cols=4,
+        grid_rows=6,
         cell_w=cell_w,
         cell_h=cell_h,
         label_h=label_h,
