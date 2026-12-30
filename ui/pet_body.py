@@ -931,6 +931,40 @@ class PetBodyWindow:
         self.render(self._current_state)
         return None
 
+    def trigger_debug_slip_down(self) -> str | None:
+        """Force a climb_down-then-slip sequence right away (bypasses preview & cooldown; respects allow & blocks)."""
+        if not self._is_debug_action_allowed():
+            return "Chế độ debug đang tắt."
+        if self._closed:
+            return "Cửa sổ đã đóng."
+        if self._hidden:
+            return "Pet đang ẩn."
+        if not self._allow_window_climb:
+            return "Đã tắt Cho phép leo/treo cửa sổ."
+        active_state = self.preview.resolve(self._current_state)
+        reason = climb_motion.describe_climb_block_reason(active_state)
+        if reason is not None:
+            return reason
+        cur_wall = (
+            self.climb.state.wall_side
+            if self.climb.state.mode in ("climb_up", "climb_down")
+            else None
+        )
+        self._is_moving = False
+        self._tilt_offset = 0.0
+        nx, ny = self.climb.start_debug_climb_then_slip(
+            self._pet_x,
+            self._pet_y,
+            self._canvas_size,
+            self._work_area(),
+            wall_side=cur_wall,
+            mode="climb_down",
+        )
+        self._pet_x, self._pet_y = nx, ny
+        self.root.geometry(f"+{nx}+{ny}")
+        self.render(self._current_state)
+        return None
+
     def trigger_debug_climb(self) -> str | None:
         """Force a screen-edge climb right away (bypasses preview & cooldown; respects allow & blocks)."""
         if not self._is_debug_action_allowed():
@@ -1010,6 +1044,7 @@ class PetBodyWindow:
             on_refresh=lambda: self._refresh_from_engine(clear_bubble=False),
             on_trigger_climb=self.trigger_debug_climb,
             on_trigger_slip=self.trigger_debug_slip,
+            on_trigger_slip_down=self.trigger_debug_slip_down,
             on_trigger_drop=self.trigger_debug_drop,
             on_toggle_floor=self.toggle_debug_floor,
             on_panel_close=self.reset_debug_floor,

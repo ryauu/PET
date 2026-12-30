@@ -493,6 +493,89 @@ class TestSlice4c132(unittest.TestCase):
                 finally:
                     sp.cleanup()
 
+    def test_7_debug_slip_down_trigger_and_frozen_guard(self) -> None:
+        """trigger_debug_slip_down starts climb_down high on edge, auto-slips with slip_from_mode='climb_down', blocked when frozen."""
+        st_bt = _bs("binh_thuong")
+        wa = (4, 4, 1362, 724)
+        floor_y = wa[3] - 200
+        min_height = cfg.CLIMB_FALL_MIN_HEIGHT_PX + cfg.CLIMB_DEBUG_SLIP_HEIGHT_PAD_PX
+
+        # (a) Left & right edges under preview_active=True
+        for start_x, exp_wall in ((40, "left"), (1200, "right")):
+            win = _make_stub_window(real_state=st_bt, preview_primary="vui")
+            win._pet_x = start_x
+            win.render = mock.MagicMock()  # type: ignore[method-assign]
+            win.engine.debug = True
+            res = win.trigger_debug_slip_down()
+            self.assertIsNone(res)
+            self.assertEqual(win.climb.state.mode, "climb_down")
+            self.assertEqual(win.climb.state.wall_side, exp_wall)
+            self.assertTrue(win.climb.state.debug_forced)
+            self.assertAlmostEqual(win.climb.state.debug_slip_after_sec, cfg.CLIMB_DEBUG_SLIP_AFTER_SEC, places=6)
+            self.assertGreaterEqual(floor_y - win._pet_y, min_height)
+
+            seen_modes: set[str] = set()
+            saw_slip_from: str | None = None
+            nx, ny = win._pet_x, win._pet_y
+            st_vui = _bs("vui")
+            for _ in range(180):
+                nx, ny = win.climb.step(
+                    0.06, pet_x=nx, pet_y=ny, canvas_size=200, work_area=wa,
+                    state=st_vui, allow_climb=True, playful_climb=True,
+                    is_walking=False, preview_active=True, input_open=False, hidden=False, dragging=False,
+                )
+                seen_modes.add(win.climb.state.mode)
+                if win.climb.state.mode == "fall" and saw_slip_from is None:
+                    saw_slip_from = win.climb.state.slip_from_mode
+                    self.assertEqual(win.climb.state.fall_reason, "slip")
+                if win.climb.state.mode == "idle":
+                    break
+            self.assertEqual(saw_slip_from, "climb_down")
+            self.assertTrue({"fall", "land", "recover", "idle"}.issubset(seen_modes))
+            self.assertFalse(win.climb.state.debug_forced)
+            self.assertEqual(win.climb.state.debug_slip_after_sec, 0.0)
+
+        # Reset behavior on drag / hide / allow_window_climb=False + blocked negative emotion
+        win_blk = _make_stub_window(real_state=st_bt, preview_primary="doi")
+        win_blk.engine.debug = True
+        msg_blk = win_blk.trigger_debug_slip_down()
+        self.assertIsNotNone(msg_blk)
+        self.assertEqual(win_blk.climb.state.mode, "idle")
+
+        for reset_kind in ("drag", "hide", "allow_off"):
+            win_r = _make_stub_window(real_state=st_bt, preview_primary="vui")
+            win_r.engine.debug = True
+            win_r.render = mock.MagicMock()  # type: ignore[method-assign]
+            self.assertIsNone(win_r.trigger_debug_slip_down())
+            win_r.climb.step(
+                0.06, pet_x=win_r._pet_x, pet_y=win_r._pet_y, canvas_size=200, work_area=wa,
+                state=_bs("vui"),
+                allow_climb=(reset_kind != "allow_off"),
+                playful_climb=True,
+                is_walking=False,
+                preview_active=True,
+                input_open=False,
+                hidden=(reset_kind == "hide"),
+                dragging=(reset_kind == "drag"),
+            )
+            self.assertFalse(win_r.climb.state.debug_forced, reset_kind)
+            self.assertEqual(win_r.climb.state.debug_slip_after_sec, 0.0, reset_kind)
+
+        # (b) Guarded when frozen (no dev override) or engine.debug=False
+        win_fz = _make_stub_window(real_state=st_bt)
+        win_fz.engine.debug = True
+        with mock.patch("core.app_paths.is_frozen", return_value=True), mock.patch(
+            "core.app_paths.is_dev_override_enabled", return_value=False
+        ):
+            msg_fz = win_fz.trigger_debug_slip_down()
+        self.assertEqual(msg_fz, "Chế độ debug đang tắt.")
+        self.assertEqual(win_fz.climb.state.mode, "idle")
+
+        win_nd = _make_stub_window(real_state=st_bt)
+        win_nd.engine.debug = False
+        self.assertEqual(win_nd.trigger_debug_slip_down(), "Chế độ debug đang tắt.")
+        self.assertEqual(win_nd.climb.state.mode, "idle")
+
 
 if __name__ == "__main__":
     unittest.main()

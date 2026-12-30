@@ -60,6 +60,7 @@ class DebugPanel:
         on_refresh: Callable[[], None] | None = None,
         on_trigger_climb: Callable[[], str | None] | None = None,
         on_trigger_slip: Callable[[], str | None] | None = None,
+        on_trigger_slip_down: Callable[[], str | None] | None = None,
         on_trigger_drop: Callable[[], str | None] | None = None,
         on_toggle_floor: Callable[[], str] | None = None,
         on_panel_close: Callable[[], None] | None = None,
@@ -74,6 +75,7 @@ class DebugPanel:
         self.on_refresh = on_refresh
         self.on_trigger_climb = on_trigger_climb
         self.on_trigger_slip = on_trigger_slip
+        self.on_trigger_slip_down = on_trigger_slip_down
         self.on_trigger_drop = on_trigger_drop
         self.on_toggle_floor = on_toggle_floor
         self.on_panel_close = on_panel_close
@@ -182,6 +184,12 @@ class DebugPanel:
                 text="Thử té",
                 command=self._on_click_slip,
             ).pack(side=tk.LEFT, padx=(0, 6))
+        if self.on_trigger_slip_down is not None:
+            tk.Button(
+                motion_frame,
+                text="Thử té khi xuống",
+                command=self._on_click_slip_down,
+            ).pack(side=tk.LEFT, padx=(0, 6))
         if self.on_trigger_drop is not None:
             tk.Button(
                 motion_frame,
@@ -239,6 +247,12 @@ class DebugPanel:
         if self.on_trigger_slip is None:
             return
         msg = self.on_trigger_slip()
+        self.action_msg_label.configure(text=msg or "")
+
+    def _on_click_slip_down(self) -> None:
+        if self.on_trigger_slip_down is None:
+            return
+        msg = self.on_trigger_slip_down()
         self.action_msg_label.configure(text=msg or "")
 
     def _on_click_drop(self) -> None:

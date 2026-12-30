@@ -288,6 +288,7 @@ class ClimbController:
         *,
         wall_side: str | None = None,
         climb_sec: float | None = None,
+        mode: str = "climb_up",
     ) -> tuple[int, int]:
         """Place pet on nearest wall with safe drop clearance, climb briefly, then slip & recover."""
         _wa_l, wa_t, _wa_r, wa_b = work_area
@@ -305,6 +306,8 @@ class ClimbController:
             wall_side=wall_side,
             debug_forced=True,
         )
+        if mode == "climb_down":
+            self.state.mode = "climb_down"
         delay = float(cfg.CLIMB_DEBUG_SLIP_AFTER_SEC if climb_sec is None else climb_sec)
         self.state.debug_slip_after_sec = max(0.0, delay)
         self.state.active_limit_sec = max(
