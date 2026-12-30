@@ -96,6 +96,10 @@
   4. Lớp 1 (5 bước).
   5. Phần sau (đề xuất, chưa duyệt): nhận biết hoàn cảnh → trò nhỏ với pet → xem cùng → khung kỹ năng → thao tác bằng làm mẫu.
 - *Ghi chú:* `slice-4d.2` (bộ ảnh theo cảm xúc) **TẠM DỪNG** theo yêu cầu người dùng; `SPIKE B` (Godot) **HOÃN hẳn**.
+- **Slice 4e (nâng cấp UI/UX bong bóng, ô chat, menu — Q1..Q7 đã chốt):**
+  - Tách 3 giai đoạn: **`4e.1` (bong bóng truyện tranh)** → `4e.2` (ô chat không viền + lịch sử RAM-only tối đa 50 tin) → `4e.3` (menu chuột phải sắp xếp lại bằng `tk.Menu`, đổi `"Cho phép leo/treo cửa sổ"` thành `"Cho phép leo cạnh màn hình"`).
+  - **`4e.1` (đã chốt):** hình chữ nhật bo góc vẽ phẳng bằng đa giác Canvas (`fill=COLOR_BUBBLE_BG`, viền đen dày `3 px`, đuôi nhọn liền khối chỉ về pet và đổi trên/dưới + trái/giữa/phải); mờ dần `1 s` cuối bằng `-alpha` cùng `-transparentcolor`; thời lượng thường `clamp(3500 + 55*len, 4000, 12000)` ms; bong bóng có nút ngữ cảnh giữ tối thiểu `30 s` rồi mới mờ (lệnh gõ `/dung`, `/sai`, `/giu`, `/chieu` vẫn theo `CORRECTION_TTL_SECONDS = 60.0`); giới hạn `4` dòng / `160` ký tự cắt `"…"` bằng `tkinter.font.Font.measure()` (có fallback `BUBBLE_APPROX_CHARS_PER_LINE`); lưu cờ `was_truncated` sẵn cho `4e.2`; hover dừng mờ và hiện nút `×`; bong bóng **có nút ngữ cảnh** chỉ đóng bằng nút `×` hoặc bấm nút, bong bóng **không có nút** bấm đâu cũng đóng; hiện bong bóng không gọi `focus_force()` và gắn `WS_EX_NOACTIVATE` trên Windows; không bao giờ vẽ chữ/nút lên `TRANSPARENT_KEY`; `_on_left_drag` gọi `_reposition_popups()` thống nhất.
+  - **Ghi nhận trước cho `4e.2`:** (b) bấm ra ngoài chỉ thu ô chat khi ô nhập đang TRỐNG; (c) viên `"Xem đủ"` trên bong bóng bị cắt `"…"` mở ô chat ở chế độ lịch sử mở rộng (dùng cờ `was_truncated` từ `4e.1`); (e) khóa `config.json` `"input_borderless"` (mặc định `true`) để quay về `-toolwindow` nếu Unikey/EVKey gặp vấn đề.
 
 ## Quy ước làm việc với người dùng
 - Trước khi code mỗi slice: đọc code, chạy test, gửi PLAN và CHỜ người dùng duyệt. Không tự đổi hằng số khi chưa được duyệt.

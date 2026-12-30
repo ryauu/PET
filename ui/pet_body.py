@@ -11,13 +11,15 @@ import traceback
 from collections.abc import Callable
 from pathlib import Path
 
+from tkinter import font as tkfont
 from tkinter import messagebox
 
 from core import app_paths
 from core.body_state import BodyState
 from core.clock import AdjustableClock
-from core.engine import CORRECTION_TTL_SECONDS, Engine, Reply
+from core.engine import Engine, Reply
 from sensors import screen_workarea
+from ui import bubble_view
 from ui import character_painter as cp
 from ui import climb_motion
 from ui import pet_canvas, pet_geometry
@@ -76,6 +78,18 @@ class PetBodyWindow:
 
         self._anim_timer_id: str | None = None
         self._bubble_timer_id: str | None = None
+        self._bubble_fade_timer_id: str | None = None
+        self._bubble_leave_timer_id: str | None = None
+        self._bubble_ctrl = bubble_view.BubbleStateController()
+        self._bubble_full_text = ""
+        self._bubble_display_text = ""
+        self._bubble_was_truncated = False
+        self._bubble_has_actions = False
+        self._bubble_tail_side = "bottom"
+        self._bubble_tail_anchor_ratio = 0.5
+        self._bubble_w = 0
+        self._bubble_h = 0
+        self._bubble_actions_size: tuple[int, int] = (0, 0)
         self._drag_origin: tuple[int, int, int, int] | None = None
         self._drag_moved = False
 
@@ -134,31 +148,49 @@ class PetBodyWindow:
         self.canvas.bind("<ButtonRelease-1>", self._on_left_release)
         self.canvas.bind("<Button-3>", self._on_right_click)
 
-        # Bubble Toplevel (opaque readable text + context buttons, borderless, topmost)
+        # Comic-style speech bubble Toplevel (Canvas polygon + -transparentcolor + -alpha + WS_EX_NOACTIVATE)
+        self._bubble_font = tkfont.Font(
+            root=self.root,
+            family=cfg.BUBBLE_FONT_FAMILY,
+            size=-max(10, round(cfg.BUBBLE_FONT_BASE_PX * self._dpi_scale)),
+        )
+        self._bubble_pill_font = tkfont.Font(
+            root=self.root,
+            family=cfg.BUBBLE_FONT_FAMILY,
+            size=-max(9, round(cfg.BUBBLE_PILL_FONT_BASE_PX * self._dpi_scale)),
+        )
         self.bubble_win = tk.Toplevel(self.root)
+        self.bubble_win.withdraw()
         self.bubble_win.overrideredirect(True)
         self.bubble_win.attributes("-topmost", True)
-        self.bubble_frame = tk.Frame(
+        self.bubble_win.configure(bg=cfg.TRANSPARENT_KEY)
+        try:
+            self.bubble_win.wm_attributes("-transparentcolor", cfg.TRANSPARENT_KEY)
+        except tk.TclError:
+            pass
+        try:
+            self.bubble_win.wm_attributes("-alpha", 1.0)
+        except tk.TclError:
+            pass
+        self.bubble_canvas = tk.Canvas(
             self.bubble_win,
-            bg=cfg.COLOR_BUBBLE_BG,
-            highlightbackground=cfg.COLOR_BUBBLE_BORDER,
-            highlightthickness=1,
-            padx=10,
-            pady=6,
+            bg=cfg.TRANSPARENT_KEY,
+            highlightthickness=0,
+            bd=0,
         )
-        self.bubble_frame.pack(fill=tk.BOTH, expand=True)
-        self.bubble_label = tk.Label(
-            self.bubble_frame,
-            text="",
+        self.bubble_canvas.pack(fill=tk.BOTH, expand=True)
+        self.bubble_actions = tk.Frame(
+            self.bubble_canvas,
             bg=cfg.COLOR_BUBBLE_BG,
-            fg=cfg.COLOR_BUBBLE_FG,
-            wraplength=cfg.BUBBLE_MAX_WIDTH,
-            justify=tk.LEFT,
-            font=("Segoe UI", 9),
+            bd=0,
+            highlightthickness=0,
         )
-        self.bubble_label.pack(anchor="w")
-        self.bubble_actions = tk.Frame(self.bubble_frame, bg=cfg.COLOR_BUBBLE_BG)
-        self.bubble_win.withdraw()
+        self.bubble_canvas.bind("<Enter>", self._on_bubble_enter)
+        self.bubble_canvas.bind("<Leave>", self._on_bubble_leave)
+        self.bubble_win.bind("<Enter>", self._on_bubble_enter)
+        self.bubble_win.bind("<Leave>", self._on_bubble_leave)
+        self.bubble_win.update_idletasks()
+        bubble_view.apply_noactivate(self.bubble_win)
 
         # Mini input Toplevel (-toolwindow, NO overrideredirect -> reliable focus + Vietnamese IME)
         self.input_win = tk.Toplevel(self.root)
@@ -379,8 +411,8 @@ class PetBodyWindow:
             pass
         try:
             if self.bubble_win.winfo_ismapped():
-                bw = max(120, self.bubble_win.winfo_width())
-                bh = max(40, self.bubble_win.winfo_height())
+                bw = int(getattr(self, "_bubble_w", 0) or 0) or max(120, self.bubble_win.winfo_width())
+                bh = int(getattr(self, "_bubble_h", 0) or 0) or max(40, self.bubble_win.winfo_height())
                 bx, by = pet_canvas.compute_bubble_position(
                     self._pet_x,
                     self._pet_y,
@@ -391,7 +423,25 @@ class PetBodyWindow:
                     self._work_area(),
                     avoid_rect=self._get_input_outer_rect(),
                 )
-                self.bubble_win.geometry(f"+{bx}+{by}")
+                b_canvas = getattr(self, "bubble_canvas", None)
+                if b_canvas is not None:
+                    new_side, new_ratio = bubble_view.compute_tail_placement(
+                        self._pet_x,
+                        self._pet_y,
+                        self._canvas_size,
+                        self._canvas_size,
+                        bx,
+                        by,
+                        bw,
+                        bh,
+                    )
+                    old_side = getattr(self, "_bubble_tail_side", "bottom")
+                    old_ratio = float(getattr(self, "_bubble_tail_anchor_ratio", 0.5))
+                    if new_side != old_side or abs(new_ratio - old_ratio) * bw >= 4.0:
+                        self._bubble_tail_side = new_side
+                        self._bubble_tail_anchor_ratio = new_ratio
+                        self._render_bubble_canvas()
+                self.bubble_win.geometry(f"{bw}x{bh}+{bx}+{by}")
         except Exception:
             pass
 
@@ -464,18 +514,228 @@ class PetBodyWindow:
         self.render(real_state)
 
     def _cancel_bubble_timer(self) -> None:
-        if self._bubble_timer_id is not None:
+        for attr in ("_bubble_timer_id", "_bubble_fade_timer_id", "_bubble_leave_timer_id"):
+            tid = getattr(self, attr, None)
+            if tid is not None:
+                try:
+                    self.root.after_cancel(tid)
+                except tk.TclError:
+                    pass
+                setattr(self, attr, None)
+
+    def _set_bubble_alpha(self, alpha: float) -> None:
+        try:
+            self.bubble_win.wm_attributes("-alpha", max(0.0, min(1.0, float(alpha))))
+        except Exception:
+            pass
+
+    def _set_bubble_close_visible(self, visible: bool) -> None:
+        b_canvas = getattr(self, "bubble_canvas", None)
+        if b_canvas is None:
+            return
+        try:
+            b_canvas.itemconfigure("bubble_close_x", state=("normal" if visible else "hidden"))
+        except Exception:
+            pass
+
+    def _is_pointer_inside_bubble(self) -> bool:
+        try:
+            px, py = self.bubble_win.winfo_pointerxy()
+            hit = self.bubble_win.winfo_containing(px, py)
+        except Exception:
+            return False
+        if hit is None:
+            return False
+        cur: object = hit
+        while cur is not None:
+            if cur is self.bubble_win:
+                return True
+            cur = getattr(cur, "master", None)
+        return False
+
+    def _on_bubble_enter(self, _event: object = None) -> None:
+        leave_tid = getattr(self, "_bubble_leave_timer_id", None)
+        if leave_tid is not None:
             try:
-                self.root.after_cancel(self._bubble_timer_id)
+                self.root.after_cancel(leave_tid)
             except tk.TclError:
                 pass
-            self._bubble_timer_id = None
+            self._bubble_leave_timer_id = None
+        ctrl = getattr(self, "_bubble_ctrl", None)
+        if ctrl is None or ctrl.state == "hidden":
+            return
+        for attr in ("_bubble_timer_id", "_bubble_fade_timer_id"):
+            tid = getattr(self, attr, None)
+            if tid is not None:
+                try:
+                    self.root.after_cancel(tid)
+                except tk.TclError:
+                    pass
+                setattr(self, attr, None)
+        if ctrl.on_hover_enter():
+            self._set_bubble_alpha(1.0)
+            self._set_bubble_close_visible(True)
+
+    def _on_bubble_leave(self, _event: object = None) -> None:
+        ctrl = getattr(self, "_bubble_ctrl", None)
+        if ctrl is None or ctrl.state == "hidden":
+            return
+        if self._bubble_leave_timer_id is not None:
+            try:
+                self.root.after_cancel(self._bubble_leave_timer_id)
+            except tk.TclError:
+                pass
+        self._bubble_leave_timer_id = self.root.after(
+            cfg.BUBBLE_LEAVE_DEBOUNCE_MS,
+            self._confirm_bubble_leave,
+        )
+
+    def _confirm_bubble_leave(self) -> None:
+        self._bubble_leave_timer_id = None
+        if self._closed or self._is_pointer_inside_bubble():
+            return
+        ctrl = getattr(self, "_bubble_ctrl", None)
+        if ctrl is None:
+            return
+        hold_ms = ctrl.on_hover_leave()
+        if hold_ms is not None:
+            self._set_bubble_close_visible(False)
+            self._set_bubble_alpha(1.0)
+            self._bubble_timer_id = self.root.after(hold_ms, self._begin_bubble_fade)
+
+    def _on_bubble_close_enter(self, _event: object = None) -> None:
+        b_canvas = getattr(self, "bubble_canvas", None)
+        if b_canvas is not None:
+            try:
+                b_canvas.itemconfigure("bubble_close_x_bg", fill=cfg.BUBBLE_CLOSE_HOVER_BG)
+            except Exception:
+                pass
+        self._on_bubble_enter()
+
+    def _on_bubble_close_leave(self, _event: object = None) -> None:
+        b_canvas = getattr(self, "bubble_canvas", None)
+        if b_canvas is not None:
+            try:
+                b_canvas.itemconfigure("bubble_close_x_bg", fill=cfg.BUBBLE_CLOSE_BG)
+            except Exception:
+                pass
+        self._on_bubble_leave()
+
+    def _on_bubble_close_click(self, _event: object = None) -> str:
+        ctrl = getattr(self, "_bubble_ctrl", None)
+        if ctrl is None or ctrl.on_close_click():
+            self._hide_bubble()
+        return "break"
+
+    def _on_bubble_body_click(self, _event: object = None) -> None:
+        b_canvas = getattr(self, "bubble_canvas", None)
+        if b_canvas is not None:
+            try:
+                tags = b_canvas.gettags("current")
+                if "bubble_close_x" in tags:
+                    return
+            except Exception:
+                pass
+        ctrl = getattr(self, "_bubble_ctrl", None)
+        if ctrl is not None and ctrl.on_body_click():
+            self._hide_bubble()
+
+    def _begin_bubble_fade(self) -> None:
+        self._bubble_timer_id = None
+        if self._closed or self._hidden:
+            return
+        ctrl = getattr(self, "_bubble_ctrl", None)
+        if ctrl is None or not ctrl.begin_fade():
+            return
+        self._step_bubble_fade()
+
+    def _step_bubble_fade(self) -> None:
+        self._bubble_fade_timer_id = None
+        if self._closed or self._hidden:
+            return
+        ctrl = getattr(self, "_bubble_ctrl", None)
+        if ctrl is None:
+            return
+        alpha, done = ctrl.step_fade()
+        if done:
+            self._hide_bubble()
+            return
+        self._set_bubble_alpha(alpha)
+        self._bubble_fade_timer_id = self.root.after(
+            cfg.BUBBLE_FADE_STEP_MS,
+            self._step_bubble_fade,
+        )
+
+    def _make_pill_button(
+        self,
+        parent: tk.Frame,
+        text: str,
+        command: Callable[[], None],
+    ) -> tk.Button:
+        btn = tk.Button(
+            parent,
+            text=text,
+            bg=cfg.BUBBLE_PILL_BG,
+            activebackground=cfg.BUBBLE_PILL_HOVER_BG,
+            fg=cfg.BUBBLE_PILL_FG,
+            activeforeground=cfg.BUBBLE_PILL_FG,
+            font=self._bubble_pill_font,
+            relief=tk.SOLID,
+            bd=1,
+            padx=max(6, round(7 * self._dpi_scale)),
+            pady=max(1, round(2 * self._dpi_scale)),
+            highlightthickness=0,
+            takefocus=0,
+            cursor="hand2",
+            command=command,
+        )
+        btn.bind("<Enter>", lambda _e, b=btn: (b.configure(bg=cfg.BUBBLE_PILL_HOVER_BG), self._on_bubble_enter()))
+        btn.bind("<Leave>", lambda _e, b=btn: (b.configure(bg=cfg.BUBBLE_PILL_BG), self._on_bubble_leave()))
+        return btn
+
+    def _render_bubble_canvas(self) -> tuple[int, int]:
+        ctrl = getattr(self, "_bubble_ctrl", None)
+        show_x = bool(ctrl.show_close_x) if ctrl is not None else False
+        info = bubble_view.render_comic_bubble_canvas(
+            self.bubble_canvas,
+            self._bubble_display_text,
+            font=self._bubble_font,
+            dpi_scale=self._dpi_scale,
+            tail_side=self._bubble_tail_side,
+            tail_anchor_ratio=self._bubble_tail_anchor_ratio,
+            show_close_x=show_x,
+            actions_widget=(self.bubble_actions if self._bubble_has_actions else None),
+            actions_size=(self._bubble_actions_size if self._bubble_has_actions else (0, 0)),
+            on_body_click=self._on_bubble_body_click,
+            on_close_click=self._on_bubble_close_click,
+            on_close_enter=self._on_bubble_close_enter,
+            on_close_leave=self._on_bubble_close_leave,
+        )
+        self._bubble_w = int(info["total_w"])  # type: ignore[arg-type]
+        self._bubble_h = int(info["total_h"])  # type: ignore[arg-type]
+        return self._bubble_w, self._bubble_h
 
     def _hide_bubble(self) -> None:
         self._cancel_bubble_timer()
+        ctrl = getattr(self, "_bubble_ctrl", None)
+        if ctrl is not None:
+            ctrl.hide()
         for child in self.bubble_actions.winfo_children():
             child.destroy()
-        self.bubble_actions.pack_forget()
+        self._bubble_has_actions = False
+        self._bubble_actions_size = (0, 0)
+        b_canvas = getattr(self, "bubble_canvas", None)
+        if b_canvas is not None:
+            try:
+                b_canvas.delete("bubble_shape")
+            except Exception:
+                pass
+        else:
+            try:
+                self.bubble_actions.pack_forget()
+            except Exception:
+                pass
+        self._set_bubble_alpha(1.0)
         self.bubble_win.withdraw()
 
     def _show_bubble(self, text: str, kind: str, data: str | None) -> None:
@@ -484,75 +744,84 @@ class PetBodyWindow:
         self._cancel_bubble_timer()
         for child in self.bubble_actions.winfo_children():
             child.destroy()
-        self.bubble_actions.pack_forget()
 
-        self.bubble_label.configure(text=text)
+        max_text_w = max(
+            round(cfg.BUBBLE_MIN_WIDTH * self._dpi_scale),
+            round(cfg.BUBBLE_MAX_WIDTH * self._dpi_scale),
+        )
+        self._bubble_full_text = str(text)
+        display_text, was_truncated = bubble_view.truncate_bubble_text(
+            self._bubble_full_text,
+            max_lines=cfg.BUBBLE_MAX_LINES,
+            max_chars=cfg.BUBBLE_MAX_CHARS,
+            max_width_px=max_text_w,
+            measure_fn=self._bubble_font.measure,
+            approx_chars_per_line=cfg.BUBBLE_APPROX_CHARS_PER_LINE,
+        )
+        self._bubble_display_text = display_text
+        self._bubble_was_truncated = was_truncated
 
-        has_actions = False
+        pills: list[tk.Button] = []
         if kind == "chat_reply":
-            has_actions = True
-            tk.Button(
-                self.bubble_actions,
-                text="Đúng",
-                font=("Segoe UI", 8),
-                command=lambda: self._dispatch("/dung"),
-            ).pack(side=tk.LEFT, padx=(0, 4))
-            tk.Button(
-                self.bubble_actions,
-                text="Sai rồi",
-                font=("Segoe UI", 8),
-                command=lambda: self._open_teach_box("Câu đúng:", mode="sai_wrong"),
-            ).pack(side=tk.LEFT)
+            pills = [
+                self._make_pill_button(self.bubble_actions, "Đúng", lambda: self._dispatch("/dung")),
+                self._make_pill_button(
+                    self.bubble_actions,
+                    "Sai rồi",
+                    lambda: self._open_teach_box("Câu đúng:", mode="sai_wrong"),
+                ),
+            ]
         elif kind == "chat_unknown":
-            has_actions = True
-            tk.Button(
-                self.bubble_actions,
-                text="Dạy con",
-                font=("Segoe UI", 8),
-                command=lambda: self._open_teach_box("Dạy con:", mode="teach_reply"),
-            ).pack(side=tk.LEFT)
+            pills = [
+                self._make_pill_button(
+                    self.bubble_actions,
+                    "Dạy con",
+                    lambda: self._open_teach_box("Dạy con:", mode="teach_reply"),
+                ),
+            ]
         elif kind == "ask_word" and data:
-            has_actions = True
             w = data
-            tk.Button(
-                self.bubble_actions,
-                text="Dạy nghĩa",
-                font=("Segoe UI", 8),
-                command=lambda word=w: self._open_teach_box(f"{word} là:", mode="word", word=word),
-            ).pack(side=tk.LEFT, padx=(0, 4))
-            tk.Button(
-                self.bubble_actions,
-                text="Là lời khen",
-                font=("Segoe UI", 8),
-                command=lambda word=w: self._dispatch(f"/khen {word}"),
-            ).pack(side=tk.LEFT, padx=(0, 4))
-            tk.Button(
-                self.bubble_actions,
-                text="Là lời chửi",
-                font=("Segoe UI", 8),
-                command=lambda word=w: self._dispatch(f"/chui {word}"),
-            ).pack(side=tk.LEFT)
+            pills = [
+                self._make_pill_button(
+                    self.bubble_actions,
+                    "Dạy nghĩa",
+                    lambda word=w: self._open_teach_box(f"{word} là:", mode="word", word=word),
+                ),
+                self._make_pill_button(
+                    self.bubble_actions,
+                    "Là lời khen",
+                    lambda word=w: self._dispatch(f"/khen {word}"),
+                ),
+                self._make_pill_button(
+                    self.bubble_actions,
+                    "Là lời chửi",
+                    lambda word=w: self._dispatch(f"/chui {word}"),
+                ),
+            ]
         elif kind == "rule_reaction":
-            has_actions = True
-            tk.Button(
-                self.bubble_actions,
-                text="Giữ luật",
-                font=("Segoe UI", 8),
-                command=lambda: self._dispatch("/giu"),
-            ).pack(side=tk.LEFT, padx=(0, 4))
-            tk.Button(
-                self.bubble_actions,
-                text="Chiều",
-                font=("Segoe UI", 8),
-                command=lambda: self._dispatch("/chieu"),
-            ).pack(side=tk.LEFT)
+            pills = [
+                self._make_pill_button(self.bubble_actions, "Giữ luật", lambda: self._dispatch("/giu")),
+                self._make_pill_button(self.bubble_actions, "Chiều", lambda: self._dispatch("/chieu")),
+            ]
 
+        has_actions = bool(pills)
+        self._bubble_has_actions = has_actions
         if has_actions:
-            self.bubble_actions.pack(anchor="w", pady=(6, 0))
+            gap = max(4, round(cfg.BUBBLE_PILL_GAP * self._dpi_scale))
+            for idx, btn in enumerate(pills):
+                btn.pack(side=tk.LEFT, padx=(0 if idx == 0 else gap, 0))
+            self.bubble_actions.update_idletasks()
+            self._bubble_actions_size = (
+                int(self.bubble_actions.winfo_reqwidth()),
+                int(self.bubble_actions.winfo_reqheight()),
+            )
+        else:
+            self._bubble_actions_size = (0, 0)
 
-        self.bubble_win.update_idletasks()
-        bw = max(120, self.bubble_win.winfo_reqwidth())
-        bh = max(40, self.bubble_win.winfo_reqheight())
+        self._bubble_tail_side = "bottom"
+        self._bubble_tail_anchor_ratio = 0.5
+        hold_ms = self._bubble_ctrl.show(display_text, has_actions=has_actions)
+        bw, bh = self._render_bubble_canvas()
         bx, by = pet_canvas.compute_bubble_position(
             self._pet_x,
             self._pet_y,
@@ -563,12 +832,40 @@ class PetBodyWindow:
             self._work_area(),
             avoid_rect=self._get_input_outer_rect(),
         )
-        self.bubble_win.geometry(f"+{bx}+{by}")
+        tail_side, tail_ratio = bubble_view.compute_tail_placement(
+            self._pet_x,
+            self._pet_y,
+            self._canvas_size,
+            self._canvas_size,
+            bx,
+            by,
+            bw,
+            bh,
+        )
+        if tail_side != self._bubble_tail_side or abs(tail_ratio - self._bubble_tail_anchor_ratio) * bw >= 1.0:
+            self._bubble_tail_side = tail_side
+            self._bubble_tail_anchor_ratio = tail_ratio
+            bw, bh = self._render_bubble_canvas()
+            bx, by = pet_canvas.compute_bubble_position(
+                self._pet_x,
+                self._pet_y,
+                self._canvas_size,
+                self._canvas_size,
+                bw,
+                bh,
+                self._work_area(),
+                avoid_rect=self._get_input_outer_rect(),
+            )
+
+        self._set_bubble_alpha(1.0)
+        self.bubble_win.geometry(f"{bw}x{bh}+{bx}+{by}")
+        self.bubble_win.update_idletasks()
+        bubble_view.apply_noactivate(self.bubble_win)
         self.bubble_win.deiconify()
         self.bubble_win.lift()
+        # NOTE: NEVER call focus_force() here (condition a).
 
-        ttl = int(CORRECTION_TTL_SECONDS * 1000) if has_actions else cfg.BUBBLE_TTL_MS
-        self._bubble_timer_id = self.root.after(ttl, self._hide_bubble)
+        self._bubble_timer_id = self.root.after(hold_ms, self._begin_bubble_fade)
 
     def _hide_teach_box(self) -> None:
         self._teach_mode = "sai_wrong"
@@ -685,21 +982,7 @@ class PetBodyWindow:
             )
             self._pet_x, self._pet_y = nx, ny
             self.root.geometry(f"+{nx}+{ny}")
-            if self.bubble_win.winfo_ismapped():
-                bw = max(120, self.bubble_win.winfo_width())
-                bh = max(40, self.bubble_win.winfo_height())
-                bx, by = pet_canvas.compute_bubble_position(
-                    nx,
-                    ny,
-                    self._canvas_size,
-                    self._canvas_size,
-                    bw,
-                    bh,
-                    self._work_area(),
-                )
-                self.bubble_win.geometry(f"+{bx}+{by}")
-            if self.input_win.winfo_ismapped():
-                self._position_input_popup()
+            self._reposition_popups()
 
     def _on_left_release(self, _event: tk.Event[tk.Misc]) -> None:
         moved = self._drag_moved

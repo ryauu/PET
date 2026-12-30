@@ -1348,6 +1348,8 @@ def main() -> None:
     pd131.add_argument("--slice", default="4c.1.3.1", help="Target slice subfolder name under design/preview/")
     ps132 = sub.add_parser("slip4c132", help="Render 9x16 wall-slip continuity strip preview sheet")
     ps132.add_argument("--slice", default="4c.1.3.2", help="Target slice subfolder name under design/preview/")
+    pb4e1 = sub.add_parser("bubble4e1", help="Render 4x2 comic speech bubble states preview sheet (slice-4e.1)")
+    pb4e1.add_argument("--slice", default="4e.1", help="Target slice subfolder name under design/preview/")
     args = parser.parse_args()
     if args.cmd == "sheet16":
         generate_sheet16(args.slice, snout_zoom=args.snout_zoom)
@@ -1365,6 +1367,297 @@ def main() -> None:
         generate_drop4c131(args.slice)
     elif args.cmd == "slip4c132":
         generate_slip4c132(args.slice)
+    elif args.cmd == "bubble4e1":
+        generate_bubble4e1(args.slice)
+
+
+def _rgb_rows_to_pil(rows: list[bytes], width: int, height: int):
+    from PIL import Image
+
+    return Image.frombytes("RGB", (width, height), b"".join(rows))
+
+
+def _composite_colorkey_alpha(bubble_im, bg_rgb: tuple[int, int, int], alpha: float):
+    """Replace TRANSPARENT_KEY pixels with alpha=0 and blend remaining bubble at given alpha."""
+    from PIL import Image
+
+    key_rgb = tuple(int(cfg.TRANSPARENT_KEY.lstrip("#")[i : i + 2], 16) for i in (0, 2, 4))
+    rgba = bubble_im.convert("RGBA")
+    px = rgba.load()
+    w, h = rgba.size
+    a_val = max(0, min(255, round(255.0 * float(alpha))))
+    for y in range(h):
+        for x in range(w):
+            r, g, b, _a = px[x, y]
+            # Exact colorkey (allow tiny +/-2 GDI rounding margin on magenta key)
+            if abs(r - key_rgb[0]) <= 2 and abs(g - key_rgb[1]) <= 2 and abs(b - key_rgb[2]) <= 2:
+                px[x, y] = (0, 0, 0, 0)
+            else:
+                px[x, y] = (r, g, b, a_val)
+    bg = Image.new("RGBA", (w, h), (*bg_rgb, 255))
+    return Image.alpha_composite(bg, rgba).convert("RGB")
+
+
+def generate_bubble4e1(slice_name: str = "4e.1") -> Path:
+    """Render 8 labeled comic bubble preview cells for slice-4e.1 into design/preview/<slice>/SEND_ME.png."""
+    from tkinter import font as tkfont
+
+    from PIL import Image, ImageDraw, ImageFont
+
+    from ui import bubble_view
+
+    slice_dir = PROJECT_DIR / "design" / "preview" / slice_name
+    detail_dir = slice_dir / "detail"
+    slice_dir.mkdir(parents=True, exist_ok=True)
+    detail_dir.mkdir(parents=True, exist_ok=True)
+
+    bg_rgb = (224, 228, 234)
+    cell_w, cell_h, label_h = 440, 290, 28
+    pet_size = 128
+
+    try:
+        pil_label_font = ImageFont.truetype("segoeui.ttf", 14)
+    except Exception:
+        pil_label_font = ImageFont.load_default()
+    try:
+        pil_input_font = ImageFont.truetype("segoeui.ttf", 13)
+    except Exception:
+        pil_input_font = ImageFont.load_default()
+
+    root = tk.Tk()
+    root.configure(bg=cfg.TRANSPARENT_KEY)
+    root.overrideredirect(True)
+    root.geometry("460x320+40+40")
+    try:
+        root.wm_attributes("-transparentcolor", cfg.TRANSPARENT_KEY)
+    except tk.TclError:
+        pass
+
+    b_font = tkfont.Font(root=root, family=cfg.BUBBLE_FONT_FAMILY, size=-cfg.BUBBLE_FONT_BASE_PX)
+    p_font = tkfont.Font(root=root, family=cfg.BUBBLE_FONT_FAMILY, size=-cfg.BUBBLE_PILL_FONT_BASE_PX)
+
+    # Helper to render Pebble sprite on neutral bg (no colorkey on preview pet canvas)
+    pet_bg_hex = f"#{bg_rgb[0]:02x}{bg_rgb[1]:02x}{bg_rgb[2]:02x}"
+    pet_top = tk.Toplevel(root)
+    pet_top.overrideredirect(True)
+    pet_top.geometry(f"{pet_size}x{pet_size}+40+40")
+    pet_canvas_w = tk.Canvas(pet_top, width=pet_size, height=pet_size, bg=pet_bg_hex, highlightthickness=0, bd=0)
+    pet_canvas_w.pack()
+    pet_state = BodyState.from_expression_dict(expressions.get_expression("vui"))
+    pet_canvas.draw_pet(pet_canvas_w, pet_state, phase=2, facing=1, blink=False)
+    pet_top.update_idletasks()
+    pet_top.update()
+    pet_im = _rgb_rows_to_pil(capture_hwnd_rgb(pet_canvas_w.winfo_id(), pet_size, pet_size), pet_size, pet_size)
+    pet_top.destroy()
+
+    def render_bubble_tile(
+        text: str,
+        *,
+        tail_side: str = "bottom",
+        tail_ratio: float = 0.5,
+        show_x: bool = False,
+        alpha: float = 1.0,
+        pill_labels: list[str] | None = None,
+    ):
+        top = tk.Toplevel(root)
+        top.overrideredirect(True)
+        top.configure(bg=cfg.TRANSPARENT_KEY)
+        top.geometry("+60+60")
+        canv = tk.Canvas(top, bg=cfg.TRANSPARENT_KEY, highlightthickness=0, bd=0)
+        canv.pack()
+        act_frame = tk.Frame(canv, bg=cfg.COLOR_BUBBLE_BG, bd=0, highlightthickness=0)
+        act_size = (0, 0)
+        if pill_labels:
+            for idx, plbl in enumerate(pill_labels):
+                tk.Button(
+                    act_frame,
+                    text=plbl,
+                    bg=cfg.BUBBLE_PILL_BG,
+                    fg=cfg.BUBBLE_PILL_FG,
+                    font=p_font,
+                    relief=tk.SOLID,
+                    bd=1,
+                    padx=7,
+                    pady=2,
+                    highlightthickness=0,
+                ).pack(side=tk.LEFT, padx=(0 if idx == 0 else cfg.BUBBLE_PILL_GAP, 0))
+            act_frame.update_idletasks()
+            act_size = (int(act_frame.winfo_reqwidth()), int(act_frame.winfo_reqheight()))
+        disp, was_trunc = bubble_view.truncate_bubble_text(
+            text,
+            max_lines=cfg.BUBBLE_MAX_LINES,
+            max_chars=cfg.BUBBLE_MAX_CHARS,
+            max_width_px=cfg.BUBBLE_MAX_WIDTH,
+            measure_fn=b_font.measure,
+            approx_chars_per_line=cfg.BUBBLE_APPROX_CHARS_PER_LINE,
+        )
+        info = bubble_view.render_comic_bubble_canvas(
+            canv,
+            disp,
+            font=b_font,
+            dpi_scale=1.0,
+            tail_side=tail_side,
+            tail_anchor_ratio=tail_ratio,
+            show_close_x=show_x,
+            actions_widget=(act_frame if pill_labels else None),
+            actions_size=act_size,
+        )
+        bw, bh = int(info["total_w"]), int(info["total_h"])
+        top.geometry(f"{bw}x{bh}+60+60")
+        top.update_idletasks()
+        top.update()
+        # Ensure PrintWindow captures full embedded buttons cleanly
+        time.sleep(0.05)
+        top.update()
+        rows = capture_hwnd_rgb(top.winfo_id(), bw, bh)
+        raw_im = _rgb_rows_to_pil(rows, bw, bh)
+        comp = _composite_colorkey_alpha(raw_im, bg_rgb, alpha)
+        top.destroy()
+        return comp, was_trunc
+
+    def draw_mock_input_win(draw: ImageDraw.ImageDraw, x: int, y: int, w: int, h: int) -> None:
+        # Mock existing -toolwindow input_win strictly for non-overlap visual check
+        draw.rectangle((x, y, x + w, y + h), fill=(240, 240, 240), outline=(120, 120, 120), width=1)
+        draw.rectangle((x, y, x + w, y + 22), fill=(255, 255, 255), outline=(160, 160, 160), width=1)
+        draw.text((x + 8, y + 3), "Pebble", fill=(30, 30, 30), font=pil_input_font)
+        draw.rectangle((x + 8, y + 32, x + w - 122, y + 58), fill=(255, 255, 255), outline=(140, 140, 140), width=1)
+        draw.text((x + 14, y + 37), "Gõ tin nhắn...", fill=(130, 130, 130), font=pil_input_font)
+        draw.rectangle((x + w - 116, y + 32, x + w - 64, y + 58), fill=(225, 225, 225), outline=(140, 140, 140), width=1)
+        draw.text((x + w - 102, y + 37), "Gửi", fill=(20, 20, 20), font=pil_input_font)
+        draw.rectangle((x + w - 58, y + 32, x + w - 8, y + 58), fill=(225, 225, 225), outline=(140, 140, 140), width=1)
+        draw.text((x + w - 54, y + 37), "Nhật ký", fill=(20, 20, 20), font=pil_input_font)
+
+    long_vn = (
+        "Ẩ Ở Ứ Ế Ổ! ẨM THỰC Ở ĐÂY ỔN ÁP QUÁ! Hôm nay con học được nhiều từ mới lắm, "
+        "ví dụ như con mèo, quyển sách, bầu trời xanh và tiếng mưa rơi ngoài cửa sổ buổi chiều. "
+        "Bạn muốn kể thêm chuyện gì cho con nghe hôm nay nữa không nào?"
+    )
+
+    specs = [
+        (
+            "1. Đủ chữ — đuôi dưới (trên pet)",
+            "01_bottom_tail",
+            "Chào bạn! Hôm nay trời đẹp quá nè.",
+            dict(tail_side="bottom", tail_ratio=0.5, show_x=False, alpha=1.0),
+            "above_pet",
+        ),
+        (
+            "2. Đủ chữ — đuôi trên (dưới pet)",
+            "02_top_tail",
+            "Pebble đang ở gần mép trên nên đuôi lật lên chỉ về pet!",
+            dict(tail_side="top", tail_ratio=0.5, show_x=False, alpha=1.0),
+            "below_pet",
+        ),
+        (
+            "3. Đang mờ (alpha = 0.65)",
+            "03_fade_065",
+            "Bong bóng đang mờ dần ở giây cuối...",
+            dict(tail_side="bottom", tail_ratio=0.5, show_x=False, alpha=0.65),
+            "above_pet",
+        ),
+        (
+            "4. Đang mờ (alpha = 0.30)",
+            "04_fade_030",
+            "Bong bóng đang mờ dần ở giây cuối...",
+            dict(tail_side="bottom", tail_ratio=0.5, show_x=False, alpha=0.30),
+            "above_pet",
+        ),
+        (
+            "5. Cắt \"…\" (>4 dòng/>160 ký tự, dấu Ẩ Ở Ứ Ế Ổ)",
+            "05_truncated_vn",
+            long_vn,
+            dict(tail_side="bottom", tail_ratio=0.5, show_x=False, alpha=1.0),
+            "above_pet",
+        ),
+        (
+            "6. Hover: sáng 100% + hiện nút × ở góc",
+            "06_hover_close_x",
+            "Rê chuột vào sẽ dừng mờ và hiện nút × góc trên phải!",
+            dict(tail_side="bottom", tail_ratio=0.5, show_x=True, alpha=1.0),
+            "above_pet",
+        ),
+        (
+            "7. Nút ngữ cảnh (Đúng/Sai rồi) + ô chat mở dưới",
+            "07_actions_reply_input",
+            "Hôm nay bạn vui không? Câu này con trả lời ổn chưa?",
+            dict(tail_side="bottom", tail_ratio=0.5, show_x=True, alpha=1.0, pill_labels=["Đúng", "Sai rồi"]),
+            "with_input",
+        ),
+        (
+            "8. Nút ngữ cảnh (Dạy nghĩa/Khen/Chửi) + ô chat dưới",
+            "08_actions_askword_input",
+            "Từ \"dễ thương\" là gì ạ?",
+            dict(
+                tail_side="bottom",
+                tail_ratio=0.5,
+                show_x=True,
+                alpha=1.0,
+                pill_labels=["Dạy nghĩa", "Là lời khen", "Là lời chửi"],
+            ),
+            "with_input",
+        ),
+    ]
+
+    tiles = []
+    try:
+        for lbl, fname, text, opts, layout in specs:
+            b_im, was_trunc = render_bubble_tile(text, **opts)
+            if fname == "05_truncated_vn" and not was_trunc:
+                raise RuntimeError("Expected 05_truncated_vn to be truncated")
+            cell = Image.new("RGB", (cell_w, cell_h), bg_rgb)
+            draw = ImageDraw.Draw(cell)
+            bw, bh = b_im.size
+            if layout == "above_pet":
+                px = (cell_w - pet_size) // 2
+                py = cell_h - pet_size - 8
+                bx = (cell_w - bw) // 2
+                by = max(8, py - bh - 4)
+                cell.paste(pet_im, (px, py))
+                cell.paste(b_im, (bx, by))
+            elif layout == "below_pet":
+                px = (cell_w - pet_size) // 2
+                py = 10
+                bx = (cell_w - bw) // 2
+                by = min(cell_h - bh - 8, py + pet_size + 4)
+                cell.paste(pet_im, (px, py))
+                cell.paste(b_im, (bx, by))
+            elif layout == "with_input":
+                inp_w, inp_h = 340, 72
+                ix = (cell_w - inp_w) // 2
+                iy = cell_h - inp_h - 10
+                # Put small pet peek above right or center-left to illustrate avoid_rect
+                bx = (cell_w - bw) // 2
+                by = max(8, iy - bh - cfg.BUBBLE_GAP_PX)
+                cell.paste(b_im, (bx, by))
+                draw_mock_input_win(draw, ix, iy, inp_w, inp_h)
+                # Label gap clearance
+                draw.line((ix + 10, by + bh, ix + 10, iy), fill=(30, 140, 60), width=2)
+                draw.text((ix + 16, by + bh - 6), f"khe {iy - (by + bh)}px", fill=(20, 110, 45), font=pil_input_font)
+
+            tile_path = detail_dir / f"{fname}.png"
+            cell.save(tile_path, format="PNG")
+            tiles.append((lbl, cell))
+    finally:
+        root.destroy()
+
+    cols, rows_n = 2, 4
+    sheet_w = cols * cell_w
+    sheet_h = rows_n * (cell_h + label_h)
+    sheet = Image.new("RGB", (sheet_w, sheet_h), (244, 244, 244))
+    draw = ImageDraw.Draw(sheet)
+    for idx, (lbl, cell) in enumerate(tiles):
+        r, c = divmod(idx, cols)
+        x0 = c * cell_w
+        y0 = r * (cell_h + label_h)
+        draw.rectangle((x0, y0, x0 + cell_w - 1, y0 + label_h - 1), fill=(236, 236, 236), outline=(198, 198, 198))
+        draw.text((x0 + 10, y0 + 5), lbl, fill=(17, 17, 17), font=pil_label_font)
+        sheet.paste(cell, (x0, y0 + label_h))
+        draw.rectangle((x0, y0 + label_h, x0 + cell_w - 1, y0 + label_h + cell_h - 1), outline=(198, 198, 198))
+
+    out_path = slice_dir / "SEND_ME.png"
+    sheet.save(out_path, format="PNG")
+    print(f"saved {out_path} ({sheet_w}x{sheet_h})")
+    return out_path
 
 
 if __name__ == "__main__":

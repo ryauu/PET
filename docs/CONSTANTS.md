@@ -180,7 +180,19 @@ Tài liệu liệt kê toàn bộ các hằng số điều chỉnh và tham số
 | `WALK_LEG_LIFT_V` / `WALK_LEG_PLANT_V` | `0.024` / `0.004` | Độ nhấc lên / ấn xuống của chân theo đơn vị chuẩn hóa (~`4.0 px` / `0.7 px` ở `200 px`) |
 | `WALK_LEG_STRIDE_U` / `PLANT_U` / `TRANSITION_U` | `0.014` / `0.012` / `0.006` | Biên độ đưa chân tới / trụ lùi / chuyển tiếp theo trục ngang (~`2.4` / `2.0` / `1.0 px`) |
 | `WALK_BODY_BOB_PX` / `WALK_TAIL_SWAY_V` | `1.5` / `0.018` | Biên độ nhún thân ngược pha (`±1.5 px`) và lắc đuôi khi đi dạo (~`±3.0 px`) |
-| `BUBBLE_TTL_MS`, `BUBBLE_MAX_WIDTH`, `BUBBLE_GAP_PX` | `8000`, `260`, `8` | Thời gian ẩn bong bóng info, chiều rộng xuống dòng và khoảng hở |
+| `BUBBLE_TTL_MS`, `BUBBLE_MAX_WIDTH`, `BUBBLE_GAP_PX` | `8000`, `260`, `8` | Thời gian ẩn bong bóng info cũ (giữ tương thích), chiều rộng xuống dòng và khoảng hở |
+| `BUBBLE_OUTLINE_COLOR` / `BORDER_WIDTH` | `"#111111"` / `3` | Viền đen dày phẳng kiểu truyện tranh cho bong bóng `4e.1` |
+| `BUBBLE_CORNER_RADIUS` / `CORNER_STEPS` | `14` / `4` | Bán kính và số đoạn thẳng bo góc đa giác bong bóng |
+| `BUBBLE_TAIL_WIDTH` / `TAIL_HEIGHT` | `16` / `12` | Độ rộng gốc và chiều cao đuôi nhọn liền khối chỉ về Pebble |
+| `BUBBLE_PAD_X` / `PAD_Y` / `MIN_WIDTH` | `14` / `12` / `128` | Lề trong bong bóng (`PAD_Y=12` tránh cắt dấu mũ/dấu hỏi trên chữ in hoa tiếng Việt) và bề rộng tối thiểu |
+| `BUBBLE_FONT_FAMILY` / `FONT_BASE_PX` / `PILL_FONT_BASE_PX` | `"Segoe UI"` / `12` / `11` | Font và cỡ chữ theo pixel gốc (dùng cỡ âm nhân `_dpi_scale` để tránh nhân đôi DPI) |
+| `BUBBLE_BASE_MS` / `MS_PER_CHAR` / `MIN_MS` / `MAX_MS` | `3500` / `55` / `4000` / `12000` | Công thức thời lượng bong bóng thường: `clamp(3500 + 55*len, 4000, 12000)` ms |
+| `BUBBLE_ACTION_HOLD_MS` | `30000` | Thời gian giữ bong bóng có nút ngữ cảnh (30 s trước khi mờ; lệnh gõ `/dung`, `/sai`, `/giu`, `/chieu` vẫn theo `CORRECTION_TTL_SECONDS = 60.0`) |
+| `BUBBLE_FADE_DURATION_MS` / `FADE_STEP_MS` | `1000` / `60` | Thời lượng mờ dần cuối (`1 s`) qua `-alpha` và bước hẹn giờ (`60 ms`) |
+| `BUBBLE_LEAVE_DEBOUNCE_MS` | `30` | Trễ kiểm tra con trỏ thật khi `<Leave>` để tránh nhấp nháy lúc di sang nút `×` / nút viên |
+| `BUBBLE_MAX_LINES` / `MAX_CHARS` / `APPROX_CHARS_PER_LINE` | `4` / `160` / `34` | Giới hạn cắt chữ `"…"` (`approx` chỉ dùng fallback khi test không có `tkinter.font.Font`) |
+| `BUBBLE_CLOSE_BTN_SIZE` / `CLOSE_BG` / `CLOSE_HOVER_BG` / `CLOSE_FG` | `18` / `"#efe7d2"` / `"#e2c4b8"` / `"#111111"` | Kích thước và màu nút `×` góc trên phải (hiện khi hover, luôn nằm trên nền kem) |
+| `BUBBLE_PILL_BG` / `HOVER_BG` / `FG` / `BORDER` / `GAP` | `"#f3ebd7"` / `"#e6d8b5"` / `"#111111"` / `"#111111"` / `6` | Màu và khoảng cách giữa các nút ngữ cảnh dạng viên nhỏ |
 | `INPUT_POPUP_WIDTH` / `HEIGHT` | `340` / `76` | Kích thước mặc định khung nhập liệu nổi |
 | `RESTORE_DOT_SIZE` / `MARGIN` / `WORK_AREA_MARGIN` | `38` / `16` / `4` | Kích thước và lề nút tròn nổi khi ẩn pet; lề vùng làm việc |
 | `DEBUG_TIME_STEP_SHORT/MEDIUM/LONG_SEC` | `600.0` / `21600.0` / `86400.0` | Các bước tua thời gian `+10 phút`, `+6 giờ`, `+1 ngày` trong `DebugPanel` |
