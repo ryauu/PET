@@ -23,6 +23,7 @@ from ui import bubble_view
 from ui import character_painter as cp
 from ui import climb_motion
 from ui import pet_canvas, pet_geometry
+from ui import skin as skin_mod
 from ui import ui_config as cfg
 from ui.character_dialog import CharacterDialog
 from ui.debug_panel import DebugPanel, DebugPreviewController
@@ -90,6 +91,46 @@ class PetBodyWindow:
         self._bubble_w = 0
         self._bubble_h = 0
         self._bubble_actions_size: tuple[int, int] = (0, 0)
+        self._input_borderless = skin_mod.load_input_borderless(self._config_path)
+        requested_theme = skin_mod.load_frame_theme(self._config_path)
+        self._chat_skin = skin_mod.PngWallSkin(theme=requested_theme, log_path=self.error_log_path)
+        self._frame_theme = self._chat_skin.theme_name
+        self._chat_history = skin_mod.ChatHistoryBuffer()
+        if initial_greeting:
+            self._chat_history.add(app_paths.APP_NAME, str(initial_greeting))
+        self._history_expanded = False
+        self._teach_open = False
+        self._teach_label_text = "Câu đúng:"
+        self._input_focus_timer_id: str | None = None
+        self._input_w = cfg.INPUT_POPUP_WIDTH
+        self._input_h = cfg.INPUT_POPUP_HEIGHT
+        self._input_inner_w = 318
+        self._input_inner_h = 66
+        self._input_insets = skin_mod.SkinInsets(0, 0, 0, 0)
+        self._input_photo_item: int | None = None
+        self._input_inner_item: int | None = None
+        self._input_entry_item: int | None = None
+        self._input_teach_item: int | None = None
+        self._input_history_item: int | None = None
+        self._input_photo_ref: object | None = None
+        self._input_layout_slots: dict[str, tuple[int, int, int, int]] = {}
+        self._input_ui_bounds: tuple[float, float, float, float] | None = None
+        self._history_scrollbar_visible: bool = False
+        self._hist_sb_zone_rect: tuple[int, int, int, int] | None = None
+        self._hist_sb_rect: tuple[int, int, int, int] | None = None
+        self._hist_sb_track_rect: tuple[float, float, float, float] | None = None
+        self._hist_sb_thumb_rect: tuple[float, float, float, float] | None = None
+        self._hist_sb_thumb_color: str = ""
+        self._hist_sb_drag: tuple[float, float, float] | None = None
+        self._hist_sb_hover: bool = False
+        self._hist_sb_expanded: bool = False
+        self._hist_sb_arrow_hold: int | None = None
+        self._hist_sb_arrow_timer_id: str | None = None
+        self._hist_sb_leave_timer_id: str | None = None
+        self._hist_prev_entries: list[tuple[str, str]] = []
+        self._hist_yview: tuple[float, float] = (0.0, 1.0)
+        self._fallback_history_sb: tk.Canvas | None = None
+        self.history_scroll = None
         self._drag_origin: tuple[int, int, int, int] | None = None
         self._drag_moved = False
 
@@ -192,14 +233,40 @@ class PetBodyWindow:
         self.bubble_win.update_idletasks()
         bubble_view.apply_noactivate(self.bubble_win)
 
-        # Mini input Toplevel (-toolwindow, NO overrideredirect -> reliable focus + Vietnamese IME)
+        # Pre-rendered PNG wall-framed chat input (borderless by default; -toolwindow fallback via config)
+        pal = self._chat_skin.palette
+        tc = self._chat_skin.theme_colors
+        _bucket_pct, self._input_scale = skin_mod.select_dpi_bucket(self._dpi_scale)
+        if self._dpi_scale > (max(cfg.INPUT_FRAME_DPI_BUCKETS) / 100.0):
+            try:
+                _log_error_traceback(
+                    f"[INFO] DPI {round(self._dpi_scale * 100)}% vượt 200%; dùng bộ ảnh khung 200% và kẹp tỉ lệ ở 2.0.\n",
+                    self.error_log_path,
+                )
+            except OSError:
+                pass
+
+        self._input_font = tkfont.Font(
+            root=self.root,
+            family=cfg.BUBBLE_FONT_FAMILY,
+            size=-max(10, round(cfg.INPUT_FONT_BASE_PX * self._input_scale)),
+        )
+        self._input_small_font = tkfont.Font(
+            root=self.root,
+            family=cfg.BUBBLE_FONT_FAMILY,
+            size=-max(9, round(cfg.INPUT_SMALL_FONT_BASE_PX * self._input_scale)),
+        )
+        self._input_close_font = tkfont.Font(
+            root=self.root,
+            family=cfg.BUBBLE_FONT_FAMILY,
+            size=-max(10, round(12 * self._input_scale)),
+            weight="bold",
+        )
+
         self.input_win = tk.Toplevel(self.root)
+        self.input_win.withdraw()
         self.input_win.title(cfg.PET_WINDOW_TITLE)
         self.input_win.attributes("-topmost", True)
-        try:
-            self.input_win.attributes("-toolwindow", True)
-        except tk.TclError:
-            pass
         self.input_win.resizable(False, False)
         self.input_win.protocol("WM_DELETE_WINDOW", self._hide_input_popup)
         self.input_win.bind("<Escape>", lambda _e: self._hide_input_popup())
@@ -207,40 +274,335 @@ class PetBodyWindow:
         self._teach_mode: str = "sai_wrong"
         self._teach_word: str | None = None
 
-        self.teach_frame = tk.Frame(self.input_win)
-        self.teach_label = tk.Label(self.teach_frame, text="Câu đúng:", font=("Segoe UI", 9))
-        self.teach_label.pack(side=tk.LEFT, padx=(0, 4))
-        self.teach_entry = tk.Entry(self.teach_frame, font=("Segoe UI", 9))
-        self.teach_entry.pack(side=tk.LEFT, fill=tk.X, expand=True)
-        self.teach_entry.bind("<Return>", self._on_teach_submit)
-        self.teach_entry.bind("<Escape>", lambda _e: self._cancel_teach_box())
-        tk.Button(
-            self.teach_frame,
-            text="Lưu",
-            width=5,
-            command=self._on_teach_submit,
-        ).pack(side=tk.LEFT, padx=(4, 0))
-        tk.Button(
-            self.teach_frame,
-            text="Hủy",
-            width=5,
-            command=self._cancel_teach_box,
-        ).pack(side=tk.LEFT, padx=(2, 0))
+        s_in = self._input_scale
+        pad_x = max(3, round(4 * s_in))
+        pad_y = max(2, round(2 * s_in))
+        gap_y = max(2, round(2 * s_in))
 
-        self.input_row = tk.Frame(self.input_win)
-        self.input_row.pack(fill=tk.X, padx=8, pady=8)
-        self.entry = tk.Entry(self.input_row, font=("Segoe UI", 10))
-        self.entry.pack(side=tk.LEFT, fill=tk.X, expand=True)
-        self.entry.bind("<Return>", self._on_send)
-        tk.Button(self.input_row, text="Gửi", width=6, command=self._on_send).pack(
-            side=tk.LEFT, padx=(4, 0)
-        )
-        tk.Button(
-            self.input_row,
-            text="Nhật ký",
-            width=7,
-            command=lambda: self._dispatch("/nhatky"),
-        ).pack(side=tk.LEFT, padx=(4, 0))
+        if self._input_borderless:
+            self.input_win.overrideredirect(True)
+            self.input_win.configure(bg=cfg.TRANSPARENT_KEY)
+            try:
+                self.input_win.wm_attributes("-transparentcolor", cfg.TRANSPARENT_KEY)
+            except tk.TclError:
+                pass
+            self.input_bg_canvas: tk.Canvas | None = tk.Canvas(
+                self.input_win,
+                bg=cfg.TRANSPARENT_KEY,
+                highlightthickness=0,
+                bd=0,
+            )
+            self.input_bg_canvas.pack(fill=tk.BOTH, expand=True)
+            self.input_bg_canvas.bind("<MouseWheel>", self._on_history_mousewheel_canvas)
+            self.input_bg_canvas.bind("<B1-Motion>", self._on_hist_sb_canvas_motion)
+            self.input_bg_canvas.bind("<ButtonRelease-1>", self._on_hist_sb_canvas_release)
+            # NO opaque input_inner in borderless mode so textured stone PNG shows through everywhere.
+            self.input_inner: tk.Frame | None = None
+            self.input_header: tk.Frame | None = None
+            self.history_toggle_btn: tk.Button | None = None
+            self.input_close_btn: tk.Button | None = None
+            self.teach_label: tk.Label | None = None
+            self.teach_save_btn: tk.Button | None = None
+            self.teach_cancel_btn: tk.Button | None = None
+            self.input_row: tk.Frame | None = None
+            self.input_send_btn: tk.Button | None = None
+
+            self.history_frame = tk.Frame(
+                self.input_bg_canvas,
+                bg=tc["field"],
+                bd=0,
+                highlightthickness=0,
+            )
+            self.history_frame.pack_propagate(False)
+            self.history_scroll = None
+            self.history_text = tk.Text(
+                self.history_frame,
+                width=1,
+                height=1,
+                wrap=tk.WORD,
+                state=tk.DISABLED,
+                bg=tc["field"],
+                fg=tc["text"],
+                insertbackground=tc["text"],
+                font=self._input_small_font,
+                bd=0,
+                highlightthickness=0,
+                relief=tk.FLAT,
+                padx=max(3, round(4 * s_in)),
+                pady=max(2, round(2 * s_in)),
+                yscrollcommand=self._on_history_yscroll,
+            )
+            self.history_text.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+            self.history_text.bind("<MouseWheel>", self._on_history_mousewheel)
+            self.history_frame.bind("<MouseWheel>", self._on_history_mousewheel)
+            self._refresh_history_view()
+
+            # teach_frame wraps only borderless teach_entry; Canvas draws label + Save/Cancel buttons.
+            self.teach_frame = tk.Frame(
+                self.input_bg_canvas,
+                bg=tc["field"],
+                bd=0,
+                highlightthickness=0,
+            )
+            self.teach_entry = tk.Entry(
+                self.teach_frame,
+                width=8,
+                bg=tc["field"],
+                fg=tc["text"],
+                insertbackground=tc["text"],
+                font=self._input_small_font,
+                relief=tk.FLAT,
+                bd=0,
+                highlightthickness=0,
+            )
+            self.teach_entry.pack(fill=tk.BOTH, expand=True)
+            self.teach_entry.bind("<Return>", self._on_teach_submit)
+            self.teach_entry.bind("<Escape>", lambda _e: self._cancel_teach_box())
+
+            self.entry = tk.Entry(
+                self.input_bg_canvas,
+                width=10,
+                bg=tc["field"],
+                fg=tc["text"],
+                insertbackground=tc["text"],
+                font=self._input_font,
+                relief=tk.FLAT,
+                bd=0,
+                highlightthickness=0,
+            )
+            self.entry.bind("<Return>", self._on_send)
+            self.entry.bind("<Escape>", lambda _e: self._hide_input_popup())
+            self._entry_placeholder = tk.Label(
+                self.entry,
+                text=cfg.INPUT_PLACEHOLDER_TEXT,
+                bg=tc["field"],
+                fg=tc["placeholder"],
+                font=self._input_font,
+                bd=0,
+                highlightthickness=0,
+                anchor="w",
+                cursor="xterm",
+            )
+            self._entry_placeholder.bind("<Button-1>", self._on_placeholder_click)
+            self.entry.bind("<KeyRelease>", lambda _e: self._sync_entry_placeholder())
+            self.entry.bind("<FocusIn>", lambda _e: self._sync_entry_placeholder())
+        else:
+            try:
+                self.input_win.attributes("-toolwindow", True)
+            except tk.TclError:
+                pass
+            self.input_win.configure(bg=tc["panel"])
+            self.input_bg_canvas = None
+            self.input_inner = tk.Frame(
+                self.input_win,
+                bg=tc["panel"],
+                bd=1,
+                relief=tk.SOLID,
+                highlightthickness=0,
+            )
+            self.input_inner.pack(fill=tk.BOTH, expand=True)
+
+            # Compact header: History toggle (left) + flat × close button (right)
+            self.input_header = tk.Frame(self.input_inner, bg=tc["panel"], bd=0, highlightthickness=0)
+            self.input_header.pack(fill=tk.X, padx=pad_x, pady=(pad_y, 0))
+            self.history_toggle_btn = tk.Button(
+                self.input_header,
+                text="Lịch sử ▾",
+                bg=tc["button"],
+                activebackground=pal.btn_hover_bg,
+                fg=tc["text"],
+                activeforeground=tc["text"],
+                font=self._input_small_font,
+                relief=tk.SOLID,
+                bd=1,
+                padx=max(4, round(6 * s_in)),
+                pady=0,
+                highlightthickness=0,
+                takefocus=0,
+                cursor="hand2",
+                command=self._toggle_history_view,
+            )
+            self.history_toggle_btn.pack(side=tk.LEFT)
+            self.input_close_btn = tk.Button(
+                self.input_header,
+                text="×",
+                bg=tc["button"],
+                activebackground=pal.close_hover_bg,
+                fg=tc["text"],
+                activeforeground=tc["text"],
+                font=self._input_close_font,
+                relief=tk.SOLID,
+                bd=1,
+                padx=max(3, round(4 * s_in)),
+                pady=0,
+                highlightthickness=0,
+                takefocus=0,
+                cursor="hand2",
+                command=self._hide_input_popup,
+            )
+            self.input_close_btn.pack(side=tk.RIGHT)
+
+            # Expandable RAM-only history drawer (hidden by default)
+            self.history_frame = tk.Frame(
+                self.input_inner,
+                bg=tc["field"],
+                height=round(82 * s_in),
+                bd=1,
+                relief=tk.SOLID,
+                highlightthickness=0,
+            )
+            self.history_frame.pack_propagate(False)
+            self.history_scroll = None
+            self._fallback_history_sb = tk.Canvas(
+                self.history_frame,
+                width=max(6, round(7 * s_in)),
+                bg=tc["field"],
+                highlightthickness=0,
+                bd=0,
+            )
+            self._fallback_history_sb.bind("<MouseWheel>", self._on_history_mousewheel)
+            self.history_text = tk.Text(
+                self.history_frame,
+                width=1,
+                height=1,
+                wrap=tk.WORD,
+                state=tk.DISABLED,
+                bg=tc["field"],
+                fg=tc["text"],
+                insertbackground=tc["text"],
+                font=self._input_small_font,
+                bd=0,
+                highlightthickness=0,
+                padx=max(3, round(4 * s_in)),
+                pady=max(2, round(2 * s_in)),
+                yscrollcommand=self._on_history_yscroll,
+            )
+            self.history_text.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+            self.history_text.bind("<MouseWheel>", self._on_history_mousewheel)
+            self.history_frame.bind("<MouseWheel>", self._on_history_mousewheel)
+            self._refresh_history_view()
+
+            # Inline teach/correction row (NEVER closes history drawer!)
+            self.teach_frame = tk.Frame(self.input_inner, bg=tc["panel"], bd=0, highlightthickness=0)
+            self.teach_label = tk.Label(
+                self.teach_frame,
+                text="Câu đúng:",
+                bg=tc["panel"],
+                fg=tc["label"],
+                font=self._input_small_font,
+            )
+            self.teach_label.pack(side=tk.LEFT, padx=(0, max(2, round(3 * s_in))))
+            self.teach_entry = tk.Entry(
+                self.teach_frame,
+                width=8,
+                bg=tc["field"],
+                fg=tc["text"],
+                insertbackground=tc["text"],
+                font=self._input_small_font,
+                relief=tk.SOLID,
+                bd=1,
+                highlightthickness=0,
+            )
+            self.teach_entry.pack(side=tk.LEFT, fill=tk.X, expand=True)
+            self.teach_entry.bind("<Return>", self._on_teach_submit)
+            self.teach_entry.bind("<Escape>", lambda _e: self._cancel_teach_box())
+            self.teach_save_btn = tk.Button(
+                self.teach_frame,
+                text="Lưu",
+                bg=tc["button"],
+                activebackground=pal.btn_hover_bg,
+                fg=tc["text"],
+                activeforeground=tc["text"],
+                font=self._input_small_font,
+                relief=tk.SOLID,
+                bd=1,
+                padx=max(3, round(5 * s_in)),
+                pady=0,
+                highlightthickness=0,
+                takefocus=0,
+                cursor="hand2",
+                command=self._on_teach_submit,
+            )
+            self.teach_save_btn.pack(side=tk.LEFT, padx=(max(2, round(3 * s_in)), 0))
+            self.teach_cancel_btn = tk.Button(
+                self.teach_frame,
+                text="Hủy",
+                bg=tc["button"],
+                activebackground=pal.btn_hover_bg,
+                fg=tc["text"],
+                activeforeground=tc["text"],
+                font=self._input_small_font,
+                relief=tk.SOLID,
+                bd=1,
+                padx=max(3, round(5 * s_in)),
+                pady=0,
+                highlightthickness=0,
+                takefocus=0,
+                cursor="hand2",
+                command=self._cancel_teach_box,
+            )
+            self.teach_cancel_btn.pack(side=tk.LEFT, padx=(max(2, round(2 * s_in)), 0))
+
+            # Bottom compact input row
+            self.input_row = tk.Frame(self.input_inner, bg=tc["panel"], bd=0, highlightthickness=0)
+            self.input_row.pack(fill=tk.X, padx=pad_x, pady=(gap_y, pad_y))
+            self.entry = tk.Entry(
+                self.input_row,
+                width=12,
+                bg=tc["field"],
+                fg=tc["text"],
+                insertbackground=tc["text"],
+                font=self._input_font,
+                relief=tk.SOLID,
+                bd=1,
+                highlightthickness=0,
+            )
+            self.entry.pack(side=tk.LEFT, fill=tk.X, expand=True)
+            self.entry.bind("<Return>", self._on_send)
+            self.entry.bind("<Escape>", lambda _e: self._hide_input_popup())
+            self._entry_placeholder = tk.Label(
+                self.entry,
+                text=cfg.INPUT_PLACEHOLDER_TEXT,
+                bg=tc["field"],
+                fg=tc["placeholder"],
+                font=self._input_font,
+                bd=0,
+                highlightthickness=0,
+                anchor="w",
+                cursor="xterm",
+            )
+            self._entry_placeholder.bind("<Button-1>", self._on_placeholder_click)
+            self.entry.bind("<KeyRelease>", lambda _e: self._sync_entry_placeholder())
+            self.entry.bind("<FocusIn>", lambda _e: self._sync_entry_placeholder())
+            self.input_send_btn = tk.Button(
+                self.input_row,
+                text="Gửi",
+                bg=tc["button"],
+                activebackground=pal.btn_hover_bg,
+                fg=tc["text"],
+                activeforeground=tc["text"],
+                font=self._input_small_font,
+                relief=tk.SOLID,
+                bd=1,
+                padx=max(5, round(7 * s_in)),
+                pady=0,
+                highlightthickness=0,
+                takefocus=0,
+                cursor="hand2",
+                command=self._on_send,
+            )
+            self.input_send_btn.pack(side=tk.LEFT, padx=(max(3, round(4 * s_in)), 0))
+
+        self.input_win.bind("<FocusOut>", self._on_input_focus_out)
+        self.entry.bind("<FocusOut>", self._on_input_focus_out_entry)
+        self.teach_entry.bind("<FocusOut>", self._on_input_focus_out)
+        self.entry.bind("<Prior>", lambda _e: self._on_history_page_key(-1))
+        self.entry.bind("<Next>", lambda _e: self._on_history_page_key(1))
+        self.teach_entry.bind("<Prior>", lambda _e: self._on_history_page_key(-1))
+        self.teach_entry.bind("<Next>", lambda _e: self._on_history_page_key(1))
+        self._sync_entry_placeholder()
+        self._update_history_scrollbar()
+        self._apply_input_frame()
         self.input_win.withdraw()
 
         # Floating circular restore dot (shown only when pet is hidden)
@@ -307,6 +669,12 @@ class PetBodyWindow:
             label="Cho phép té khi thả",
             variable=self._drop_fall_var,
             command=self._on_toggle_drop_fall,
+        )
+        self._night_theme_var = tk.BooleanVar(value=(self._frame_theme == "night"))
+        self.menu.add_checkbutton(
+            label="Nền đá đêm",
+            variable=self._night_theme_var,
+            command=self._on_toggle_night_theme,
         )
         self.menu.add_command(label="Ẩn pet", command=self.hide_pet)
         if self.engine.debug:
@@ -391,6 +759,10 @@ class PetBodyWindow:
             input_win.update_idletasks()
             ix = int(input_win.winfo_x())
             iy = int(input_win.winfo_y())
+            if getattr(self, "_input_borderless", False):
+                iw = int(getattr(self, "_input_w", 0) or input_win.winfo_width())
+                ih = int(getattr(self, "_input_h", 0) or input_win.winfo_height())
+                return (ix, iy, ix + iw, iy + ih)
             iw = max(cfg.INPUT_POPUP_WIDTH, int(input_win.winfo_width()))
             ih = max(cfg.INPUT_POPUP_HEIGHT, int(input_win.winfo_height()))
             rx = int(input_win.winfo_rootx())
@@ -893,6 +1265,15 @@ class PetBodyWindow:
             ]
 
         has_actions = bool(pills)
+        if was_truncated:
+            pills.append(
+                self._make_pill_button(
+                    self.bubble_actions,
+                    "Xem đủ",
+                    lambda: self._invoke_bubble_action(self._open_history_view),
+                )
+            )
+            has_actions = True
         self._bubble_has_actions = has_actions
         if has_actions:
             gap = max(4, round(cfg.BUBBLE_PILL_GAP * self._dpi_scale))
@@ -955,11 +1336,1324 @@ class PetBodyWindow:
 
         self._bubble_timer_id = self.root.after(hold_ms, self._begin_bubble_fade)
 
+    def _current_input_mode(self) -> str:
+        hist_open = bool(getattr(self, "_history_expanded", False))
+        teach_open = bool(getattr(self, "_teach_open", False))
+        if hist_open and teach_open:
+            return "history_teach"
+        if hist_open:
+            return "history"
+        if teach_open:
+            return "teach"
+        return "compact"
+
+    def _compute_dropped_leading_lines(
+        self,
+        prev_entries: list[tuple[str, str]],
+        cur_entries: list[tuple[str, str]],
+    ) -> int:
+        if not prev_entries or not cur_entries:
+            return 0
+        if len(cur_entries) >= len(prev_entries) and cur_entries[: len(prev_entries)] == prev_entries:
+            return 0
+        max_shift = min(len(prev_entries), len(cur_entries))
+        for shift in range(1, len(prev_entries) + 1):
+            overlap = len(prev_entries) - shift
+            if overlap <= len(cur_entries) and prev_entries[shift:] == cur_entries[:overlap]:
+                dropped = prev_entries[:shift]
+                return sum(max(1, str(msg).count("\n") + 1) for _spk, msg in dropped)
+        return 0 if max_shift >= 0 else 0
+
+    def _refresh_history_view(self, *, force_bottom: bool = False) -> None:
+        h_text = getattr(self, "history_text", None)
+        buf = getattr(self, "_chat_history", None)
+        if h_text is None or buf is None:
+            return
+        try:
+            prev_raw = h_text.get("1.0", "end-1c")
+            was_empty = prev_raw == ""
+            _prev_first, prev_last = h_text.yview()
+            was_at_bottom = was_empty or (float(prev_last) >= 0.995)
+            saved_top_idx = h_text.index("@0,0")
+            prev_entries = list(getattr(self, "_hist_prev_entries", []))
+            cur_entries = buf.entries()
+            dropped_lines = (
+                self._compute_dropped_leading_lines(prev_entries, cur_entries)
+                if (not was_empty and not was_at_bottom and not force_bottom)
+                else 0
+            )
+
+            h_text.configure(state=tk.NORMAL)
+            h_text.delete("1.0", tk.END)
+            content = buf.format_text()
+            if content:
+                h_text.insert(tk.END, content)
+            if force_bottom or was_at_bottom:
+                if content:
+                    h_text.see(tk.END)
+                    h_text.yview_moveto(1.0)
+            else:
+                try:
+                    line_s, col_s = str(saved_top_idx).split(".")
+                    target_line = max(1, int(line_s) - dropped_lines)
+                    h_text.yview(f"{target_line}.{col_s}")
+                except Exception:
+                    h_text.yview(saved_top_idx)
+            h_text.configure(state=tk.DISABLED)
+            h_text.update_idletasks()
+            self._hist_prev_entries = cur_entries
+        except Exception:
+            pass
+        self._update_history_scrollbar()
+
+    def _on_history_yscroll(self, first_s: str, last_s: str) -> None:
+        try:
+            first = max(0.0, min(1.0, float(first_s)))
+            last = max(first, min(1.0, float(last_s)))
+        except (TypeError, ValueError):
+            first, last = 0.0, 1.0
+        self._hist_yview = (first, last)
+        self._render_history_scrollbar(first, last)
+
+    def _update_history_scrollbar(self) -> None:
+        h_text = getattr(self, "history_text", None)
+        if h_text is None:
+            self._render_history_scrollbar(0.0, 1.0)
+            return
+        try:
+            first, last = h_text.yview()
+            first = max(0.0, min(1.0, float(first)))
+            last = max(first, min(1.0, float(last)))
+        except Exception:
+            first, last = 0.0, 1.0
+        self._hist_yview = (first, last)
+        self._render_history_scrollbar(first, last)
+
+    def _cancel_hist_sb_timers(self) -> None:
+        for attr in ("_hist_sb_arrow_timer_id", "_hist_sb_leave_timer_id"):
+            tid = getattr(self, attr, None)
+            if tid is not None:
+                try:
+                    self.root.after_cancel(tid)
+                except Exception:
+                    pass
+                setattr(self, attr, None)
+        self._hist_sb_arrow_hold = None
+
+    def _set_hist_sb_hover(self, active: bool) -> None:
+        leave_tid = getattr(self, "_hist_sb_leave_timer_id", None)
+        if leave_tid is not None:
+            try:
+                self.root.after_cancel(leave_tid)
+            except Exception:
+                pass
+            self._hist_sb_leave_timer_id = None
+        want = bool(active)
+        if getattr(self, "_hist_sb_hover", False) != want:
+            self._hist_sb_hover = want
+            self._update_history_scrollbar()
+
+    def _is_pointer_in_hist_sb_zone(self) -> bool:
+        bg_canvas = getattr(self, "input_bg_canvas", None)
+        zone = getattr(self, "_hist_sb_zone_rect", None)
+        if bg_canvas is None or zone is None:
+            return False
+        try:
+            px, py = bg_canvas.winfo_pointerxy()
+            rx = int(bg_canvas.winfo_rootx())
+            ry = int(bg_canvas.winfo_rooty())
+            lx = px - rx
+            ly = py - ry
+            zx0, zy0, zx1, zy1 = zone
+            return (zx0 - 1) <= lx <= (zx1 + 1) and (zy0 - 1) <= ly <= (zy1 + 1)
+        except Exception:
+            return False
+
+    def _compute_sb_thumb_metrics(
+        self,
+        y0: float,
+        y1: float,
+        first: float,
+        last: float,
+    ) -> tuple[float, float, float, float]:
+        """Return (ty0, ty1, avail_h, max_first) for a DPI-scaled vertical scrollbar thumb."""
+        track_h = max(12.0, float(y1 - y0))
+        span = max(0.01, min(1.0, last - first))
+        s = float(getattr(self, "_input_scale", 1.0))
+        min_thumb = min(track_h * 0.85, max(20.0, float(round(cfg.SCROLLBAR_MIN_THUMB_PX * s))))
+        thumb_h = max(min_thumb, min(track_h, track_h * span))
+        avail_h = max(0.0, track_h - thumb_h)
+        max_first = max(1e-6, 1.0 - span)
+        ty0 = float(y0) + (min(max(0.0, first), max_first) / max_first) * avail_h
+        ty1 = ty0 + thumb_h
+        return ty0, ty1, avail_h, max_first
+
+    def _render_history_scrollbar(self, first: float, last: float) -> None:
+        skin = getattr(self, "_chat_skin", None)
+        if skin is None:
+            return
+        pal = skin.palette
+        field_col = skin.theme_colors["field"]
+        overflows = bool(getattr(self, "_history_expanded", False)) and ((last - first) < 0.999)
+        expanded = bool(
+            getattr(self, "_hist_sb_hover", False)
+            or getattr(self, "_hist_sb_drag", None) is not None
+            or getattr(self, "_hist_sb_arrow_hold", None) is not None
+        )
+        self._hist_sb_expanded = expanded and overflows
+        s = float(getattr(self, "_input_scale", 1.0))
+
+        bg_canvas = getattr(self, "input_bg_canvas", None)
+        if getattr(self, "_input_borderless", False) and bg_canvas is not None:
+            bg_canvas.delete("inp_hist_sb")
+            zone = getattr(self, "_hist_sb_zone_rect", None)
+            if not overflows or zone is None:
+                self._history_scrollbar_visible = False
+                self._hist_sb_track_rect = None
+                self._hist_sb_thumb_rect = None
+                self._hist_sb_thumb_color = ""
+                self._hist_sb_expanded = False
+                return
+            zx0, zy0, zx1, zy1 = zone
+            cx = (zx0 + zx1) * 0.5
+            self._history_scrollbar_visible = True
+
+            # Full-zone hit rect so hover triggers cleanly across the entire 12*s px strip
+            bg_canvas.create_rectangle(
+                zx0,
+                zy0,
+                zx1,
+                zy1,
+                fill=field_col,
+                outline="",
+                tags=("input_ui", "inp_hist_sb", "inp_hist_sb_zone"),
+            )
+
+            if not expanded:
+                # Idle state: ONLY slim 4*s px muted rounded thumb (no track, no arrows)
+                thumb_w = max(3.0, float(round(cfg.SCROLLBAR_THUMB_IDLE_PX * s)))
+                tx0 = cx - thumb_w * 0.5
+                tx1 = cx + thumb_w * 0.5
+                tr_y0 = float(zy0 + max(2, round(2 * s)))
+                tr_y1 = float(zy1 - max(2, round(2 * s)))
+                ty0, ty1, _avail_h, _max_first = self._compute_sb_thumb_metrics(tr_y0, tr_y1, first, last)
+                rad = max(1.5, thumb_w * 0.5)
+                thumb_col = pal.scrollbar_thumb
+                self._hist_sb_track_rect = (tx0, tr_y0, tx1, tr_y1)
+                self._hist_sb_thumb_rect = (tx0, ty0, tx1, ty1)
+                self._hist_sb_thumb_color = thumb_col
+                bg_canvas.create_polygon(
+                    skin_mod.rounded_rect_points(tx0, ty0, tx1, ty1, rad, steps=2),
+                    fill=thumb_col,
+                    outline="",
+                    tags=("input_ui", "inp_hist_sb", "inp_hist_sb_thumb"),
+                )
+            else:
+                # Hover / drag / arrow-hold: 7*s px bolder thumb + track + ▲/▼ arrows
+                thumb_w = max(5.0, float(round(cfg.SCROLLBAR_THUMB_HOVER_PX * s)))
+                tx0 = cx - thumb_w * 0.5
+                tx1 = cx + thumb_w * 0.5
+                arrow_h = max(9.0, float(round(cfg.SCROLLBAR_ARROW_HEIGHT_PX * s)))
+                gap_a = max(2.0, float(round(2 * s)))
+                tr_y0 = float(zy0) + arrow_h + gap_a
+                tr_y1 = float(zy1) - arrow_h - gap_a
+                ty0, ty1, _avail_h, _max_first = self._compute_sb_thumb_metrics(tr_y0, tr_y1, first, last)
+                rad = max(2.0, thumb_w * 0.5)
+                thumb_col = pal.scrollbar_thumb_hover
+                self._hist_sb_track_rect = (tx0, tr_y0, tx1, tr_y1)
+                self._hist_sb_thumb_rect = (tx0, ty0, tx1, ty1)
+                self._hist_sb_thumb_color = thumb_col
+
+                bg_canvas.create_polygon(
+                    skin_mod.rounded_rect_points(tx0, tr_y0, tx1, tr_y1, rad, steps=2),
+                    fill=pal.scrollbar_track,
+                    outline="",
+                    tags=("input_ui", "inp_hist_sb", "inp_hist_sb_track"),
+                )
+                bg_canvas.create_polygon(
+                    skin_mod.rounded_rect_points(tx0, ty0, tx1, ty1, rad, steps=2),
+                    fill=thumb_col,
+                    outline="",
+                    tags=("input_ui", "inp_hist_sb", "inp_hist_sb_thumb"),
+                )
+                # Up arrow ▲
+                tri_hw = max(3.0, min(4.0 * s, (zx1 - zx0) * 0.34))
+                tri_h = max(4.0, min(5.0 * s, arrow_h * 0.45))
+                up_cy = zy0 + arrow_h * 0.5
+                bg_canvas.create_rectangle(
+                    zx0,
+                    zy0,
+                    zx1,
+                    zy0 + arrow_h,
+                    fill=field_col,
+                    outline="",
+                    tags=("input_ui", "inp_hist_sb", "inp_hist_sb_up"),
+                )
+                bg_canvas.create_polygon(
+                    [cx, up_cy - tri_h * 0.5, cx - tri_hw, up_cy + tri_h * 0.5, cx + tri_hw, up_cy + tri_h * 0.5],
+                    fill=pal.scrollbar_arrow,
+                    outline="",
+                    tags=("input_ui", "inp_hist_sb", "inp_hist_sb_up"),
+                )
+                # Down arrow ▼
+                dn_cy = zy1 - arrow_h * 0.5
+                bg_canvas.create_rectangle(
+                    zx0,
+                    zy1 - arrow_h,
+                    zx1,
+                    zy1,
+                    fill=field_col,
+                    outline="",
+                    tags=("input_ui", "inp_hist_sb", "inp_hist_sb_down"),
+                )
+                bg_canvas.create_polygon(
+                    [cx, dn_cy + tri_h * 0.5, cx - tri_hw, dn_cy - tri_h * 0.5, cx + tri_hw, dn_cy - tri_h * 0.5],
+                    fill=pal.scrollbar_arrow,
+                    outline="",
+                    tags=("input_ui", "inp_hist_sb", "inp_hist_sb_down"),
+                )
+                bg_canvas.tag_bind("inp_hist_sb_up", "<ButtonPress-1>", lambda e: self._on_hist_sb_arrow_press(-1, e))
+                bg_canvas.tag_bind("inp_hist_sb_up", "<ButtonRelease-1>", self._on_hist_sb_arrow_release)
+                bg_canvas.tag_bind("inp_hist_sb_down", "<ButtonPress-1>", lambda e: self._on_hist_sb_arrow_press(1, e))
+                bg_canvas.tag_bind("inp_hist_sb_down", "<ButtonRelease-1>", self._on_hist_sb_arrow_release)
+
+            bg_canvas.tag_bind("inp_hist_sb", "<Enter>", self._on_hist_sb_enter)
+            bg_canvas.tag_bind("inp_hist_sb", "<Leave>", self._on_hist_sb_leave)
+            bg_canvas.tag_bind("inp_hist_sb_zone", "<ButtonPress-1>", self._on_hist_sb_track_click)
+            bg_canvas.tag_bind("inp_hist_sb_track", "<ButtonPress-1>", self._on_hist_sb_track_click)
+            bg_canvas.tag_bind("inp_hist_sb_thumb", "<ButtonPress-1>", self._on_hist_sb_press)
+            bg_canvas.tag_bind("inp_hist_sb_thumb", "<B1-Motion>", self._on_hist_sb_drag)
+            bg_canvas.tag_bind("inp_hist_sb_thumb", "<ButtonRelease-1>", self._on_hist_sb_release)
+            return
+
+        fb_sb = getattr(self, "_fallback_history_sb", None)
+        if fb_sb is None:
+            self._history_scrollbar_visible = False
+            self._hist_sb_track_rect = None
+            self._hist_sb_thumb_rect = None
+            self._hist_sb_thumb_color = ""
+            self._hist_sb_expanded = False
+            return
+        fb_sb.delete("all")
+        fb_sb.configure(bg=field_col, width=max(10, round(cfg.SCROLLBAR_ZONE_WIDTH_PX * s)))
+        if not overflows:
+            self._history_scrollbar_visible = False
+            self._hist_sb_track_rect = None
+            self._hist_sb_thumb_rect = None
+            self._hist_sb_thumb_color = ""
+            self._hist_sb_expanded = False
+            try:
+                if fb_sb.winfo_manager() == "pack":
+                    fb_sb.pack_forget()
+            except Exception:
+                pass
+            return
+        try:
+            if fb_sb.winfo_manager() != "pack":
+                fb_sb.pack(side=tk.RIGHT, fill=tk.Y, before=self.history_text)
+                fb_sb.update_idletasks()
+            w = max(10, int(fb_sb.winfo_width() or fb_sb.winfo_reqwidth()))
+            h = max(24, int(fb_sb.winfo_height() or self.history_frame.winfo_height() or 80))
+        except Exception:
+            return
+        cx = w * 0.5
+        self._history_scrollbar_visible = True
+        self._hist_sb_zone_rect = (0, 0, w, h)
+        self._hist_sb_rect = self._hist_sb_zone_rect
+        if not expanded:
+            thumb_w = max(3.0, float(round(cfg.SCROLLBAR_THUMB_IDLE_PX * s)))
+            tx0, tx1 = cx - thumb_w * 0.5, cx + thumb_w * 0.5
+            tr_y0, tr_y1 = 3.0, float(h - 3)
+            ty0, ty1, _avail_h, _max_first = self._compute_sb_thumb_metrics(tr_y0, tr_y1, first, last)
+            thumb_col = pal.scrollbar_thumb
+            self._hist_sb_track_rect = (tx0, tr_y0, tx1, tr_y1)
+            self._hist_sb_thumb_rect = (tx0, ty0, tx1, ty1)
+            self._hist_sb_thumb_color = thumb_col
+            fb_sb.create_polygon(
+                skin_mod.rounded_rect_points(tx0, ty0, tx1, ty1, thumb_w * 0.5, steps=2),
+                fill=thumb_col,
+                outline="",
+                tags=("inp_hist_sb_thumb",),
+            )
+        else:
+            thumb_w = max(5.0, float(round(cfg.SCROLLBAR_THUMB_HOVER_PX * s)))
+            tx0, tx1 = cx - thumb_w * 0.5, cx + thumb_w * 0.5
+            arrow_h = max(9.0, float(round(cfg.SCROLLBAR_ARROW_HEIGHT_PX * s)))
+            gap_a = max(2.0, float(round(2 * s)))
+            tr_y0, tr_y1 = arrow_h + gap_a, float(h) - arrow_h - gap_a
+            ty0, ty1, _avail_h, _max_first = self._compute_sb_thumb_metrics(tr_y0, tr_y1, first, last)
+            thumb_col = pal.scrollbar_thumb_hover
+            self._hist_sb_track_rect = (tx0, tr_y0, tx1, tr_y1)
+            self._hist_sb_thumb_rect = (tx0, ty0, tx1, ty1)
+            self._hist_sb_thumb_color = thumb_col
+            fb_sb.create_polygon(
+                skin_mod.rounded_rect_points(tx0, tr_y0, tx1, tr_y1, thumb_w * 0.5, steps=2),
+                fill=pal.scrollbar_track,
+                outline="",
+                tags=("inp_hist_sb_track",),
+            )
+            fb_sb.create_polygon(
+                skin_mod.rounded_rect_points(tx0, ty0, tx1, ty1, thumb_w * 0.5, steps=2),
+                fill=thumb_col,
+                outline="",
+                tags=("inp_hist_sb_thumb",),
+            )
+            tri_hw = max(3.0, min(4.0 * s, w * 0.34))
+            tri_h = max(4.0, min(5.0 * s, arrow_h * 0.45))
+            up_cy = arrow_h * 0.5
+            dn_cy = h - arrow_h * 0.5
+            fb_sb.create_polygon(
+                [cx, up_cy - tri_h * 0.5, cx - tri_hw, up_cy + tri_h * 0.5, cx + tri_hw, up_cy + tri_h * 0.5],
+                fill=pal.scrollbar_arrow,
+                outline="",
+                tags=("inp_hist_sb_up",),
+            )
+            fb_sb.create_polygon(
+                [cx, dn_cy + tri_h * 0.5, cx - tri_hw, dn_cy - tri_h * 0.5, cx + tri_hw, dn_cy - tri_h * 0.5],
+                fill=pal.scrollbar_arrow,
+                outline="",
+                tags=("inp_hist_sb_down",),
+            )
+            fb_sb.tag_bind("inp_hist_sb_up", "<ButtonPress-1>", lambda e: self._on_hist_sb_arrow_press(-1, e))
+            fb_sb.tag_bind("inp_hist_sb_up", "<ButtonRelease-1>", self._on_hist_sb_arrow_release)
+            fb_sb.tag_bind("inp_hist_sb_down", "<ButtonPress-1>", lambda e: self._on_hist_sb_arrow_press(1, e))
+            fb_sb.tag_bind("inp_hist_sb_down", "<ButtonRelease-1>", self._on_hist_sb_arrow_release)
+        fb_sb.bind("<Enter>", self._on_hist_sb_enter)
+        fb_sb.bind("<Leave>", self._on_hist_sb_leave)
+        fb_sb.bind("<ButtonPress-1>", self._on_hist_sb_track_click)
+        fb_sb.tag_bind("inp_hist_sb_thumb", "<ButtonPress-1>", self._on_hist_sb_press)
+        fb_sb.bind("<B1-Motion>", self._on_hist_sb_canvas_motion)
+        fb_sb.bind("<ButtonRelease-1>", self._on_hist_sb_canvas_release)
+
+    def _on_history_mousewheel_canvas(self, event: object) -> str | None:
+        if not getattr(self, "_history_expanded", False):
+            return None
+        bg_canvas = getattr(self, "input_bg_canvas", None)
+        if bg_canvas is None:
+            return None
+        try:
+            bbox = bg_canvas.bbox("inp_history_box")
+            ex = float(getattr(event, "x", -1))
+            ey = float(getattr(event, "y", -1))
+            if bbox is not None and bbox[0] <= ex <= bbox[2] and bbox[1] <= ey <= bbox[3]:
+                return self._on_history_mousewheel(event)
+        except Exception:
+            pass
+        return None
+
+    def _on_history_mousewheel(self, event: object) -> str:
+        h_text = getattr(self, "history_text", None)
+        if h_text is None:
+            return "break"
+        try:
+            first, last = h_text.yview()
+            if (float(last) - float(first)) >= 0.999:
+                return "break"
+            delta = int(getattr(event, "delta", 0))
+            if delta == 0:
+                return "break"
+            steps = -int(delta / 120) if abs(delta) >= 120 else (-1 if delta > 0 else 1)
+            h_text.yview_scroll(steps, "units")
+        except Exception:
+            pass
+        self._update_history_scrollbar()
+        return "break"
+
+    def _on_history_page_key(self, direction: int) -> str:
+        if not getattr(self, "_history_expanded", False):
+            return "break"
+        h_text = getattr(self, "history_text", None)
+        if h_text is None:
+            return "break"
+        try:
+            first, last = h_text.yview()
+            if (float(last) - float(first)) < 0.999:
+                h_text.yview_scroll(int(direction), "pages")
+                self._update_history_scrollbar()
+        except Exception:
+            pass
+        return "break"
+
+    def _on_hist_sb_enter(self, _event: object = None) -> None:
+        leave_tid = getattr(self, "_hist_sb_leave_timer_id", None)
+        if leave_tid is not None:
+            try:
+                self.root.after_cancel(leave_tid)
+            except Exception:
+                pass
+            self._hist_sb_leave_timer_id = None
+        if not getattr(self, "_hist_sb_hover", False):
+            self._hist_sb_hover = True
+            first, last = getattr(self, "_hist_yview", (0.0, 1.0))
+            self._render_history_scrollbar(first, last)
+
+    def _on_hist_sb_leave(self, _event: object = None) -> None:
+        if getattr(self, "_hist_sb_drag", None) is not None or getattr(self, "_hist_sb_arrow_hold", None) is not None:
+            return
+        leave_tid = getattr(self, "_hist_sb_leave_timer_id", None)
+        if leave_tid is not None:
+            try:
+                self.root.after_cancel(leave_tid)
+            except Exception:
+                pass
+        try:
+            self._hist_sb_leave_timer_id = self.root.after(25, self._confirm_hist_sb_leave)
+        except Exception:
+            self._hist_sb_hover = False
+            first, last = getattr(self, "_hist_yview", (0.0, 1.0))
+            self._render_history_scrollbar(first, last)
+
+    def _confirm_hist_sb_leave(self) -> None:
+        self._hist_sb_leave_timer_id = None
+        if getattr(self, "_closed", False):
+            return
+        if getattr(self, "_hist_sb_drag", None) is not None or getattr(self, "_hist_sb_arrow_hold", None) is not None:
+            return
+        if self._is_pointer_in_hist_sb_zone():
+            return
+        if getattr(self, "_hist_sb_hover", False):
+            self._hist_sb_hover = False
+            first, last = getattr(self, "_hist_yview", (0.0, 1.0))
+            self._render_history_scrollbar(first, last)
+
+    def _on_hist_sb_press(self, event: object) -> str:
+        self._cancel_input_focus_timer()
+        h_text = getattr(self, "history_text", None)
+        if h_text is None:
+            return "break"
+        try:
+            first, last = h_text.yview()
+            span = max(0.01, min(1.0, float(last) - float(first)))
+            self._hist_sb_hover = True
+            self._hist_sb_drag = (float(getattr(event, "y", 0.0)), float(first), span)
+            self._render_history_scrollbar(float(first), float(last))
+        except Exception:
+            pass
+        return "break"
+
+    def _on_hist_sb_canvas_motion(self, event: object) -> None:
+        if getattr(self, "_hist_sb_drag", None) is not None:
+            self._on_hist_sb_drag(event)
+
+    def _on_hist_sb_canvas_release(self, _event: object = None) -> None:
+        if getattr(self, "_hist_sb_arrow_hold", None) is not None:
+            self._on_hist_sb_arrow_release()
+        if getattr(self, "_hist_sb_drag", None) is not None:
+            self._on_hist_sb_release()
+
+    def _on_hist_sb_drag(self, event: object) -> str:
+        drag = getattr(self, "_hist_sb_drag", None)
+        track_rect = getattr(self, "_hist_sb_track_rect", None) or getattr(self, "_hist_sb_rect", None)
+        h_text = getattr(self, "history_text", None)
+        if drag is None or track_rect is None or h_text is None:
+            return "break"
+        start_y, start_first, span = drag
+        _x0, y0, _x1, y1 = track_rect
+        _ty0, _ty1, avail_h, max_first = self._compute_sb_thumb_metrics(y0, y1, start_first, start_first + span)
+        if avail_h > 0:
+            dy = float(getattr(event, "y", start_y)) - start_y
+            new_first = max(0.0, min(max_first, start_first + (dy / avail_h) * max_first))
+            try:
+                h_text.yview_moveto(new_first)
+            except Exception:
+                pass
+        self._update_history_scrollbar()
+        return "break"
+
+    def _on_hist_sb_release(self, _event: object = None) -> str:
+        self._hist_sb_drag = None
+        if not self._is_pointer_in_hist_sb_zone():
+            self._hist_sb_hover = False
+        self._update_history_scrollbar()
+        return "break"
+
+    def _on_hist_sb_arrow_press(self, direction: int, _event: object = None) -> str:
+        self._cancel_input_focus_timer()
+        self._cancel_hist_sb_timers()
+        h_text = getattr(self, "history_text", None)
+        if h_text is None:
+            return "break"
+        self._hist_sb_hover = True
+        self._hist_sb_arrow_hold = int(direction)
+        try:
+            h_text.yview_scroll(int(direction), "units")
+        except Exception:
+            pass
+        self._update_history_scrollbar()
+        try:
+            self._hist_sb_arrow_timer_id = self.root.after(
+                cfg.SCROLLBAR_ARROW_INITIAL_DELAY_MS,
+                self._step_hist_arrow_hold,
+            )
+        except Exception:
+            pass
+        return "break"
+
+    def _step_hist_arrow_hold(self) -> None:
+        self._hist_sb_arrow_timer_id = None
+        direction = getattr(self, "_hist_sb_arrow_hold", None)
+        if getattr(self, "_closed", False) or direction is None:
+            return
+        h_text = getattr(self, "history_text", None)
+        if h_text is not None:
+            try:
+                h_text.yview_scroll(int(direction), "units")
+            except Exception:
+                pass
+        self._update_history_scrollbar()
+        try:
+            self._hist_sb_arrow_timer_id = self.root.after(
+                cfg.SCROLLBAR_ARROW_REPEAT_MS,
+                self._step_hist_arrow_hold,
+            )
+        except Exception:
+            pass
+
+    def _on_hist_sb_arrow_release(self, _event: object = None) -> str:
+        self._cancel_hist_sb_timers()
+        if not self._is_pointer_in_hist_sb_zone():
+            self._hist_sb_hover = False
+        self._update_history_scrollbar()
+        return "break"
+
+    def _on_hist_sb_track_click(self, event: object) -> str:
+        self._cancel_input_focus_timer()
+        thumb_rect = getattr(self, "_hist_sb_thumb_rect", None)
+        h_text = getattr(self, "history_text", None)
+        if thumb_rect is None or h_text is None:
+            return "break"
+        try:
+            first, last = h_text.yview()
+            if (float(last) - float(first)) >= 0.999:
+                return "break"
+            _tx0, ty0, _tx1, ty1 = thumb_rect
+            click_y = float(getattr(event, "y", 0.0))
+            if click_y < ty0:
+                h_text.yview_scroll(-1, "pages")
+            elif click_y > ty1:
+                h_text.yview_scroll(1, "pages")
+        except Exception:
+            pass
+        self._update_history_scrollbar()
+        return "break"
+
+    def _on_placeholder_click(self, _event: object = None) -> str:
+        """Clicking the placeholder label always focuses self.entry with caret at index 0."""
+        self._cancel_input_focus_timer()
+        input_win = getattr(self, "input_win", None)
+        if input_win is not None:
+            try:
+                input_win.focus_force()
+            except Exception:
+                pass
+        entry = getattr(self, "entry", None)
+        if entry is not None:
+            try:
+                entry.focus_set()
+                entry.icursor(0)
+            except Exception:
+                pass
+        return "break"
+
+    def _focus_entry_from_box(self, _event: object = None) -> str:
+        self._cancel_input_focus_timer()
+        input_win = getattr(self, "input_win", None)
+        if input_win is not None:
+            try:
+                input_win.focus_force()
+            except Exception:
+                pass
+        entry = getattr(self, "entry", None)
+        if entry is not None:
+            try:
+                entry.focus_set()
+            except Exception:
+                pass
+        return "break"
+
+    def _focus_teach_from_box(self, _event: object = None) -> str:
+        self._cancel_input_focus_timer()
+        input_win = getattr(self, "input_win", None)
+        if input_win is not None:
+            try:
+                input_win.focus_force()
+            except Exception:
+                pass
+        t_entry = getattr(self, "teach_entry", None)
+        if t_entry is not None:
+            try:
+                t_entry.focus_set()
+            except Exception:
+                pass
+        return "break"
+
+    def _sync_entry_placeholder(self) -> None:
+        lbl = getattr(self, "_entry_placeholder", None)
+        entry = getattr(self, "entry", None)
+        if lbl is None or entry is None:
+            return
+        try:
+            if entry.get() == "":
+                lbl.place(x=2, rely=0.5, anchor="w")
+            else:
+                lbl.place_forget()
+        except Exception:
+            pass
+
+    def _on_input_focus_out_entry(self, event: object = None) -> None:
+        self._sync_entry_placeholder()
+        self._update_history_scrollbar()
+        self._on_input_focus_out(event)
+
+    def _apply_input_theme_colors(self) -> None:
+        """Apply active theme.json colors to all live input_win widgets without altering text/history."""
+        skin = getattr(self, "_chat_skin", None)
+        if skin is None:
+            return
+        tc = skin.theme_colors
+        pal = skin.palette
+        widget_specs = (
+            (getattr(self, "entry", None), {"bg": tc["field"], "fg": tc["text"], "insertbackground": tc["text"]}),
+            (getattr(self, "_entry_placeholder", None), {"bg": tc["field"], "fg": tc["placeholder"]}),
+            (getattr(self, "teach_frame", None), {"bg": tc["field"] if getattr(self, "_input_borderless", False) else tc["panel"]}),
+            (getattr(self, "teach_entry", None), {"bg": tc["field"], "fg": tc["text"], "insertbackground": tc["text"]}),
+            (getattr(self, "history_frame", None), {"bg": tc["field"]}),
+            (getattr(self, "history_text", None), {"bg": tc["field"], "fg": tc["text"], "insertbackground": tc["text"]}),
+        )
+        for widget, kwargs in widget_specs:
+            if widget is None:
+                continue
+            try:
+                widget.configure(**kwargs)
+            except Exception:
+                pass
+        if not getattr(self, "_input_borderless", False):
+            fb_specs = (
+                (getattr(self, "input_win", None), {"bg": tc["panel"]}),
+                (getattr(self, "input_inner", None), {"bg": tc["panel"]}),
+                (getattr(self, "input_header", None), {"bg": tc["panel"]}),
+                (getattr(self, "input_row", None), {"bg": tc["panel"]}),
+                (getattr(self, "teach_label", None), {"bg": tc["panel"], "fg": tc["label"]}),
+                (getattr(self, "history_toggle_btn", None), {"bg": tc["button"], "activebackground": pal.btn_hover_bg, "fg": tc["text"], "activeforeground": tc["text"]}),
+                (getattr(self, "input_close_btn", None), {"bg": tc["button"], "activebackground": pal.close_hover_bg, "fg": tc["text"], "activeforeground": tc["text"]}),
+                (getattr(self, "teach_save_btn", None), {"bg": tc["button"], "activebackground": pal.btn_hover_bg, "fg": tc["text"], "activeforeground": tc["text"]}),
+                (getattr(self, "teach_cancel_btn", None), {"bg": tc["button"], "activebackground": pal.btn_hover_bg, "fg": tc["text"], "activeforeground": tc["text"]}),
+                (getattr(self, "input_send_btn", None), {"bg": tc["button"], "activebackground": pal.btn_hover_bg, "fg": tc["text"], "activeforeground": tc["text"]}),
+            )
+            for widget, kwargs in fb_specs:
+                if widget is None:
+                    continue
+                try:
+                    widget.configure(**kwargs)
+                except Exception:
+                    pass
+        self._sync_entry_placeholder()
+        self._update_history_scrollbar()
+
+    def _draw_canvas_button(
+        self,
+        canvas: tk.Canvas,
+        tag: str,
+        x0: float,
+        y0: float,
+        x1: float,
+        y1: float,
+        radius: float,
+        text: str,
+        *,
+        fill: str,
+        hover_fill: str,
+        outline: str,
+        text_fill: str,
+        font: tkfont.Font,
+        outline_w: int,
+        command: Callable[[], None],
+    ) -> None:
+        bg_tag = f"{tag}_bg"
+        pts = skin_mod.rounded_rect_points(x0, y0, x1, y1, radius, steps=3)
+        canvas.create_polygon(
+            pts,
+            fill=fill,
+            outline=outline,
+            width=outline_w,
+            tags=("input_ui", tag, bg_tag),
+        )
+        canvas.create_text(
+            (x0 + x1) * 0.5,
+            (y0 + y1) * 0.5,
+            text=text,
+            fill=text_fill,
+            font=font,
+            anchor="center",
+            tags=("input_ui", tag, f"{tag}_txt"),
+        )
+
+        def _enter(_e: object = None) -> None:
+            try:
+                canvas.itemconfigure(bg_tag, fill=hover_fill)
+                canvas.configure(cursor="hand2")
+            except Exception:
+                pass
+
+        def _leave(_e: object = None) -> None:
+            try:
+                canvas.itemconfigure(bg_tag, fill=fill)
+                canvas.configure(cursor="")
+            except Exception:
+                pass
+
+        def _click(_e: object = None) -> str:
+            self._cancel_input_focus_timer()
+            command()
+            return "break"
+
+        canvas.tag_bind(tag, "<Enter>", _enter)
+        canvas.tag_bind(tag, "<Leave>", _leave)
+        canvas.tag_bind(tag, "<Button-1>", _click)
+
+    def _fit_canvas_label_text(self, text: str, max_px: int) -> str:
+        raw = str(text or "")
+        if self._input_small_font.measure(raw) <= max_px:
+            return raw
+        trimmed = raw.rstrip()
+        while trimmed and self._input_small_font.measure(trimmed + "…") > max_px:
+            trimmed = trimmed[:-1].rstrip()
+        return (trimmed + "…") if trimmed else "…"
+
+    def _render_input_canvas_interior(
+        self,
+        insets: skin_mod.SkinInsets,
+        inner_w: int,
+        inner_h: int,
+        eff_scale: float,
+    ) -> None:
+        """Draw rounded buttons, rounded fields, and transparent labels directly over the stone PNG."""
+        bg_canvas = getattr(self, "input_bg_canvas", None)
+        if bg_canvas is None:
+            return
+
+        bg_canvas.delete("input_ui")
+        tc = self._chat_skin.theme_colors
+        pal = self._chat_skin.palette
+        field_bg = tc["field"]
+        line_col = tc["line"]
+        btn_bg = tc["button"]
+        btn_hover = pal.btn_hover_bg
+        close_hover = pal.close_hover_bg
+        text_col = tc["text"]
+        label_col = tc["label"]
+
+        s = float(eff_scale)
+        ix0 = insets.left
+        iy0 = insets.top
+        ix1 = ix0 + inner_w
+        iy1 = iy0 + inner_h
+
+        pad_x = max(5, round(6 * s))
+        pad_y = max(4, round(5 * s))
+        gap_x = max(4, round(5 * s))
+        gap_y = max(4, round(5 * s))
+        r_btn = max(4, round(5 * s))
+        r_fld = max(4, round(5 * s))
+        lw = max(1, round(1.1 * s))
+
+        # 1) Header row (top of inner area)
+        y_hdr = iy0 + pad_y
+        h_hdr = round(22 * s)
+        hist_label = "Lịch sử ▴" if getattr(self, "_history_expanded", False) else "Lịch sử ▾"
+        w_hist_btn = max(round(76 * s), self._input_small_font.measure(hist_label) + round(16 * s))
+        self._draw_canvas_button(
+            bg_canvas,
+            "inp_btn_hist",
+            ix0 + pad_x,
+            y_hdr,
+            ix0 + pad_x + w_hist_btn,
+            y_hdr + h_hdr,
+            r_btn,
+            hist_label,
+            fill=btn_bg,
+            hover_fill=btn_hover,
+            outline=line_col,
+            text_fill=text_col,
+            font=self._input_small_font,
+            outline_w=lw,
+            command=self._toggle_history_view,
+        )
+        w_close = round(22 * s)
+        self._draw_canvas_button(
+            bg_canvas,
+            "inp_btn_close",
+            ix1 - pad_x - w_close,
+            y_hdr,
+            ix1 - pad_x,
+            y_hdr + h_hdr,
+            r_btn,
+            "×",
+            fill=btn_bg,
+            hover_fill=close_hover,
+            outline=line_col,
+            text_fill=text_col,
+            font=self._input_close_font,
+            outline_w=lw,
+            command=self._hide_input_popup,
+        )
+
+        # 2) Input row (pinned cleanly to bottom of inner area)
+        h_inp = round(26 * s)
+        y_inp = iy1 - pad_y - h_inp
+        w_send = max(round(48 * s), self._input_small_font.measure("Gửi") + round(18 * s))
+        send_x0 = ix1 - pad_x - w_send
+        self._draw_canvas_button(
+            bg_canvas,
+            "inp_btn_send",
+            send_x0,
+            y_inp,
+            ix1 - pad_x,
+            y_inp + h_inp,
+            r_btn,
+            "Gửi",
+            fill=btn_bg,
+            hover_fill=btn_hover,
+            outline=line_col,
+            text_fill=text_col,
+            font=self._input_small_font,
+            outline_w=lw,
+            command=self._on_send,
+        )
+        e_bx0 = ix0 + pad_x
+        e_bx1 = send_x0 - gap_x
+        entry_box_pts = skin_mod.rounded_rect_points(e_bx0, y_inp, e_bx1, y_inp + h_inp, r_fld, steps=3)
+        bg_canvas.create_polygon(
+            entry_box_pts,
+            fill=field_bg,
+            outline=line_col,
+            width=lw,
+            tags=("input_ui", "inp_entry_box"),
+        )
+        bg_canvas.tag_bind("inp_entry_box", "<Button-1>", self._focus_entry_from_box)
+        ex_pad = max(5, round(6 * s))
+        ey_pad = max(3, round(3 * s))
+        ew = max(20, (e_bx1 - e_bx0) - 2 * ex_pad)
+        eh = max(14, h_inp - 2 * ey_pad)
+        ex = e_bx0 + ex_pad
+        ey = y_inp + ey_pad
+        if self._input_entry_item is None:
+            self._input_entry_item = bg_canvas.create_window(
+                ex, ey, window=self.entry, width=ew, height=eh, anchor="nw"
+            )
+        else:
+            bg_canvas.coords(self._input_entry_item, ex, ey)
+            bg_canvas.itemconfigure(self._input_entry_item, width=ew, height=eh)
+
+        slots: dict[str, tuple[int, int, int, int]] = {
+            "inner": (ix0, iy0, inner_w, inner_h),
+            "entry_box": (e_bx0, y_inp, e_bx1 - e_bx0, h_inp),
+            "entry_widget": (ex, ey, ew, eh),
+        }
+
+        # 3) Teach row (immediately above input row when open)
+        teach_open = bool(getattr(self, "_teach_open", False))
+        y_teach = y_inp
+        if teach_open:
+            h_teach = round(24 * s)
+            y_teach = y_inp - gap_y - h_teach
+            max_lbl_w = max(round(48 * s), round(inner_w * 0.38))
+            lbl_text = self._fit_canvas_label_text(getattr(self, "_teach_label_text", "Câu đúng:"), max_lbl_w)
+            lbl_w = self._input_small_font.measure(lbl_text)
+            bg_canvas.create_text(
+                ix0 + pad_x,
+                y_teach + h_teach * 0.5,
+                text=lbl_text,
+                fill=label_col,
+                font=self._input_small_font,
+                anchor="w",
+                tags=("input_ui", "inp_teach_label"),
+            )
+            w_cancel = max(round(36 * s), self._input_small_font.measure("Hủy") + round(12 * s))
+            w_save = max(round(36 * s), self._input_small_font.measure("Lưu") + round(12 * s))
+            cx0 = ix1 - pad_x - w_cancel
+            sx0 = cx0 - gap_x - w_save
+            self._draw_canvas_button(
+                bg_canvas,
+                "inp_btn_save",
+                sx0,
+                y_teach,
+                sx0 + w_save,
+                y_teach + h_teach,
+                r_btn,
+                "Lưu",
+                fill=btn_bg,
+                hover_fill=btn_hover,
+                outline=line_col,
+                text_fill=text_col,
+                font=self._input_small_font,
+                outline_w=lw,
+                command=self._on_teach_submit,
+            )
+            self._draw_canvas_button(
+                bg_canvas,
+                "inp_btn_cancel",
+                cx0,
+                y_teach,
+                ix1 - pad_x,
+                y_teach + h_teach,
+                r_btn,
+                "Hủy",
+                fill=btn_bg,
+                hover_fill=btn_hover,
+                outline=line_col,
+                text_fill=text_col,
+                font=self._input_small_font,
+                outline_w=lw,
+                command=self._cancel_teach_box,
+            )
+            t_bx0 = ix0 + pad_x + lbl_w + gap_x
+            t_bx1 = sx0 - gap_x
+            teach_pts = skin_mod.rounded_rect_points(t_bx0, y_teach, t_bx1, y_teach + h_teach, r_fld, steps=3)
+            bg_canvas.create_polygon(
+                teach_pts,
+                fill=field_bg,
+                outline=line_col,
+                width=lw,
+                tags=("input_ui", "inp_teach_box"),
+            )
+            bg_canvas.tag_bind("inp_teach_box", "<Button-1>", self._focus_teach_from_box)
+            tx_pad = max(4, round(5 * s))
+            ty_pad = max(3, round(3 * s))
+            tw = max(20, (t_bx1 - t_bx0) - 2 * tx_pad)
+            th = max(14, h_teach - 2 * ty_pad)
+            tx = t_bx0 + tx_pad
+            ty = y_teach + ty_pad
+            if self._input_teach_item is None:
+                self._input_teach_item = bg_canvas.create_window(
+                    tx, ty, window=self.teach_frame, width=tw, height=th, anchor="nw"
+                )
+            else:
+                bg_canvas.coords(self._input_teach_item, tx, ty)
+                bg_canvas.itemconfigure(self._input_teach_item, width=tw, height=th)
+            slots["teach_widget"] = (tx, ty, tw, th)
+        elif self._input_teach_item is not None:
+            bg_canvas.delete(self._input_teach_item)
+            self._input_teach_item = None
+
+        # 4) History box (fills ALL remaining height between header and teach/input)
+        hist_open = bool(getattr(self, "_history_expanded", False))
+        if hist_open:
+            y_hist = y_hdr + h_hdr + gap_y
+            y_hist_bottom = (y_teach if teach_open else y_inp) - gap_y
+            h_hist = max(round(40 * s), y_hist_bottom - y_hist)
+            h_bx0 = ix0 + pad_x
+            h_bx1 = ix1 - pad_x
+            hist_pts = skin_mod.rounded_rect_points(h_bx0, y_hist, h_bx1, y_hist + h_hist, r_fld, steps=3)
+            bg_canvas.create_polygon(
+                hist_pts,
+                fill=field_bg,
+                outline=line_col,
+                width=lw,
+                tags=("input_ui", "inp_history_box"),
+            )
+            hx_pad = max(4, round(5 * s))
+            hy_pad = max(3, round(4 * s))
+            zone_w = max(10, round(cfg.SCROLLBAR_ZONE_WIDTH_PX * s))
+            sb_margin_r = max(2, round(2 * s))
+            sb_gap_l = max(2, round(2 * s))
+            zone_x1 = h_bx1 - sb_margin_r
+            zone_x0 = zone_x1 - zone_w
+            zone_y0 = y_hist + max(3, round(3 * s))
+            zone_y1 = y_hist + h_hist - max(3, round(3 * s))
+            self._hist_sb_zone_rect = (int(zone_x0), int(zone_y0), int(zone_x1), int(zone_y1))
+            self._hist_sb_rect = self._hist_sb_zone_rect
+            hx = h_bx0 + hx_pad
+            hy = y_hist + hy_pad
+            hw = max(40, int(zone_x0 - sb_gap_l - hx))
+            hh = max(24, h_hist - 2 * hy_pad)
+            if self._input_history_item is None:
+                self._input_history_item = bg_canvas.create_window(
+                    hx, hy, window=self.history_frame, width=hw, height=hh, anchor="nw"
+                )
+            else:
+                bg_canvas.coords(self._input_history_item, hx, hy)
+                bg_canvas.itemconfigure(self._input_history_item, width=hw, height=hh)
+            slots["history_widget"] = (hx, hy, hw, hh)
+        else:
+            self._cancel_hist_sb_timers()
+            if self._input_history_item is not None:
+                bg_canvas.delete(self._input_history_item)
+                self._input_history_item = None
+            bg_canvas.delete("inp_hist_sb")
+            self._hist_sb_zone_rect = None
+            self._hist_sb_rect = None
+            self._hist_sb_track_rect = None
+            self._hist_sb_thumb_rect = None
+            self._history_scrollbar_visible = False
+            self._hist_sb_expanded = False
+            self._hist_sb_drag = None
+
+        self._input_layout_slots = slots
+        try:
+            self._input_ui_bounds = bg_canvas.bbox("input_ui")
+        except Exception:
+            self._input_ui_bounds = None
+        self._apply_input_theme_colors()
+        try:
+            self.root.after_idle(self._update_history_scrollbar)
+        except Exception:
+            pass
+
+    def _apply_input_frame(self) -> tuple[int, int]:
+        """Load PNG frame for current theme/mode/DPI and lay out Canvas interior or fallback Frame."""
+        mode = self._current_input_mode()
+        info = self._chat_skin.load_frame(mode, self._dpi_scale, master=self.input_win)
+        photo = info["photo"]
+        win_w = int(info["win_w"])  # type: ignore[arg-type]
+        win_h = int(info["win_h"])  # type: ignore[arg-type]
+        insets = info["insets"]
+        inner_w = int(info["inner_w"])  # type: ignore[arg-type]
+        inner_h = int(info["inner_h"])  # type: ignore[arg-type]
+        eff_scale = float(info["eff_scale"])  # type: ignore[arg-type]
+        self._input_insets = insets  # type: ignore[assignment]
+        self._input_inner_w = inner_w
+        self._input_inner_h = inner_h
+
+        bg_canvas = getattr(self, "input_bg_canvas", None)
+        if getattr(self, "_input_borderless", False) and bg_canvas is not None:
+            self._input_w = win_w
+            self._input_h = win_h
+            bg_canvas.configure(width=win_w, height=win_h)
+            if self._input_photo_item is not None:
+                bg_canvas.delete(self._input_photo_item)
+                self._input_photo_item = None
+            if photo is not None:
+                self._input_photo_ref = photo
+                self._input_photo_item = bg_canvas.create_image(0, 0, image=photo, anchor="nw")
+                bg_canvas.tag_lower(self._input_photo_item)
+            else:
+                self._input_photo_ref = None
+                self._input_photo_item = bg_canvas.create_rectangle(
+                    0, 0, win_w, win_h, fill=self._chat_skin.theme_colors["panel"], outline="#111111", width=2
+                )
+                bg_canvas.tag_lower(self._input_photo_item)
+            self._render_input_canvas_interior(
+                insets,  # type: ignore[arg-type]
+                inner_w,
+                inner_h,
+                eff_scale,
+            )
+            return self._input_w, self._input_h
+
+        # Fallback -toolwindow mode uses inner dimensions directly
+        self._input_w = max(cfg.INPUT_POPUP_WIDTH, inner_w)
+        self._input_h = inner_h
+        self._apply_input_theme_colors()
+        return self._input_w, self._input_h
+
+    def measure_input_content_fit(self) -> dict[str, object]:
+        """Measure real embedded widget reqwidth/reqheight and Canvas bounds vs inner frame area."""
+        mode = self._current_input_mode()
+        insets = self._input_insets
+        inner_w = int(self._input_inner_w)
+        inner_h = int(self._input_inner_h)
+        if not getattr(self, "_input_borderless", False):
+            inner = getattr(self, "input_inner", None)
+            reqw = int(inner.winfo_reqwidth()) if inner is not None else 0
+            reqh = int(inner.winfo_reqheight()) if inner is not None else 0
+            return {
+                "mode": mode,
+                "inner_w": inner_w,
+                "inner_h": inner_h,
+                "used_w": reqw,
+                "used_h": reqh,
+                "widgets": {"input_inner": (reqw, reqh, inner_w, inner_h)},
+                "fits": (reqw <= inner_w and reqh <= inner_h),
+            }
+
+        slots = getattr(self, "_input_layout_slots", {})
+        widgets_report: dict[str, tuple[int, int, int, int]] = {}
+        fits = True
+        for key, widget in (
+            ("entry_widget", getattr(self, "entry", None)),
+            ("teach_widget", getattr(self, "teach_frame", None)),
+            ("history_widget", getattr(self, "history_frame", None)),
+        ):
+            if key not in slots or widget is None:
+                continue
+            _, _, sw, sh = slots[key]
+            rw = int(widget.winfo_reqwidth())
+            rh = int(widget.winfo_reqheight())
+            widgets_report[key] = (rw, rh, sw, sh)
+            if rh > sh or (key != "history_widget" and rw > sw):
+                fits = False
+
+        bounds = getattr(self, "_input_ui_bounds", None)
+        used_w = 0
+        used_h = 0
+        if bounds is not None:
+            bx0, by0, bx1, by1 = bounds
+            used_w = round(bx1 - bx0)
+            used_h = round(by1 - by0)
+            if (
+                bx0 < insets.left - 1
+                or by0 < insets.top - 1
+                or bx1 > insets.left + inner_w + 1
+                or by1 > insets.top + inner_h + 1
+            ):
+                fits = False
+
+        return {
+            "mode": mode,
+            "inner_w": inner_w,
+            "inner_h": inner_h,
+            "used_w": used_w,
+            "used_h": used_h,
+            "widgets": widgets_report,
+            "fits": fits,
+        }
+
+    def set_frame_theme(self, theme_name: str, *, persist: bool = True) -> str:
+        """Switch chat frame theme ('light' | 'night') live, preserving typed text & RAM history."""
+        resolved = self._chat_skin.set_theme(theme_name)
+        self._frame_theme = resolved
+        var = getattr(self, "_night_theme_var", None)
+        if var is not None:
+            var.set(resolved == "night")
+        if persist:
+            try:
+                skin_mod.save_frame_theme(resolved, self._config_path)
+            except Exception:
+                pass
+        if not getattr(self, "_closed", False):
+            self._apply_input_frame()
+            try:
+                if self.input_win.winfo_ismapped():
+                    self._position_input_popup()
+                    self._reposition_popups()
+            except Exception:
+                pass
+        return resolved
+
+    def _on_toggle_night_theme(self) -> None:
+        want_night = bool(self._night_theme_var.get())
+        self.set_frame_theme("night" if want_night else "light", persist=True)
+
+    def _toggle_history_view(self) -> None:
+        self._history_expanded = not bool(getattr(self, "_history_expanded", False))
+        if self._history_expanded:
+            self._refresh_history_view()
+        if getattr(self, "_input_borderless", False):
+            self._apply_input_frame()
+        else:
+            s_in = float(getattr(self, "_input_scale", 1.0))
+            pad_x = max(3, round(4 * s_in))
+            gap_y = max(2, round(2 * s_in))
+            if self._history_expanded:
+                anchor_before = self.teach_frame if getattr(self, "_teach_open", False) else self.input_row
+                self.history_frame.pack(fill=tk.X, padx=pad_x, pady=(gap_y, 0), before=anchor_before)
+                if self.history_toggle_btn is not None:
+                    self.history_toggle_btn.configure(text="Lịch sử ▴")
+            else:
+                self.history_frame.pack_forget()
+                if self.history_toggle_btn is not None:
+                    self.history_toggle_btn.configure(text="Lịch sử ▾")
+        try:
+            if self.input_win.winfo_ismapped():
+                self._position_input_popup()
+                self._reposition_popups()
+                self.entry.focus_set()
+        except Exception:
+            pass
+
+    def _open_history_view(self) -> None:
+        if self._hidden or self._closed:
+            return
+        if not getattr(self, "_history_expanded", False):
+            self._history_expanded = True
+            if not getattr(self, "_input_borderless", False):
+                s_in = float(getattr(self, "_input_scale", 1.0))
+                pad_x = max(3, round(4 * s_in))
+                gap_y = max(2, round(2 * s_in))
+                anchor_before = self.teach_frame if getattr(self, "_teach_open", False) else self.input_row
+                self.history_frame.pack(fill=tk.X, padx=pad_x, pady=(gap_y, 0), before=anchor_before)
+                if self.history_toggle_btn is not None:
+                    self.history_toggle_btn.configure(text="Lịch sử ▴")
+        self._refresh_history_view()
+        self._show_input_popup()
+
+    def _cancel_input_focus_timer(self) -> None:
+        tid = getattr(self, "_input_focus_timer_id", None)
+        if tid is not None:
+            try:
+                self.root.after_cancel(tid)
+            except Exception:
+                pass
+            self._input_focus_timer_id = None
+
+    def _is_widget_in_own_chat_windows(self, widget: object) -> bool:
+        if widget is None:
+            return False
+        targets = (
+            getattr(self, "input_win", None),
+            getattr(self, "bubble_win", None),
+            getattr(self, "root", None),
+        )
+        cur = widget
+        while cur is not None:
+            if cur in targets:
+                return True
+            cur = getattr(cur, "master", None)
+        return False
+
+    def _on_input_focus_out(self, _event: object = None) -> None:
+        self._cancel_input_focus_timer()
+        if getattr(self, "_closed", False):
+            return
+        self._input_focus_timer_id = self.root.after(
+            cfg.INPUT_FOCUS_OUT_DELAY_MS,
+            self._check_input_focus_out,
+        )
+
+    def _check_input_focus_out(self) -> None:
+        self._input_focus_timer_id = None
+        if getattr(self, "_closed", False) or getattr(self, "_teach_open", False):
+            return
+        try:
+            if not self.input_win.winfo_ismapped():
+                return
+            if self.entry.get().strip() != "":
+                return
+            focused = self.root.focus_get()
+        except Exception:
+            return
+        if self._is_widget_in_own_chat_windows(focused):
+            return
+        self._hide_input_popup()
+
+    def _restore_entry_focus_if_open(self) -> None:
+        input_win = getattr(self, "input_win", None)
+        if input_win is None or getattr(self, "_teach_open", False):
+            return
+        try:
+            if input_win.winfo_ismapped():
+                input_win.focus_force()
+                self.entry.focus_set()
+        except Exception:
+            pass
+
     def _hide_teach_box(self) -> None:
         self._teach_mode = "sai_wrong"
         self._teach_word = None
+        self._teach_open = False
         self.teach_entry.delete(0, tk.END)
-        self.teach_frame.pack_forget()
+        if getattr(self, "_input_borderless", False):
+            bg_canvas = getattr(self, "input_bg_canvas", None)
+            t_item = getattr(self, "_input_teach_item", None)
+            if bg_canvas is not None and t_item is not None:
+                try:
+                    bg_canvas.delete(t_item)
+                except Exception:
+                    pass
+                self._input_teach_item = None
+        else:
+            self.teach_frame.pack_forget()
         input_win = getattr(self, "input_win", None)
         is_mapped = False
         if input_win is not None:
@@ -994,30 +2688,44 @@ class PetBodyWindow:
     ) -> None:
         self._teach_mode = mode
         self._teach_word = word
-        self.teach_label.configure(text=label_text)
-        if not self.teach_frame.winfo_ismapped():
-            self.teach_frame.pack(fill=tk.X, padx=8, pady=(8, 0), before=self.input_row)
+        self._teach_open = True
+        self._teach_label_text = label_text
+        if not getattr(self, "_input_borderless", False):
+            if getattr(self, "teach_label", None) is not None:
+                self.teach_label.configure(text=label_text)
+            s_in = float(getattr(self, "_input_scale", 1.0))
+            pad_x = max(3, round(4 * s_in))
+            gap_y = max(2, round(2 * s_in))
+            if not self.teach_frame.winfo_ismapped():
+                self.teach_frame.pack(fill=tk.X, padx=pad_x, pady=(gap_y, 0), before=self.input_row)
         self.teach_entry.delete(0, tk.END)
         self._show_input_popup()
         self.teach_entry.focus_set()
 
     def _position_input_popup(self) -> None:
-        self.input_win.update_idletasks()
-        req_h = max(cfg.INPUT_POPUP_HEIGHT, self.input_win.winfo_reqheight())
+        if hasattr(self, "_chat_skin") and (
+            getattr(self, "input_bg_canvas", None) is not None or getattr(self, "input_inner", None) is not None
+        ):
+            iw, ih = self._apply_input_frame()
+        else:
+            self.input_win.update_idletasks()
+            iw = cfg.INPUT_POPUP_WIDTH
+            ih = max(cfg.INPUT_POPUP_HEIGHT, self.input_win.winfo_reqheight())
         ix, iy = pet_canvas.compute_input_position(
             self._pet_x,
             self._pet_y,
             self._canvas_size,
             self._canvas_size,
-            cfg.INPUT_POPUP_WIDTH,
-            req_h,
+            iw,
+            ih,
             self._work_area(),
         )
-        self.input_win.geometry(f"{cfg.INPUT_POPUP_WIDTH}x{req_h}+{ix}+{iy}")
+        self.input_win.geometry(f"{iw}x{ih}+{ix}+{iy}")
 
     def _show_input_popup(self) -> None:
         if self._hidden or self._closed:
             return
+        self._cancel_input_focus_timer()
         self._position_input_popup()
         self.input_win.deiconify()
         self.input_win.lift()
@@ -1027,12 +2735,16 @@ class PetBodyWindow:
         except Exception:
             pass
         self.input_win.focus_force()
-        if self.teach_frame.winfo_ismapped():
+        if getattr(self, "_teach_open", False) or self.teach_frame.winfo_ismapped():
             self.teach_entry.focus_set()
         else:
             self.entry.focus_set()
 
     def _hide_input_popup(self) -> None:
+        self._cancel_input_focus_timer()
+        cancel_sb = getattr(self, "_cancel_hist_sb_timers", None)
+        if callable(cancel_sb):
+            cancel_sb()
         self.input_win.withdraw()
         self._hide_teach_box()
         self._reposition_popups()
@@ -1421,7 +3133,7 @@ class PetBodyWindow:
             on_panel_close=self.reset_debug_floor,
         )
 
-    def _dispatch(self, command: str) -> None:
+    def _dispatch(self, command: str, *, from_user: bool = False) -> None:
         cleaned = command.strip()
         if not cleaned or self._closed:
             return
@@ -1443,17 +3155,28 @@ class PetBodyWindow:
             self.close()
             return
 
+        buf = getattr(self, "_chat_history", None)
+        if buf is not None:
+            if not cleaned.startswith("/") or cleaned.startswith("/nhatky") or cleaned.startswith("/sai"):
+                buf.add("Bạn", cleaned)
+            if reply.text:
+                buf.add(app_paths.APP_NAME, reply.text)
+            self._refresh_history_view(force_bottom=from_user)
+
         new_state = self.engine.get_body_state(
             bubble_text=reply.text or None,
             bubble_kind=reply.kind,
             bubble_data=reply.data,
         )
         self.render(new_state)
+        self._restore_entry_focus_if_open()
 
     def _on_send(self, _event: tk.Event[tk.Misc] | None = None) -> None:
         text = self.entry.get()
         self.entry.delete(0, tk.END)
-        self._dispatch(text)
+        self._sync_entry_placeholder()
+        self._update_history_scrollbar()
+        self._dispatch(text, from_user=True)
 
     def _on_teach_submit(self, _event: tk.Event[tk.Misc] | None = None) -> None:
         content = self.teach_entry.get().strip()
@@ -1697,6 +3420,8 @@ class PetBodyWindow:
                 pass
             self._anim_timer_id = None
         self._cancel_bubble_timer()
+        self._cancel_input_focus_timer()
+        self._cancel_hist_sb_timers()
         if self.debug_panel is not None:
             self.debug_panel.close()
         if self.character_dialog is not None:

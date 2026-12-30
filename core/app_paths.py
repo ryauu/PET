@@ -69,6 +69,11 @@ def get_migrations_dir() -> Path:
     return get_bundle_dir() / "storage" / "migrations"
 
 
+def get_frames_dir() -> Path:
+    """Return path to bundled pre-rendered PNG window frame assets."""
+    return get_bundle_dir() / "assets" / "frames" / "wall"
+
+
 def get_config_path() -> Path:
     """Return writable user config.json path."""
     return get_data_dir() / "config.json"

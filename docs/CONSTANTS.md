@@ -193,6 +193,16 @@ Tài liệu liệt kê toàn bộ các hằng số điều chỉnh và tham số
 | `BUBBLE_MAX_LINES` / `MAX_CHARS` / `APPROX_CHARS_PER_LINE` | `4` / `160` / `34` | Giới hạn cắt chữ `"…"` (`approx` chỉ dùng fallback khi test không có `tkinter.font.Font`) |
 | `BUBBLE_CLOSE_BTN_SIZE` / `CLOSE_BG` / `CLOSE_HOVER_BG` / `CLOSE_FG` | `18` / `"#efe7d2"` / `"#e2c4b8"` / `"#111111"` | Kích thước và màu nút `×` góc trên phải (hiện khi hover, luôn nằm trên nền kem) |
 | `BUBBLE_PILL_BG` / `HOVER_BG` / `FG` / `BORDER` / `GAP` | `"#f3ebd7"` / `"#e6d8b5"` / `"#111111"` / `"#111111"` / `6` | Màu và khoảng cách giữa các nút ngữ cảnh dạng viên nhỏ |
+| `INPUT_BORDERLESS_DEFAULT` | `True` | Mặc định bỏ thanh tiêu đề Windows cho `input_win` (`config.json` `"input_borderless": false` để quay về `-toolwindow`) |
+| `INPUT_FOCUS_OUT_DELAY_MS` | `60` | Trễ kiểm tra focus khi `<FocusOut>` để không thu nhầm khi bấm nút nội bộ / bong bóng |
+| `INPUT_FRAME_BASE_INSET_PX` | `28` | Lề khung PNG `8 + 20 px` ở `100% DPI` (nhân theo mức DPI đã chọn: `28/35/42/49/56`) |
+| `INPUT_FRAME_DPI_BUCKETS` | `(100, 125, 150, 175, 200)` | 5 bộ ảnh PNG dựng sẵn; tỉ lệ lẻ làm tròn **lên**, trên `200%` kẹp tại `200` |
+| `INPUT_FONT_BASE_PX` / `INPUT_SMALL_FONT_BASE_PX` | `12` / `11` | Cỡ chữ ô nhập / lịch sử theo pixel gốc (nhân `eff_scale`, trần `2.0`) |
+| `CHAT_HISTORY_MAX_ITEMS` | `50` | Số dòng lịch sử chat tối đa giữ **chỉ trên RAM** (không ghi DB/đĩa) |
+| `FRAME_THEME_DEFAULT` / `FRAME_THEMES` | `"light"` / `("light", "night")` | Theme khung tường đá mặc định và danh sách theme hợp lệ (`assets/frames/wall/<theme>/`) |
+| `INPUT_PLACEHOLDER_TEXT` | `"Nhắn cho Pebble..."` | Chữ mờ gợi ý trong ô nhập `entry` (không đi vào `entry.get()`) |
+| `SCROLLBAR_ZONE_WIDTH_PX` / `THUMB_IDLE_PX` / `THUMB_HOVER_PX` / `MIN_THUMB_PX` | `12` / `4` / `7` / `24` | Thanh cuộn mảnh trên Canvas (nhân theo DPI): vùng rê chuột, bề rộng thumb nghỉ/rê, chiều cao tối thiểu |
+| `SCROLLBAR_ARROW_HEIGHT_PX` / `ARROW_INITIAL_DELAY_MS` / `ARROW_REPEAT_MS` | `12` / `280` / `60` | Chiều cao mũi tên ▲/▼ khi rê chuột (nhân DPI) và nhịp giữ cuộn liên tục |
 | `INPUT_POPUP_WIDTH` / `HEIGHT` | `340` / `76` | Kích thước mặc định khung nhập liệu nổi |
 | `RESTORE_DOT_SIZE` / `MARGIN` / `WORK_AREA_MARGIN` | `38` / `16` / `4` | Kích thước và lề nút tròn nổi khi ẩn pet; lề vùng làm việc |
 | `DEBUG_TIME_STEP_SHORT/MEDIUM/LONG_SEC` | `600.0` / `21600.0` / `86400.0` | Các bước tua thời gian `+10 phút`, `+6 giờ`, `+1 ngày` trong `DebugPanel` |

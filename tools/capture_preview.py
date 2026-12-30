@@ -1520,6 +1520,14 @@ def main() -> None:
     pb4e1.add_argument("--slice", default="4e.1", help="Target slice subfolder name under design/preview/")
     pb4e11 = sub.add_parser("bubble4e11", help="Render before/after one-shot action pills preview (slice-4e.1.1)")
     pb4e11.add_argument("--slice", default="4e.1.1", help="Target slice subfolder name under design/preview/")
+    ps4e2 = sub.add_parser("stone4e2plan", help="Render smooth rounded cobblestone stone skin v2 mockup (4e.2-plan)")
+    ps4e2.add_argument("--slice", default="4e.2-plan", help="Target slice subfolder name under design/preview/")
+    ps4f = sub.add_parser("settings4fplan", help="Render cleaned slice-4f settings window mockup (4f-plan)")
+    ps4f.add_argument("--slice", default="4f-plan", help="Target slice subfolder name under design/preview/")
+    pf4e2 = sub.add_parser("frames4e2", help="Render 6 distinct WindowSkin frame styles S1..S6 (stdlib only)")
+    pf4e2.add_argument("--slice", default="4e.2-frames", help="Target slice subfolder name under design/preview/")
+    pi4e2 = sub.add_parser("input4e2", help="Capture real PetBodyWindow input_win 4 modes on light & dark bg")
+    pi4e2.add_argument("--slice", default="4e.2", help="Target slice subfolder name under design/preview/")
     args = parser.parse_args()
     if args.cmd == "sheet16":
         generate_sheet16(args.slice, snout_zoom=args.snout_zoom)
@@ -1541,6 +1549,14 @@ def main() -> None:
         generate_bubble4e1(args.slice)
     elif args.cmd == "bubble4e11":
         generate_bubble4e11(args.slice)
+    elif args.cmd == "stone4e2plan":
+        generate_stone4e2plan(args.slice)
+    elif args.cmd == "settings4fplan":
+        generate_settings4fplan(args.slice)
+    elif args.cmd == "frames4e2":
+        generate_frames4e2(args.slice)
+    elif args.cmd == "input4e2":
+        generate_input4e2(args.slice)
 
 
 def _rgb_rows_to_pil(rows: list[bytes], width: int, height: int):
@@ -1996,6 +2012,1652 @@ def generate_bubble4e11(slice_name: str = "4e.1.1") -> Path:
 
     out_path = slice_dir / "SEND_ME.png"
     sheet.save(out_path, format="PNG")
+    print(f"saved {out_path} ({sheet_w}x{sheet_h})")
+    return out_path
+
+
+def _edge_rng_v2(base_seed: int, tag: str):
+    import hashlib
+    import random
+
+    h = hashlib.sha256(f"{base_seed}:{tag}".encode("utf-8")).digest()
+    return random.Random(int.from_bytes(h[:8], "big"))
+
+
+def _chaikin_closed(pts: list[tuple[float, float]], iterations: int = 2) -> list[tuple[float, float]]:
+    cur = list(pts)
+    for _ in range(max(0, iterations)):
+        nxt: list[tuple[float, float]] = []
+        n = len(cur)
+        for i in range(n):
+            p0 = cur[i]
+            p1 = cur[(i + 1) % n]
+            nxt.append((0.75 * p0[0] + 0.25 * p1[0], 0.75 * p0[1] + 0.25 * p1[1]))
+            nxt.append((0.25 * p0[0] + 0.75 * p1[0], 0.25 * p0[1] + 0.75 * p1[1]))
+        cur = nxt
+    return cur
+
+
+def _is_convex_with_min_angle(pts: list[tuple[float, float]], min_angle_deg: float = 120.0) -> bool:
+    """Return True iff closed polygon is strictly convex and every interior angle > min_angle_deg."""
+    import math
+
+    n = len(pts)
+    if n < 3:
+        return False
+    sign = 0
+    for i in range(n):
+        p0 = pts[(i - 1) % n]
+        p1 = pts[i]
+        p2 = pts[(i + 1) % n]
+        v1x, v1y = p0[0] - p1[0], p0[1] - p1[1]
+        v2x, v2y = p2[0] - p1[0], p2[1] - p1[1]
+        cross = v1x * v2y - v1y * v2x
+        if abs(cross) < 1e-6:
+            return False
+        cur_s = 1 if cross > 0 else -1
+        if sign == 0:
+            sign = cur_s
+        elif cur_s != sign:
+            return False
+        l1 = math.hypot(v1x, v1y)
+        l2 = math.hypot(v2x, v2y)
+        if l1 < 1e-6 or l2 < 1e-6:
+            return False
+        cos_a = max(-1.0, min(1.0, (v1x * v2x + v1y * v2y) / (l1 * l2)))
+        ang = math.degrees(math.acos(cos_a))
+        if ang <= min_angle_deg:
+            return False
+    return True
+
+
+def _superellipse_point(theta: float, rx: float, ry: float, exponent: float) -> tuple[float, float]:
+    import math
+
+    c = math.cos(theta)
+    s = math.sin(theta)
+    inv_p = 2.0 / max(1.5, float(exponent))
+    x = math.copysign(abs(c) ** inv_p, c) * rx
+    y = math.copysign(abs(s) ** inv_p, s) * ry
+    return x, y
+
+
+def _make_smooth_pebble(
+    cx: float,
+    cy: float,
+    rx: float,
+    ry: float,
+    rot_deg: float,
+    rng,
+    *,
+    exponent: float = 2.4,
+    n_ctrl: int | None = None,
+) -> dict[str, object]:
+    """Generate a convex smooth river-pebble polygon (Chaikin 2 passes, min angle > 120°)."""
+    import math
+
+    rot_rad = math.radians(rot_deg)
+    cos_r = math.cos(rot_rad)
+    sin_r = math.sin(rot_rad)
+    ctrl_n = n_ctrl if n_ctrl is not None else rng.randint(8, 10)
+
+    def _transform(local_pts: list[tuple[float, float]], scale_x: float = 1.0, scale_y: float = 1.0, ox: float = 0.0, oy: float = 0.0) -> list[float]:
+        out: list[float] = []
+        for lx, ly in local_pts:
+            sx = lx * scale_x + ox
+            sy = ly * scale_y + oy
+            px = cx + sx * cos_r - sy * sin_r
+            py = cy + sx * sin_r + sy * cos_r
+            out.append(round(px, 2))
+            out.append(round(py, 2))
+        return out
+
+    # Retry deterministically from same RNG, damping low-freq harmonic amplitude if needed.
+    chosen_local: list[tuple[float, float]] | None = None
+    for attempt in range(18):
+        amp_scale = max(0.0, 1.0 - attempt * 0.08)
+        a1 = rng.uniform(0.015, 0.032) * amp_scale
+        a2 = rng.uniform(0.010, 0.025) * amp_scale
+        a3 = rng.uniform(0.004, 0.012) * amp_scale
+        p1 = rng.uniform(0.0, math.tau)
+        p2 = rng.uniform(0.0, math.tau)
+        p3 = rng.uniform(0.0, math.tau)
+        # Keep superellipse gentle on retries so interior angles remain > 120 deg
+        cur_exp = exponent if attempt < 8 else min(exponent, 2.3)
+        ctrl: list[tuple[float, float]] = []
+        for i in range(ctrl_n):
+            theta = (i / ctrl_n) * math.tau
+            bx, by = _superellipse_point(theta, rx, ry, cur_exp)
+            mod = 1.0 + (
+                a1 * math.sin(theta + p1)
+                + a2 * math.sin(2.0 * theta + p2)
+                + a3 * math.sin(3.0 * theta + p3)
+            )
+            mod = max(0.94, min(1.06, mod))
+            ctrl.append((bx * mod, by * mod))
+        smooth = _chaikin_closed(ctrl, iterations=2)
+        if _is_convex_with_min_angle(smooth, min_angle_deg=120.0):
+            chosen_local = smooth
+            break
+
+    if chosen_local is None:
+        # Guaranteed convex fallback oval (2 passes Chaikin)
+        ctrl = [_superellipse_point((i / 10) * math.tau, rx, ry, 2.0) for i in range(10)]
+        chosen_local = _chaikin_closed(ctrl, iterations=2)
+
+    base_flat = _transform(chosen_local)
+    # Top-left rounded highlight = ~0.58 scaled copy of the EXACT same pebble polygon
+    hi_flat = _transform(chosen_local, scale_x=0.56, scale_y=0.52, ox=-rx * 0.16, oy=-ry * 0.18)
+    # Subtle lower dark crescent = smooth squashed oval nestled cleanly inside lower belly
+    cres_ctrl = [_superellipse_point((i / 10) * math.tau, rx * 0.68, ry * 0.28, 2.0) for i in range(10)]
+    cres_smooth = _chaikin_closed(cres_ctrl, iterations=1)
+    sh_flat = _transform(cres_smooth, ox=rx * 0.04, oy=ry * 0.44)
+
+    # 2-3 tiny mineral speckles (1-2 px) strictly inside central area
+    speckles: list[tuple[float, float, float, bool]] = []
+    n_sp = rng.randint(2, 3)
+    for _ in range(n_sp):
+        sx = rng.uniform(-rx * 0.45, rx * 0.45)
+        sy = rng.uniform(-ry * 0.35, ry * 0.35)
+        px = cx + sx * cos_r - sy * sin_r
+        py = cy + sx * sin_r + sy * cos_r
+        sr = rng.uniform(0.65, 1.05)
+        speckles.append((round(px, 1), round(py, 1), round(sr, 2), bool(rng.random() < 0.5)))
+
+    return {
+        "base": base_flat,
+        "highlight": hi_flat,
+        "shadow": sh_flat,
+        "speckles": speckles,
+        "min_angle_ok": _is_convex_with_min_angle(chosen_local, min_angle_deg=120.0),
+    }
+
+
+def _build_smooth_stone_frame_v2(
+    inner_w: int,
+    inner_h: int,
+    *,
+    seed: int = 42,
+    variant: str = "A",
+    scale: float = 1.0,
+    exponent: float = 2.4,
+) -> dict[str, object]:
+    """Pure v2 smooth rounded cobblestone frame builder (no Tk required)."""
+    import math
+    import random
+
+    tones = [
+        ("#8b8b8b", "#a1a1a1", "#767676"),
+        ("#7e7e7e", "#969696", "#6a6a6a"),
+        ("#979797", "#adadad", "#808080"),
+        ("#858585", "#9d9d9d", "#707070"),
+        ("#909090", "#a7a7a7", "#797979"),
+    ]
+    corner_tones = [
+        ("#9b9b9b", "#b2b2b2", "#838383"),
+        ("#929292", "#a9a9a9", "#7b7b7b"),
+    ]
+    mortar_color = "#4a4a4a"
+    outline_color = "#111111"
+
+    band = round(18 * scale)
+    extra_top = round(14 * scale) if variant == "B" else round(7 * scale)
+    protrude_pad = round(7 * scale)
+    inset_l = protrude_pad + band
+    inset_r = protrude_pad + band
+    inset_t = protrude_pad + extra_top + band
+    inset_b = protrude_pad + band
+    total_w = int(inner_w + inset_l + inset_r)
+    total_h = int(inner_h + inset_t + inset_b)
+    ix0, iy0 = inset_l, inset_t
+    ix1, iy1 = inset_l + inner_w, inset_t + inner_h
+    outline_w = max(1, round(2.0 * scale))
+
+    # Rounded mortar band polygon backing the entire frame (lighter than outline #111111)
+    mr = _edge_rng_v2(seed, f"mortar_{variant}")
+    m_ctrl = [
+        (ix0 - band * 0.90, iy0 - band * 0.88),
+        ((ix0 + ix1) * 0.5, iy0 - band * (1.06 if variant == "B" else 0.90)),
+        (ix1 + band * 0.90, iy0 - band * 0.88),
+        (ix1 + band * 0.90, iy1 + band * 0.88),
+        (ix0 - band * 0.90, iy1 + band * 0.88),
+    ]
+    mortar_pts = [round(c, 1) for p in _chaikin_closed(m_ctrl, 1) for c in p]
+    _ = mr
+
+    stones: list[dict[str, object]] = []
+
+    def add_pebble(cx, cy, rx, ry, rot_deg, rng_s, pal=tones, ow=outline_w):
+        # Clamp center softly so smooth Chaikin oval stays inside [2, total_w-2] x [2, total_h-2]
+        cx = max(rx + 2.0, min(total_w - rx - 2.0, cx))
+        cy = max(ry + 2.0, min(total_h - ry - 2.0, cy))
+        bc, hc, sc = rng_s.choice(pal)
+        peb = _make_smooth_pebble(cx, cy, rx, ry, rot_deg, rng_s, exponent=exponent)
+        peb.update({"base_col": bc, "hi_col": hc, "sh_col": sc, "outline_w": ow})
+        stones.append(peb)
+
+    # Top edge (per-edge SHA-256 RNG -> invariant when inner_h changes!)
+    rt = _edge_rng_v2(seed, f"top_{variant}")
+    nom_w = 34.0 * scale
+    x = ix0 + 8 * scale
+    while x < ix1 - 10 * scale:
+        sw = nom_w * rt.uniform(0.70, 1.40)
+        sh = band * rt.uniform(0.80, 1.18)
+        ratio = max(1.1, min(1.7, sw / max(1.0, sh)))
+        rx = (sh * ratio) * 0.50
+        ry = sh * 0.50
+        cx = x + rx * 0.92
+        if cx > ix1 - 8 * scale:
+            break
+        t_pos = (cx - ix0) / max(1.0, float(inner_w))
+        if variant == "B" and abs(t_pos - 0.5) < 0.085:
+            x += rx * 1.45
+            continue
+        perp = rt.uniform(-0.22, 0.20) * band
+        cy = min(iy0 - ry * 0.72, (iy0 - band * 0.55) + perp)
+        add_pebble(cx, cy, rx, ry, rt.uniform(-10.0, 10.0), rt)
+        x += rx * rt.uniform(1.42, 1.72)
+
+    # Bottom edge (per-edge SHA-256 RNG -> invariant when inner_h changes!)
+    rb = _edge_rng_v2(seed, "bottom")
+    x = ix0 + 8 * scale
+    while x < ix1 - 10 * scale:
+        sw = nom_w * rb.uniform(0.70, 1.40)
+        sh = band * rb.uniform(0.80, 1.18)
+        ratio = max(1.1, min(1.7, sw / max(1.0, sh)))
+        rx = (sh * ratio) * 0.50
+        ry = sh * 0.50
+        cx = x + rx * 0.92
+        if cx > ix1 - 8 * scale:
+            break
+        perp = rb.uniform(-0.20, 0.22) * band
+        cy = max(iy1 + ry * 0.72, (iy1 + band * 0.55) + perp)
+        add_pebble(cx, cy, rx, ry, rb.uniform(-10.0, 10.0), rb)
+        x += rx * rb.uniform(1.42, 1.72)
+
+    # Left edge (top-anchored deterministic RNG)
+    rl = _edge_rng_v2(seed, "left")
+    y = iy0 + 10 * scale
+    while y < iy1 - 8 * scale:
+        sw = band * rl.uniform(0.80, 1.18)
+        sh = sw * rl.uniform(1.12, 1.62)
+        rx = sw * 0.50
+        ry = sh * 0.50
+        cy = y + ry * 0.85
+        if cy > iy1 - 4 * scale:
+            break
+        perp = rl.uniform(-0.22, 0.22) * band
+        cx = min(ix0 - rx * 0.70, (ix0 - band * 0.55) + perp)
+        add_pebble(cx, cy, rx, ry, rl.uniform(-10.0, 10.0), rl)
+        y += ry * rl.uniform(1.40, 1.70)
+
+    # Right edge (top-anchored deterministic RNG)
+    rr = _edge_rng_v2(seed, "right")
+    y = iy0 + 10 * scale
+    while y < iy1 - 8 * scale:
+        sw = band * rr.uniform(0.80, 1.18)
+        sh = sw * rr.uniform(1.12, 1.62)
+        rx = sw * 0.50
+        ry = sh * 0.50
+        cy = y + ry * 0.85
+        if cy > iy1 - 4 * scale:
+            break
+        perp = rr.uniform(-0.22, 0.22) * band
+        cx = max(ix1 + rx * 0.70, (ix1 + band * 0.55) + perp)
+        add_pebble(cx, cy, rx, ry, rr.uniform(-10.0, 10.0), rr)
+        y += ry * rr.uniform(1.40, 1.70)
+
+    # Four larger rounder corner boulders
+    for cname, ccx, ccy in (
+        ("tl", ix0 - band * 0.45, iy0 - band * 0.45),
+        ("tr", ix1 + band * 0.45, iy0 - band * 0.45),
+        ("bl", ix0 - band * 0.45, iy1 + band * 0.45),
+        ("br", ix1 + band * 0.45, iy1 + band * 0.45),
+    ):
+        rc = _edge_rng_v2(seed, f"corner_{cname}")
+        rx = band * rc.uniform(0.64, 0.74)
+        ry = band * rc.uniform(0.60, 0.70)
+        add_pebble(
+            ccx + rc.uniform(-1.5, 1.5) * scale,
+            ccy + rc.uniform(-1.5, 1.5) * scale,
+            rx,
+            ry,
+            rc.uniform(-10.0, 10.0),
+            rc,
+            pal=corner_tones,
+            ow=max(2, round(2.2 * scale)),
+        )
+
+    # Variant B crown pebble centered on top edge
+    if variant == "B":
+        rk = _edge_rng_v2(seed, "crown")
+        add_pebble(
+            total_w * 0.5 + rk.uniform(-2.0, 2.0) * scale,
+            iy0 - band * 0.80,
+            band * 1.15 * rk.uniform(0.92, 1.08),
+            band * 0.80 * rk.uniform(0.92, 1.06),
+            rk.uniform(-6.0, 6.0),
+            rk,
+            pal=corner_tones,
+            ow=max(2, round(2.3 * scale)),
+        )
+
+    return {
+        "total_w": total_w,
+        "total_h": total_h,
+        "inner": (ix0, iy0, ix1, iy1),
+        "mortar_pts": mortar_pts,
+        "mortar_color": mortar_color,
+        "outline_color": outline_color,
+        "stones": stones,
+        "outline_w": outline_w,
+    }
+
+
+def _draw_smooth_stone_on_canvas(canv: tk.Canvas, frame: dict[str, object], *, scale: float = 1.0) -> None:
+    outline_col = str(frame["outline_color"])
+    mortar_col = str(frame["mortar_color"])
+    ow_mortar = max(1, round(2.0 * scale))
+    canv.create_polygon(*frame["mortar_pts"], fill=mortar_col, outline=outline_col, width=ow_mortar, joinstyle="round")  # type: ignore[arg-type]
+    for st in frame["stones"]:  # type: ignore[index]
+        bf = st["base"]
+        hf = st["highlight"]
+        sf = st["shadow"]
+        bc = st["base_col"]
+        hc = st["hi_col"]
+        sc = st["sh_col"]
+        ow = st["outline_w"]
+        canv.create_polygon(*bf, fill=bc, outline="", joinstyle="round")
+        canv.create_polygon(*sf, fill=sc, outline="", joinstyle="round")
+        canv.create_polygon(*hf, fill=hc, outline="", joinstyle="round")
+        for sx, sy, sr, is_dark in st["speckles"]:
+            sp_col = "#5a5a5a" if is_dark else "#b4b4b4"
+            canv.create_oval(sx - sr, sy - sr, sx + sr, sy + sr, fill=sp_col, outline="")
+        canv.create_polygon(*bf, fill="", outline=outline_col, width=ow, joinstyle="round")
+
+
+def _composite_colorkey_rgb(raw_im, bg_rgb: tuple[int, int, int]):
+    from PIL import Image
+
+    rgba = raw_im.convert("RGBA")
+    px = rgba.load()
+    for y in range(rgba.height):
+        for x in range(rgba.width):
+            r, g, b, _ = px[x, y]
+            if r > 246 and g < 10 and b > 244:
+                px[x, y] = (0, 0, 0, 0)
+            else:
+                px[x, y] = (r, g, b, 255)
+    return Image.alpha_composite(Image.new("RGBA", rgba.size, (*bg_rgb, 255)), rgba).convert("RGB")
+
+
+def generate_stone4e2plan(slice_name: str = "4e.2-plan") -> Path:
+    """Render smooth rounded cobblestone v2 mockup sheet (A & B x 3 seeds, stability, 2x zoom, p=2.2 vs 3.0)."""
+    from tkinter import font as tkfont
+
+    from PIL import Image, ImageDraw, ImageFont
+
+    slice_dir = PROJECT_DIR / "design" / "preview" / slice_name
+    detail_dir = slice_dir / "detail"
+    slice_dir.mkdir(parents=True, exist_ok=True)
+    detail_dir.mkdir(parents=True, exist_ok=True)
+
+    light_bg = (224, 228, 234)
+    dark_bg = (36, 40, 48)
+    inner_bg = "#fffdf7"
+    hist_bg = "#f5f1e6"
+    btn_bg = "#e8e2d3"
+    outline = "#111111"
+
+    root = tk.Tk()
+    root.withdraw()
+
+    def render_tile(mode: str, *, seed: int, variant: str, scale: float = 1.0, exponent: float = 2.4, bg_rgb=light_bg):
+        inner_w = round(300 * scale)
+        if mode == "compact":
+            inner_h = round(58 * scale)
+        elif mode == "teach":
+            inner_h = round(84 * scale)
+        else:
+            inner_h = round(142 * scale)
+        frame = _build_smooth_stone_frame_v2(inner_w, inner_h, seed=seed, variant=variant, scale=scale, exponent=exponent)
+        w = int(frame["total_w"])  # type: ignore[arg-type]
+        h = int(frame["total_h"])  # type: ignore[arg-type]
+        ix0, iy0, ix1, iy1 = frame["inner"]  # type: ignore[misc]
+        # Verify strict convexity > 120° for every stone
+        all_ok = all(bool(s["min_angle_ok"]) for s in frame["stones"])  # type: ignore[index]
+        if not all_ok:
+            raise RuntimeError(f"Non-convex stone found for seed={seed}, variant={variant}, exp={exponent}")
+
+        top = tk.Toplevel(root)
+        top.overrideredirect(True)
+        top.configure(bg=cfg.TRANSPARENT_KEY)
+        top.geometry(f"{w}x{h}+40+40")
+        canv = tk.Canvas(top, width=w, height=h, bg=cfg.TRANSPARENT_KEY, highlightthickness=0, bd=0)
+        canv.pack()
+        _draw_smooth_stone_on_canvas(canv, frame, scale=scale)
+        canv.create_rectangle(ix0, iy0, ix1, iy1, fill=inner_bg, outline=outline, width=max(1, round(1.8 * scale)))
+
+        f_sm = tkfont.Font(root=root, family="Segoe UI", size=-max(9, round(10 * scale)))
+        f_b = tkfont.Font(root=root, family="Segoe UI", size=-max(10, round(12 * scale)), weight="bold")
+        s = scale
+        y = iy0 + round(5 * s)
+        canv.create_rectangle(ix0 + round(5 * s), y, ix0 + round(66 * s), y + round(18 * s), fill=btn_bg, outline=outline, width=max(1, round(s)))
+        canv.create_text(ix0 + round(35.5 * s), y + round(9 * s), text=("Lịch sử ▴" if mode == "history" else "Lịch sử ▾"), font=f_sm, fill="#111111")
+        canv.create_rectangle(ix1 - round(23 * s), y, ix1 - round(5 * s), y + round(18 * s), fill="#efe7d2", outline=outline, width=max(1, round(s)))
+        canv.create_text(ix1 - round(14 * s), y + round(8.5 * s), text="×", font=f_b, fill="#111111")
+        y += round(23 * s)
+        if mode == "history":
+            hh = round(84 * s)
+            canv.create_rectangle(ix0 + round(5 * s), y, ix1 - round(5 * s), y + hh, fill=hist_bg, outline="#b8b0a0", width=max(1, round(s)))
+            for li, ln in enumerate(("Bạn: Hôm nay vui không?", "Pebble: Dạ vui lắm! Con học được", "nhiều từ mới ở đây nè.")):
+                canv.create_text(ix0 + round(10 * s), y + round((7 + li * 18) * s), text=ln, anchor="nw", font=f_sm, fill="#222222")
+            y += hh + round(6 * s)
+        elif mode == "teach":
+            canv.create_text(ix0 + round(6 * s), y + round(10 * s), text="Sửa:", anchor="w", font=f_sm, fill="#111111")
+            canv.create_rectangle(ix0 + round(36 * s), y, ix1 - round(74 * s), y + round(20 * s), fill="#ffffff", outline="#666666", width=1)
+            canv.create_rectangle(ix1 - round(70 * s), y, ix1 - round(39 * s), y + round(20 * s), fill=btn_bg, outline=outline, width=1)
+            canv.create_text(ix1 - round(54.5 * s), y + round(10 * s), text="Lưu", font=f_sm, fill="#111111")
+            canv.create_rectangle(ix1 - round(35 * s), y, ix1 - round(5 * s), y + round(20 * s), fill=btn_bg, outline=outline, width=1)
+            canv.create_text(ix1 - round(20 * s), y + round(10 * s), text="Hủy", font=f_sm, fill="#111111")
+            y += round(25 * s)
+        canv.create_rectangle(ix0 + round(5 * s), y, ix1 - round(50 * s), y + round(23 * s), fill="#ffffff", outline="#555555", width=1)
+        canv.create_text(ix0 + round(10 * s), y + round(11.5 * s), text="Nhắn cho Pebble...", anchor="w", font=f_sm, fill="#777777")
+        canv.create_rectangle(ix1 - round(45 * s), y, ix1 - round(5 * s), y + round(23 * s), fill=btn_bg, outline=outline, width=1)
+        canv.create_text(ix1 - round(25 * s), y + round(11.5 * s), text="Gửi", font=f_sm, fill="#111111")
+
+        top.update_idletasks()
+        top.update()
+        time.sleep(0.05)
+        top.update()
+        raw_im = _rgb_rows_to_pil(capture_hwnd_rgb(canv.winfo_id(), w, h), w, h)
+        top.destroy()
+        return _composite_colorkey_rgb(raw_im, bg_rgb)
+
+    row_items: list[tuple[str, list[tuple[str, Image.Image, tuple[int, int, int]]]]] = []
+    try:
+        modes = ["compact", "teach", "history"]
+        seeds = [11, 42, 77]
+        for v_code, v_title in (("A", "A (đề xuất): chữ nhật gồ ghề"), ("B", "B: gồ ghề + đá đỉnh lớn")):
+            r_tiles = []
+            for idx, sd in enumerate(seeds):
+                bg = dark_bg if idx == 1 else light_bg
+                bg_t = "nền tối" if bg == dark_bg else "nền sáng"
+                im = render_tile(modes[idx], seed=sd, variant=v_code, scale=1.0, exponent=2.4, bg_rgb=bg)
+                im.save(detail_dir / f"{v_code}_seed{sd}_{modes[idx]}.png")
+                r_tiles.append((f"{v_title} | seed={sd} | {modes[idx]} | {bg_t} (100%)", im, bg))
+            row_items.append((v_title, r_tiles))
+
+        # Row 3: Stability at 100% (A, seed=42: compact -> teach -> history)
+        stab_tiles = []
+        for md in modes:
+            im = render_tile(md, seed=42, variant="A", scale=1.0, exponent=2.4, bg_rgb=light_bg)
+            im.save(detail_dir / f"stab_A42_{md}.png")
+            stab_tiles.append((f"Ổn định cạnh 100% | A | seed=42 | {md}", im, light_bg))
+        row_items.append(("Ổn định cạnh", stab_tiles))
+
+        # Row 4: 2x zoom detail + superellipse exponent 2.2 vs 3.0 comparison (seed=42)
+        im_zoom_a = render_tile("compact", seed=42, variant="A", scale=2.0, exponent=2.4, bg_rgb=light_bg)
+        im_p22 = render_tile("compact", seed=42, variant="A", scale=1.0, exponent=2.2, bg_rgb=light_bg)
+        im_p30 = render_tile("compact", seed=42, variant="A", scale=1.0, exponent=3.0, bg_rgb=light_bg)
+        # Crop top-left + center strip at 2x so viewer inspects pebble curves closely
+        z_crop = im_zoom_a.crop((0, 0, min(im_zoom_a.width, 390), min(im_zoom_a.height, 210)))
+        z22 = im_p22.resize((round(im_p22.width * 1.05), round(im_p22.height * 1.05)), Image.Resampling.NEAREST)
+        z30 = im_p30.resize((round(im_p30.width * 1.05), round(im_p30.height * 1.05)), Image.Resampling.NEAREST)
+        z_crop.save(detail_dir / "zoom2x_A42.png")
+        im_p22.save(detail_dir / "cmp_exp22_A42.png")
+        im_p30.save(detail_dir / "cmp_exp30_A42.png")
+        row_items.append(
+            (
+                "Chi tiết & độ tròn",
+                [
+                    ("Phóng 2× (góc trái trên A/seed=42, p=2.4, viền 2px, vữa #4a4a4a)", z_crop, light_bg),
+                    ("Độ tròn: siêu elip p = 2.2 (tròn mềm hơn, seed=42)", z22, light_bg),
+                    ("Độ tròn: siêu elip p = 3.0 (hơi vuông hơn, seed=42)", z30, light_bg),
+                ],
+            )
+        )
+    finally:
+        root.destroy()
+
+    try:
+        f_lbl = ImageFont.truetype("segoeui.ttf", 12)
+        f_hdr = ImageFont.truetype("segoeui.ttf", 14)
+    except Exception:
+        f_lbl = ImageFont.load_default()
+        f_hdr = ImageFont.load_default()
+
+    cw, lh = 410, 24
+    row_heights = [225, 232, 225, 228]
+    hdr_h = 30
+    sheet_w = cw * 3
+    sheet_h = hdr_h + sum(rh + lh for rh in row_heights)
+    sheet = Image.new("RGB", (sheet_w, sheet_h), (244, 244, 244))
+    d = ImageDraw.Draw(sheet)
+    d.rectangle((0, 0, sheet_w, hdr_h), fill=(228, 232, 238))
+    d.text((12, 6), "PLAN 4e.2 v2 — Đá cuội TRÒN NHẴN KHÔNG ĐỀU (Chaikin 2 vòng, góc >120°, viền 2px, vữa #4a4a4a, 2 tầng bóng mềm)", fill=(17, 17, 17), font=f_hdr)
+
+    cur_y = hdr_h
+    for r_idx, (_rname, tiles) in enumerate(row_items):
+        rh = row_heights[r_idx]
+        for c_idx, (lbl, im, bg) in enumerate(tiles):
+            x0 = c_idx * cw
+            d.rectangle((x0, cur_y, x0 + cw - 1, cur_y + lh - 1), fill=(236, 236, 236), outline=(196, 196, 196))
+            d.text((x0 + 8, cur_y + 4), lbl, fill=(17, 17, 17), font=f_lbl)
+            d.rectangle((x0, cur_y + lh, x0 + cw - 1, cur_y + lh + rh - 1), fill=bg, outline=(196, 196, 196))
+            sheet.paste(im, (x0 + (cw - im.width) // 2, cur_y + lh + (rh - im.height) // 2))
+        cur_y += lh + rh
+
+    out_path = slice_dir / "SEND_ME.png"
+    sheet.save(out_path, format="PNG")
+    print(f"saved {out_path} ({sheet.width}x{sheet.height})")
+    return out_path
+
+
+def generate_settings4fplan(slice_name: str = "4f-plan") -> Path:
+    """Render cleaned slice-4f settings window mockup using smooth rounded stone v2 frame."""
+    from tkinter import font as tkfont
+
+    from PIL import Image, ImageDraw, ImageFont
+
+    slice_dir = PROJECT_DIR / "design" / "preview" / slice_name
+    detail_dir = slice_dir / "detail"
+    slice_dir.mkdir(parents=True, exist_ok=True)
+    detail_dir.mkdir(parents=True, exist_ok=True)
+
+    bg_rgb = (224, 228, 234)
+    inner_bg = "#fffdf7"
+    outline = "#111111"
+    row_div = "#ddd6c6"
+    sw_on = "#5f8a5f"
+    sw_off = "#b5b0a6"
+    sw_knob = "#fffdf7"
+    badge_new_bg = "#e8c66b"
+    badge_priv_bg = "#f2d6d0"
+    btn_bg = "#e8e2d3"
+    accent = "#4a4a4a"
+
+    root = tk.Tk()
+    root.withdraw()
+
+    def draw_switch(c, x, y, on: bool, f_tiny):
+        sw, sh = 46, 22
+        c.create_rectangle(x, y, x + sw, y + sh, fill=(sw_on if on else sw_off), outline=outline, width=1.6)
+        if on:
+            c.create_rectangle(x + sw - 18, y + 3, x + sw - 3, y + sh - 3, fill=sw_knob, outline=outline, width=1.2)
+            c.create_text(x + 14, y + sh * 0.5, text="ON", font=f_tiny, fill="#ffffff")
+        else:
+            c.create_rectangle(x + 3, y + 3, x + 18, y + sh - 3, fill=sw_knob, outline=outline, width=1.2)
+            c.create_text(x + 31, y + sh * 0.5, text="OFF", font=f_tiny, fill="#222222")
+
+    def render_panel(mode: str):
+        inner_w, inner_h = 376, 404
+        frame = _build_smooth_stone_frame_v2(inner_w, inner_h, seed=42, variant="A", scale=1.0, exponent=2.4)
+        w = int(frame["total_w"])  # type: ignore[arg-type]
+        h = int(frame["total_h"])  # type: ignore[arg-type]
+        ix0, iy0, ix1, iy1 = frame["inner"]  # type: ignore[misc]
+
+        top = tk.Toplevel(root)
+        top.overrideredirect(True)
+        top.configure(bg=cfg.TRANSPARENT_KEY)
+        top.geometry(f"{w}x{h}+50+50")
+        c = tk.Canvas(top, width=w, height=h, bg=cfg.TRANSPARENT_KEY, highlightthickness=0, bd=0)
+        c.pack()
+        _draw_smooth_stone_on_canvas(c, frame, scale=1.0)
+        c.create_rectangle(ix0, iy0, ix1, iy1, fill=inner_bg, outline=outline, width=2)
+
+        f_title = tkfont.Font(root=root, family="Segoe UI", size=-15, weight="bold")
+        f_sub = tkfont.Font(root=root, family="Segoe UI", size=-11)
+        f_grp = tkfont.Font(root=root, family="Segoe UI", size=-10, weight="bold")
+        f_name = tkfont.Font(root=root, family="Segoe UI", size=-12, weight="bold")
+        f_desc = tkfont.Font(root=root, family="Segoe UI", size=-10)
+        f_tiny = tkfont.Font(root=root, family="Segoe UI", size=-9, weight="bold")
+
+        if mode == "first_run":
+            title, sub, cta = "Chào mừng đến với Pebble!", "Chọn các hoạt động bạn muốn cho phép.", "Bắt đầu"
+        elif mode == "new_features":
+            title, sub, cta = "Có tính năng mới!", "Bản cập nhật vừa thêm quyền mới để bạn chọn.", "Xong"
+        else:
+            title, sub, cta = "Cài đặt Pebble", "Thay đổi được áp dụng và lưu ngay.", "Xong"
+
+        c.create_text(ix0 + 14, iy0 + 18, text=title, anchor="w", font=f_title, fill="#111111")
+        c.create_text(ix0 + 14, iy0 + 36, text=sub, anchor="w", font=f_sub, fill="#555555")
+        c.create_rectangle(ix1 - 28, iy0 + 10, ix1 - 10, iy0 + 28, fill="#efe7d2", outline=outline, width=1.5)
+        c.create_text(ix1 - 19, iy0 + 18.5, text="×", font=f_title, fill="#111111")
+        c.create_line(ix0 + 10, iy0 + 48, ix1 - 10, iy0 + 48, fill=row_div, width=1.5)
+
+        # ONLY implemented capabilities + 1 clearly labeled mockup row for badge illustration
+        rows = [
+            ("DI CHUYỂN & TƯƠNG TÁC", None, None, False, False, False),
+            ("Đi dạo trên thanh taskbar", "Tự bước qua lại khi đứng yên.", True, False, False, False),
+            ("Leo cạnh màn hình", "Tự leo mép trái/phải khi rảnh.", True, False, False, False),
+            ("Nghịch và té khi leo", "Có thể trượt chân ngã vui khi đang leo.", (mode != "settings"), False, False, False),
+            ("Té khi bị thả", "Kéo lên cao rồi thả sẽ rơi và ngã.", True, False, False, False),
+        ]
+        if mode == "new_features":
+            rows.append(("MINH HỌA TÍNH NĂNG TƯƠNG LAI (MOCKUP)", None, None, False, False, True))
+            rows.append(("Tự bắt chuyện khi rảnh", "Ví dụ minh họa nhãn 'Mới' (mockup).", True, True, False, True))
+            rows.append(("Đọc tên cửa sổ đang mở", "Ví dụ minh họa nhãn 'Riêng tư' (mockup).", False, False, True, True))
+        else:
+            rows.append(("MINH HỌA TÍNH NĂNG TƯƠNG LAI (MOCKUP)", None, None, False, False, True))
+            rows.append(("Đọc tên cửa sổ đang mở", "Ví dụ minh họa quyền nhạy cảm (mockup).", False, False, True, True))
+
+        y = iy0 + 58
+        for name, desc, state, is_new, is_sens, is_mock in rows:
+            if desc is None:
+                c.create_text(ix0 + 14, y + 10, text=name, anchor="w", font=f_grp, fill=("#7a5c20" if is_mock else "#666666"))
+                y += 22
+                continue
+            row_h = 40
+            if is_new:
+                c.create_rectangle(ix0 + 8, y, ix1 - 16, y + row_h - 3, fill="#fbf3da", outline="#d8c07a", width=1)
+            elif is_mock:
+                c.create_rectangle(ix0 + 8, y, ix1 - 16, y + row_h - 3, fill="#f6f3ee", outline="#d6cfc2", width=1, dash=(3, 2))
+            nx = ix0 + 14
+            c.create_text(nx, y + 12, text=name, anchor="w", font=f_name, fill="#111111")
+            tx_end = nx + f_name.measure(name)
+            if is_new:
+                bx = tx_end + 6
+                c.create_rectangle(bx, y + 5, bx + 32, y + 19, fill=badge_new_bg, outline=outline, width=1)
+                c.create_text(bx + 16, y + 12, text="Mới", font=f_tiny, fill="#111111")
+            elif is_sens:
+                bx = tx_end + 6
+                c.create_rectangle(bx, y + 5, bx + 52, y + 19, fill=badge_priv_bg, outline=outline, width=1)
+                c.create_text(bx + 26, y + 12, text="Riêng tư", font=f_tiny, fill="#7a1f16")
+            c.create_text(nx, y + 27, text=desc, anchor="w", font=f_desc, fill="#555555")
+            draw_switch(c, ix1 - 68, y + 9, bool(state), f_tiny)
+            c.create_line(ix0 + 14, y + row_h - 1, ix1 - 18, y + row_h - 1, fill=row_div, width=1)
+            y += row_h
+
+        # Footer note explaining future features stay hidden until ready
+        c.create_text(
+            ix0 + 14,
+            iy1 - 58,
+            text="Lưu ý: tính năng chưa có sẽ ẩn khỏi bản người dùng.",
+            anchor="w",
+            font=f_desc,
+            fill="#666666",
+        )
+        fy = iy1 - 44
+        c.create_line(ix0 + 10, fy - 4, ix1 - 10, fy - 4, fill=row_div, width=1.5)
+        if mode == "settings":
+            c.create_rectangle(ix0 + 14, fy + 4, ix0 + 178, fy + 34, fill=btn_bg, outline=outline, width=1.5)
+            c.create_text(ix0 + 96, fy + 19, text="Tạo lối tắt trên Desktop", font=f_sub, fill="#111111")
+        c.create_rectangle(ix1 - 106, fy + 4, ix1 - 14, fy + 34, fill=accent, outline=outline, width=2)
+        c.create_text(ix1 - 60, fy + 19, text=cta, font=f_name, fill="#ffffff")
+
+        top.update_idletasks()
+        top.update()
+        time.sleep(0.06)
+        top.update()
+        raw = _rgb_rows_to_pil(capture_hwnd_rgb(c.winfo_id(), w, h), w, h)
+        top.destroy()
+        return _composite_colorkey_rgb(raw, bg_rgb)
+
+    specs = []
+    try:
+        for lbl, fn, md in (
+            ("1. Lần đầu mở Pebble (khung đá cuội v2)", "01_first_run", "first_run"),
+            ("2. Cài đặt Pebble (một số tắt + nút lối tắt)", "02_settings", "settings"),
+            ("3. Minh họa nhãn 'Mới' và 'Riêng tư' (mockup)", "03_new_features", "new_features"),
+        ):
+            im = render_panel(md)
+            im.save(detail_dir / f"{fn}.png")
+            specs.append((lbl, im))
+    finally:
+        root.destroy()
+
+    cw, ch, lh = 450, 496, 28
+    try:
+        f_lbl = ImageFont.truetype("segoeui.ttf", 14)
+    except Exception:
+        f_lbl = ImageFont.load_default()
+    sheet = Image.new("RGB", (cw * 3, ch + lh), (244, 244, 244))
+    d = ImageDraw.Draw(sheet)
+    for i, (lbl, im) in enumerate(specs):
+        x0 = i * cw
+        d.rectangle((x0, 0, x0 + cw - 1, lh - 1), fill=(236, 236, 236), outline=(196, 196, 196))
+        d.text((x0 + 10, 5), lbl, fill=(17, 17, 17), font=f_lbl)
+        d.rectangle((x0, lh, x0 + cw - 1, lh + ch - 1), fill=bg_rgb, outline=(196, 196, 196))
+        sheet.paste(im, (x0 + (cw - im.width) // 2, lh + (ch - im.height) // 2))
+    out_path = slice_dir / "SEND_ME.png"
+    sheet.save(out_path, format="PNG")
+    print(f"saved {out_path} ({sheet.width}x{sheet.height})")
+    return out_path
+
+
+def _stdlib_make_rows(width: int, height: int, rgb: tuple[int, int, int]) -> list[bytearray]:
+    row = bytes(rgb) * width
+    return [bytearray(row) for _ in range(height)]
+
+
+def _stdlib_fill_rect(
+    rows: list[bytearray],
+    dst_w: int,
+    dst_h: int,
+    x0: int,
+    y0: int,
+    x1: int,
+    y1: int,
+    rgb: tuple[int, int, int],
+) -> None:
+    rx0 = max(0, x0)
+    rx1 = min(dst_w, x1)
+    ry0 = max(0, y0)
+    ry1 = min(dst_h, y1)
+    if rx0 >= rx1 or ry0 >= ry1:
+        return
+    seg = bytes(rgb) * (rx1 - rx0)
+    b0 = rx0 * 3
+    b1 = rx1 * 3
+    for y in range(ry0, ry1):
+        rows[y][b0:b1] = seg
+
+
+def _stdlib_blit_rgb(
+    dst_rows: list[bytearray],
+    dst_w: int,
+    dst_h: int,
+    src_rows: list[bytes],
+    src_w: int,
+    src_h: int,
+    ox: int,
+    oy: int,
+) -> None:
+    for sy in range(src_h):
+        dy = oy + sy
+        if dy < 0 or dy >= dst_h:
+            continue
+        sx0 = max(0, -ox)
+        sx1 = min(src_w, dst_w - ox)
+        if sx0 >= sx1:
+            continue
+        dx0 = (ox + sx0) * 3
+        dx1 = (ox + sx1) * 3
+        dst_rows[dy][dx0:dx1] = src_rows[sy][sx0 * 3 : sx1 * 3]
+
+
+def _stdlib_composite_key(
+    raw_rows: list[bytes],
+    width: int,
+    height: int,
+    left_rgb: tuple[int, int, int],
+    right_rgb: tuple[int, int, int] | None = None,
+) -> list[bytes]:
+    out: list[bytes] = []
+    half_x = width // 2
+    r_bg = left_rgb if right_rgb is None else right_rgb
+    for row in raw_rows:
+        buf = bytearray(row)
+        for x in range(width):
+            idx = x * 3
+            r = buf[idx]
+            g = buf[idx + 1]
+            b = buf[idx + 2]
+            if r > 246 and g < 10 and b > 244:
+                bg = left_rgb if x < half_x else r_bg
+                buf[idx] = bg[0]
+                buf[idx + 1] = bg[1]
+                buf[idx + 2] = bg[2]
+        out.append(bytes(buf))
+    return out
+
+
+def _stdlib_capture_safe(root: tk.Tk, top: tk.Toplevel, canv: tk.Canvas, w: int, h: int) -> list[bytes]:
+    for _ in range(3):
+        top.update_idletasks()
+        top.update()
+        time.sleep(0.06)
+        top.update()
+        rows = capture_hwnd_rgb(canv.winfo_id(), w, h)
+        # Retry if PrintWindow returned an empty all-black buffer
+        if any(any(row) for row in rows[:: max(1, h // 12)]):
+            return rows
+        root.update()
+    return rows
+
+
+def _stdlib_render_label(
+    root: tk.Tk,
+    width: int,
+    height: int,
+    text: str,
+    *,
+    bg_hex: str = "#eceef2",
+    fg_hex: str = "#111111",
+    font_px: int = 12,
+    bold: bool = False,
+) -> list[bytes]:
+    from tkinter import font as tkfont
+
+    top = tk.Toplevel(root)
+    top.overrideredirect(True)
+    top.geometry(f"{width}x{height}+20+20")
+    canv = tk.Canvas(top, width=width, height=height, bg=bg_hex, highlightthickness=0, bd=0)
+    canv.pack()
+    fnt = tkfont.Font(
+        root=root,
+        family="Segoe UI",
+        size=-font_px,
+        weight=("bold" if bold else "normal"),
+    )
+    canv.create_text(8, height * 0.5, text=text, anchor="w", font=fnt, fill=fg_hex)
+    rows = _stdlib_capture_safe(root, top, canv, width, height)
+    top.destroy()
+    return rows
+
+
+def _f4e2_rounded_rect_pts(x0: float, y0: float, x1: float, y1: float, r: float, steps: int = 4) -> list[tuple[float, float]]:
+    import math
+
+    rad = max(1.0, min(r, (x1 - x0) * 0.45, (y1 - y0) * 0.45))
+    pts: list[tuple[float, float]] = []
+    for cx, cy, a0, a1 in (
+        (x0 + rad, y0 + rad, 180.0, 270.0),
+        (x1 - rad, y0 + rad, 270.0, 360.0),
+        (x1 - rad, y1 - rad, 0.0, 90.0),
+        (x0 + rad, y1 - rad, 90.0, 180.0),
+    ):
+        for i in range(steps + 1):
+            a = math.radians(a0 + (a1 - a0) * (i / steps))
+            pts.append((cx + math.cos(a) * rad, cy + math.sin(a) * rad))
+    return pts
+
+
+def _f4e2_flat(pts: list[tuple[float, float]]) -> list[float]:
+    out: list[float] = []
+    for px, py in pts:
+        out.append(round(px, 2))
+        out.append(round(py, 2))
+    return out
+
+
+def _f4e2_oval_stone(
+    cx: float,
+    cy: float,
+    rx: float,
+    ry: float,
+    rot_deg: float,
+    rng,
+    *,
+    n_ctrl: int = 8,
+    smooth_iter: int = 2,
+    wobble: float = 0.08,
+) -> tuple[list[float], list[float], list[float]]:
+    import math
+
+    rot = math.radians(rot_deg)
+    cr, sr = math.cos(rot), math.sin(rot)
+    p1 = rng.uniform(0.0, math.tau)
+    p2 = rng.uniform(0.0, math.tau)
+    ctrl: list[tuple[float, float]] = []
+    for i in range(n_ctrl):
+        t = (i / n_ctrl) * math.tau
+        m = 1.0 + wobble * (0.65 * math.sin(2.0 * t + p1) + 0.35 * math.cos(3.0 * t + p2))
+        ctrl.append((math.cos(t) * rx * m, math.sin(t) * ry * m))
+    sm = _chaikin_closed(ctrl, iterations=smooth_iter)
+
+    def _xf(lpts: list[tuple[float, float]], sx: float = 1.0, sy: float = 1.0, ox: float = 0.0, oy: float = 0.0) -> list[float]:
+        out: list[float] = []
+        for lx, ly in lpts:
+            x = lx * sx + ox
+            y = ly * sy + oy
+            out.append(round(cx + x * cr - y * sr, 2))
+            out.append(round(cy + x * sr + y * cr, 2))
+        return out
+
+    base = _xf(sm)
+    hi = _xf(sm, 0.56, 0.50, -rx * 0.16, -ry * 0.17)
+    sh_ctrl = [(math.cos((i / 8) * math.tau) * rx * 0.66, math.sin((i / 8) * math.tau) * ry * 0.25) for i in range(8)]
+    sh = _xf(_chaikin_closed(sh_ctrl, 1), 1.0, 1.0, rx * 0.04, ry * 0.44)
+    return base, hi, sh
+
+
+def _f4e2_draw_stone(
+    canv: tk.Canvas,
+    base: list[float],
+    hi: list[float],
+    sh: list[float],
+    bc: str,
+    hc: str,
+    sc: str,
+    ow: float,
+    outline_col: str = "#111111",
+) -> None:
+    canv.create_polygon(*base, fill=bc, outline="", joinstyle="round")
+    canv.create_polygon(*sh, fill=sc, outline="", joinstyle="round")
+    canv.create_polygon(*hi, fill=hc, outline="", joinstyle="round")
+    canv.create_polygon(*base, fill="", outline=outline_col, width=ow, joinstyle="round")
+
+
+def _f4e2_inner_metrics(mode: str, scale: float) -> dict[str, int]:
+    inner_w = round(312 * scale)
+    pad = max(8, round(9 * scale))  # >= 8 px on all 4 sides at 100% DPI
+    h_hdr = round(20 * scale)
+    gap = round(6 * scale)
+    h_hist = round(84 * scale) if mode == "history" else 0
+    h_teach = round(22 * scale) if mode == "teach" else 0
+    h_inp = round(24 * scale)
+    inner_h = pad + h_hdr + gap + h_inp + pad
+    if mode == "history":
+        inner_h += h_hist + gap
+    if mode == "teach":
+        inner_h += h_teach + gap
+    return {
+        "inner_w": inner_w,
+        "inner_h": inner_h,
+        "pad": pad,
+        "h_hdr": h_hdr,
+        "gap": gap,
+        "h_hist": h_hist,
+        "h_teach": h_teach,
+        "h_inp": h_inp,
+    }
+
+
+def _f4e2_insets(style: str, scale: float) -> tuple[int, int, int, int]:
+    """Return (top, right, bottom, left) insets in pixels."""
+    if style == "S1":
+        return (round(24 * scale), round(24 * scale), round(24 * scale), round(24 * scale))
+    if style == "S2":
+        return (round(14 * scale), round(14 * scale), round(14 * scale), round(14 * scale))
+    if style == "S3":
+        return (round(22 * scale), round(22 * scale), round(22 * scale), round(22 * scale))
+    if style == "S4":
+        return (round(38 * scale), round(27 * scale), round(20 * scale), round(27 * scale))
+    if style == "S5":
+        return (round(28 * scale), round(26 * scale), round(25 * scale), round(26 * scale))
+    if style == "S6":
+        return (round(13 * scale), round(13 * scale), round(13 * scale), round(13 * scale))
+    raise ValueError(style)
+
+
+def _f4e2_draw_frame(
+    canv: tk.Canvas,
+    style: str,
+    inner_w: int,
+    inner_h: int,
+    scale: float,
+    seed: int,
+) -> tuple[int, int, int, int]:
+    """Draw one of 6 distinct frame styles S1..S6 on canv and return inner_rect (ix0, iy0, ix1, iy1)."""
+    import math
+
+    it, ir, ib, il = _f4e2_insets(style, scale)
+    total_w = inner_w + il + ir
+    total_h = inner_h + it + ib
+    ix0, iy0 = il, it
+    ix1, iy1 = il + inner_w, it + inner_h
+    outline = "#111111"
+    inner_bg = "#fffdf7"
+    ow = max(1.5, round(2.0 * scale, 1))
+    tones = [
+        ("#8b8b8b", "#a3a3a3", "#737373"),
+        ("#777777", "#909090", "#616161"),
+        ("#9c9c9c", "#b4b4b4", "#848484"),
+        ("#6d6d6d", "#858585", "#585858"),
+    ]
+    corner_tones = [
+        ("#a4a4a4", "#bcbcbc", "#888888"),
+        ("#919191", "#ababab", "#777777"),
+    ]
+
+    if style == "S1":
+        # Tight-fitted mixed-size masonry (BIG boulders + SMALL wedges). NO outer rectangular mortar!
+        # Recessed thin crevice ring strictly INSIDE stone centers so zero holes & zero corners poke out.
+        ring_pad = round(14 * scale)
+        canv.create_rectangle(
+            ix0 - ring_pad, iy0 - ring_pad, ix1 + ring_pad, iy1 + ring_pad,
+            fill="#474747", outline="#474747", width=0,
+        )
+
+        def pack_h(y_center: float, edge_tag: str, is_top: bool):
+            rng = _edge_rng_v2(seed, f"S1_{edge_tag}")
+            x = ix0 + round(2 * scale)
+            big_next = is_top
+            while x < ix1 - round(4 * scale):
+                if big_next:
+                    sw = rng.uniform(44, 62) * scale
+                    sh = rng.uniform(19, 22) * scale
+                else:
+                    sw = rng.uniform(17, 25) * scale
+                    sh = rng.uniform(15, 19) * scale
+                big_next = not big_next
+                if x + sw > ix1 + round(4 * scale):
+                    sw = max(14 * scale, (ix1 + round(4 * scale)) - x)
+                rx = sw * 0.54
+                ry = sh * 0.50
+                cx = max(rx + 2 * scale, min(total_w - rx - 2 * scale, x + sw * 0.5))
+                cy = max(ry + 2 * scale, min(total_h - ry - 2 * scale, y_center + rng.uniform(-1.5, 1.5) * scale))
+                bc, hc, sc = rng.choice(tones)
+                b, h_p, s_p = _f4e2_oval_stone(cx, cy, rx, ry, rng.uniform(-5, 5), rng, n_ctrl=8, smooth_iter=2, wobble=0.10)
+                _f4e2_draw_stone(canv, b, h_p, s_p, bc, hc, sc, ow)
+                x += sw * 0.88
+
+        def pack_v(x_center: float, edge_tag: str, big_first: bool):
+            rng = _edge_rng_v2(seed, f"S1_{edge_tag}")
+            y = iy0 + round(2 * scale)
+            big_next = big_first
+            while y < iy1 - round(4 * scale):
+                if big_next:
+                    sh = rng.uniform(36, 52) * scale
+                    sw = rng.uniform(19, 22) * scale
+                else:
+                    sh = rng.uniform(16, 22) * scale
+                    sw = rng.uniform(15, 19) * scale
+                big_next = not big_next
+                if y + sh > iy1 + round(4 * scale):
+                    sh = max(14 * scale, (iy1 + round(4 * scale)) - y)
+                rx = sw * 0.50
+                ry = sh * 0.55
+                cy = max(ry + 2 * scale, min(total_h - ry - 2 * scale, y + sh * 0.5))
+                cx = max(rx + 2 * scale, min(total_w - rx - 2 * scale, x_center + rng.uniform(-1.5, 1.5) * scale))
+                bc, hc, sc = rng.choice(tones)
+                b, h_p, s_p = _f4e2_oval_stone(cx, cy, rx, ry, rng.uniform(-5, 5), rng, n_ctrl=8, smooth_iter=2, wobble=0.10)
+                _f4e2_draw_stone(canv, b, h_p, s_p, bc, hc, sc, ow)
+                y += sh * 0.86
+
+        pack_h(iy0 - round(11 * scale), "top", True)
+        pack_h(iy1 + round(11 * scale), "bottom", False)
+        pack_v(ix0 - round(11 * scale), "left", True)
+        pack_v(ix1 + round(11 * scale), "right", False)
+        for cname, ccx, ccy in (
+            ("tl", ix0 - 11 * scale, iy0 - 11 * scale),
+            ("tr", ix1 + 11 * scale, iy0 - 11 * scale),
+            ("bl", ix0 - 11 * scale, iy1 + 11 * scale),
+            ("br", ix1 + 11 * scale, iy1 + 11 * scale),
+        ):
+            rc = _edge_rng_v2(seed, f"S1_c_{cname}")
+            bc, hc, sc = rc.choice(corner_tones)
+            b, h_p, s_p = _f4e2_oval_stone(ccx, ccy, 12.2 * scale, 11.5 * scale, rc.uniform(-12, 12), rc, n_ctrl=8, wobble=0.09)
+            _f4e2_draw_stone(canv, b, h_p, s_p, bc, hc, sc, ow)
+        canv.create_rectangle(ix0, iy0, ix1, iy1, fill=inner_bg, outline=outline, width=max(1.5, round(1.8 * scale, 1)))
+
+    elif style == "S2":
+        # Minimal rounded single-line border + small asymmetric pebble clusters ONLY at the 4 corners!
+        rr = _f4e2_rounded_rect_pts(ix0 - 2 * scale, iy0 - 2 * scale, ix1 + 2 * scale, iy1 + 2 * scale, 12 * scale, steps=5)
+        canv.create_polygon(*_f4e2_flat(rr), fill=inner_bg, outline=outline, width=max(2, round(3.0 * scale)), joinstyle="round")
+        cluster_specs = (
+            ("tl", ix0 + 2 * scale, iy0 + 2 * scale, -1, -1),
+            ("tr", ix1 - 2 * scale, iy0 + 2 * scale, 1, -1),
+            ("bl", ix0 + 2 * scale, iy1 - 2 * scale, -1, 1),
+            ("br", ix1 - 2 * scale, iy1 - 2 * scale, 1, 1),
+        )
+        for cname, cx, cy, sx, sy in cluster_specs:
+            rc = _edge_rng_v2(seed, f"S2_{cname}")
+            n_peb = rc.randint(2, 4)
+            # Big anchor pebble + smaller companion pebbles hugging the corner
+            offsets = [
+                (sx * 3 * scale, sy * 3 * scale, rc.uniform(8.2, 10.2) * scale, rc.uniform(7.0, 9.0) * scale),
+                (sx * 16 * scale, sy * 1 * scale, rc.uniform(4.8, 6.2) * scale, rc.uniform(4.2, 5.4) * scale),
+                (sx * 0 * scale, sy * 14 * scale, rc.uniform(4.5, 5.8) * scale, rc.uniform(4.0, 5.2) * scale),
+                (sx * 11 * scale, sy * 10 * scale, rc.uniform(3.2, 4.2) * scale, rc.uniform(3.0, 3.8) * scale),
+            ]
+            for ox, oy, rx, ry in offsets[:n_peb]:
+                bc, hc, sc = rc.choice(tones)
+                px = max(rx + 1.5, min(total_w - rx - 1.5, cx + ox))
+                py = max(ry + 1.5, min(total_h - ry - 1.5, cy + oy))
+                b, h_p, s_p = _f4e2_oval_stone(px, py, rx, ry, rc.uniform(-22, 22), rc, n_ctrl=8, wobble=0.07)
+                _f4e2_draw_stone(canv, b, h_p, s_p, bc, hc, sc, ow)
+
+    elif style == "S3":
+        # Single continuous chiseled stone monolith slab (NO joints!) + wavy edge + cracks + bevel
+        slab_pts: list[tuple[float, float]] = []
+        rt = _edge_rng_v2(seed, "S3_top")
+        rb = _edge_rng_v2(seed, "S3_bot")
+        rl = _edge_rng_v2(seed, "S3_left")
+        rr = _edge_rng_v2(seed, "S3_right")
+        # Top wavy contour (invariant on height)
+        nt = 10
+        for i in range(nt + 1):
+            t = i / nt
+            x = (4 * scale) + (total_w - 8 * scale) * t
+            dip = rt.uniform(-2.6, 3.4) * scale
+            if i in (0, nt):
+                dip += 4 * scale
+            slab_pts.append((x, (4 * scale) + dip))
+        # Right wavy contour
+        ny_s = max(4, round(total_h / (28 * scale)))
+        for i in range(1, ny_s):
+            t = i / ny_s
+            y = (8 * scale) + (total_h - 16 * scale) * t
+            slab_pts.append((total_w - (4 * scale) - rr.uniform(0.0, 4.2) * scale, y))
+        # Bottom wavy contour (invariant on height)
+        for i in range(nt, -1, -1):
+            t = i / nt
+            x = (4 * scale) + (total_w - 8 * scale) * t
+            dip = rb.uniform(-2.6, 3.4) * scale
+            if i in (0, nt):
+                dip += 4 * scale
+            slab_pts.append((x, total_h - (4 * scale) - dip))
+        # Left wavy contour
+        for i in range(ny_s - 1, 0, -1):
+            t = i / ny_s
+            y = (8 * scale) + (total_h - 16 * scale) * t
+            slab_pts.append(((4 * scale) + rl.uniform(0.0, 4.2) * scale, y))
+
+        slab_sm = _chaikin_closed(slab_pts, 1)
+        canv.create_polygon(*_f4e2_flat(slab_sm), fill="#888888", outline=outline, width=max(2, round(2.5 * scale)), joinstyle="round")
+        # Chiseled bevel lighting: lighter top-left slab rim, darker bottom-right rim
+        canv.create_line(ix0 - 12 * scale, iy0 - 12 * scale, ix1 + 10 * scale, iy0 - 12 * scale, fill="#a9a9a9", width=round(4 * scale), capstyle="round")
+        canv.create_line(ix0 - 12 * scale, iy0 - 12 * scale, ix0 - 12 * scale, iy1 + 10 * scale, fill="#a2a2a2", width=round(4 * scale), capstyle="round")
+        canv.create_line(ix0 - 10 * scale, iy1 + 11 * scale, ix1 + 12 * scale, iy1 + 11 * scale, fill="#686868", width=round(4 * scale), capstyle="round")
+        canv.create_line(ix1 + 11 * scale, iy0 - 10 * scale, ix1 + 11 * scale, iy1 + 12 * scale, fill="#686868", width=round(4 * scale), capstyle="round")
+        # Hairline branching cracks (top/bottom fixed by edge RNG!)
+        cracks = [
+            [(ix0 + 58 * scale, 5 * scale), (ix0 + 64 * scale, 11 * scale), (ix0 + 60 * scale, 17 * scale), (ix0 + 68 * scale, iy0 - 1)],
+            [(ix1 - 82 * scale, 5 * scale), (ix1 - 76 * scale, 13 * scale), (ix1 - 84 * scale, iy0 - 2)],
+            [(ix0 + 96 * scale, total_h - 5 * scale), (ix0 + 90 * scale, total_h - 12 * scale), (ix0 + 98 * scale, iy1 + 2)],
+            [(5 * scale, iy0 + 26 * scale), (12 * scale, iy0 + 30 * scale), (ix0 - 2, iy0 + 24 * scale)],
+            [(total_w - 5 * scale, iy1 - 24 * scale), (total_w - 13 * scale, iy1 - 28 * scale), (ix1 + 2, iy1 - 22 * scale)],
+        ]
+        for pts in cracks:
+            flat_c = [round(c, 1) for p in pts for c in p]
+            canv.create_line(*flat_c, fill="#2e2e2e", width=max(1.2, round(1.5 * scale, 1)), capstyle="round", joinstyle="round")
+        # Subtle carved speckles
+        rs = _edge_rng_v2(seed, "S3_sp")
+        for _ in range(18):
+            side = rs.choice(("t", "b"))
+            sx = rs.uniform(12 * scale, total_w - 12 * scale)
+            sy = rs.uniform(8 * scale, iy0 - 4 * scale) if side == "t" else rs.uniform(iy1 + 4 * scale, total_h - 8 * scale)
+            sr = rs.uniform(1.0, 2.2) * scale
+            canv.create_oval(sx - sr, sy - sr, sx + sr, sy + sr, fill=rs.choice(("#606060", "#b2b2b2")), outline="")
+        canv.create_rectangle(ix0, iy0, ix1, iy1, fill=inner_bg, outline=outline, width=max(1.5, round(2.0 * scale, 1)))
+
+    elif style == "S4":
+        # Stone archway portal: heavy side pillars, flared plinth bases, curved 7-block arch + keystone!
+        arch_rise = round(17 * scale)
+        arch_base_y = iy0
+        # Flared plinth bases at bottom-left and bottom-right (clamped strictly inside canvas)
+        for px0, px1 in ((3 * scale, ix0 + 3 * scale), (ix1 - 3 * scale, total_w - 3 * scale)):
+            pts = _chaikin_closed([(px0, iy1 - 2 * scale), (px1, iy1 - 2 * scale), (min(total_w - 2, px1 + 1), total_h - 3 * scale), (max(2, px0 - 1), total_h - 3 * scale)], 1)
+            canv.create_polygon(*_f4e2_flat(pts), fill="#7b7b7b", outline=outline, width=ow, joinstyle="round")
+        # Solid bottom threshold sill (3 broad flat slabs)
+        rb = _edge_rng_v2(seed, "S4_sill")
+        n_sill = 4
+        span_l = ix0 - 2 * scale
+        span_r = ix1 + 2 * scale
+        for i in range(n_sill):
+            sx0 = span_l + (span_r - span_l) * (i / n_sill)
+            sx1 = span_l + (span_r - span_l) * ((i + 1) / n_sill)
+            bc, hc, sc = rb.choice(tones)
+            b, h_p, s_p = _f4e2_oval_stone((sx0 + sx1) * 0.5, iy1 + 9 * scale, (sx1 - sx0) * 0.53, 8.8 * scale, 0.0, rb, n_ctrl=8, smooth_iter=1, wobble=0.04)
+            _f4e2_draw_stone(canv, b, h_p, s_p, bc, hc, sc, ow)
+
+        # Left & right sturdy pillar drums
+        for side_tag, px_center in (("left", ix0 - 13 * scale), ("right", ix1 + 13 * scale)):
+            rp = _edge_rng_v2(seed, f"S4_{side_tag}")
+            y = iy0 + 2 * scale
+            while y < iy1 - 4 * scale:
+                bh = min(rp.uniform(22, 28) * scale, max(12 * scale, iy1 - y))
+                cy = y + bh * 0.5
+                bc, hc, sc = rp.choice(tones)
+                b, h_p, s_p = _f4e2_oval_stone(px_center, cy, 12.6 * scale, bh * 0.54, rp.uniform(-2, 2), rp, n_ctrl=8, smooth_iter=1, wobble=0.04)
+                _f4e2_draw_stone(canv, b, h_p, s_p, bc, hc, sc, ow)
+                y += bh
+        # Pillar cap imposts at top of columns (kept strictly inside [2, total_w-2])
+        for px_c in (ix0 - 13 * scale, ix1 + 13 * scale):
+            pts = _f4e2_rounded_rect_pts(
+                max(2 * scale, px_c - 12.5 * scale),
+                iy0 - 11 * scale,
+                min(total_w - 2 * scale, px_c + 12.5 * scale),
+                iy0 + 3 * scale,
+                4 * scale,
+                3,
+            )
+            canv.create_polygon(*_f4e2_flat(pts), fill="#a6a6a6", outline=outline, width=ow, joinstyle="round")
+
+        # Curved overhead arch mortar backing (strictly arch-shaped, zero stray rect corners!)
+        n_v = 7
+        span_ax0 = ix0 - 16 * scale
+        span_ax1 = ix1 + 16 * scale
+        arch_thick = round(19 * scale)
+        outer_arc = []
+        inner_arc = []
+        for i in range(n_v + 1):
+            t = i / n_v
+            ax = span_ax0 + (span_ax1 - span_ax0) * t
+            rise = math.sin(math.pi * t) * arch_rise
+            outer_arc.append((ax, arch_base_y - rise - arch_thick + 2 * scale))
+            inner_arc.append((ax, arch_base_y - rise * 0.30 + 2 * scale))
+        canv.create_polygon(*_f4e2_flat(outer_arc + list(reversed(inner_arc))), fill="#4a4a4a", outline=outline, width=ow, joinstyle="round")
+
+        # 7 wedge-shaped voussoirs + raised central keystone
+        ra = _edge_rng_v2(seed, "S4_arch")
+        for i in range(n_v):
+            t0 = i / n_v
+            t1 = (i + 1) / n_v
+            is_key = (i == n_v // 2)
+            extra = 4 * scale if is_key else 0.0
+            x0a = span_ax0 + (span_ax1 - span_ax0) * t0
+            x1a = span_ax0 + (span_ax1 - span_ax0) * t1
+            r0 = math.sin(math.pi * t0) * arch_rise
+            r1 = math.sin(math.pi * t1) * arch_rise
+            yt0 = max(2.0, arch_base_y - r0 - arch_thick - extra + 1)
+            yt1 = max(2.0, arch_base_y - r1 - arch_thick - extra + 1)
+            yb0 = arch_base_y - r0 * 0.25 + 2
+            yb1 = arch_base_y - r1 * 0.25 + 2
+            v_pts = _chaikin_closed([(x0a, yt0), (x1a, yt1), (x1a - 1, yb1), (x0a + 1, yb0)], 1)
+            col = "#b6b6b6" if is_key else ra.choice(tones)[0]
+            canv.create_polygon(*_f4e2_flat(v_pts), fill=col, outline=outline, width=ow, joinstyle="round")
+            if is_key:
+                # Subtle top highlight band on keystone
+                canv.create_line(x0a + 6 * scale, yt0 + 5 * scale, x1a - 6 * scale, yt1 + 5 * scale, fill="#d2d2d2", width=round(3 * scale), capstyle="round")
+
+        canv.create_rectangle(ix0, iy0, ix1, iy1, fill=inner_bg, outline=outline, width=max(1.5, round(1.8 * scale, 1)))
+
+    elif style == "S5":
+        # Few LARGE plump mossy boulders + scalloped olive moss patches + crisp grass tufts!
+        ring_pad = round(14 * scale)
+        canv.create_rectangle(
+            ix0 - ring_pad, iy0 - ring_pad, ix1 + ring_pad, iy1 + ring_pad,
+            fill="#474747", outline="#474747", width=0,
+        )
+        # Only 4 large boulders across top/bottom, 2-3 along sides
+        for edge_tag, y_c in (("top", iy0 - 11 * scale), ("bottom", iy1 + 11 * scale)):
+            rng = _edge_rng_v2(seed, f"S5_{edge_tag}")
+            n_big = 4
+            seg_w = inner_w / n_big
+            for i in range(n_big):
+                cx = ix0 + seg_w * (i + 0.5) + rng.uniform(-4, 4) * scale
+                rx = seg_w * rng.uniform(0.50, 0.56)
+                ry = rng.uniform(10.5, 13.0) * scale
+                cy = y_c + rng.uniform(-1.5, 1.5) * scale
+                bc, hc, sc = rng.choice(tones)
+                b, h_p, s_p = _f4e2_oval_stone(cx, cy, rx, ry, rng.uniform(-4, 4), rng, n_ctrl=8, wobble=0.07)
+                _f4e2_draw_stone(canv, b, h_p, s_p, bc, hc, sc, ow)
+
+        for side_tag, x_c in (("left", ix0 - 11 * scale), ("right", ix1 + 11 * scale)):
+            rng = _edge_rng_v2(seed, f"S5_{side_tag}")
+            y = iy0 + 2 * scale
+            while y < iy1 - 4 * scale:
+                bh = min(rng.uniform(34, 46) * scale, max(20 * scale, iy1 - y))
+                cy = y + bh * 0.5
+                bc, hc, sc = rng.choice(tones)
+                b, h_p, s_p = _f4e2_oval_stone(x_c, cy, rng.uniform(10.5, 13.0) * scale, bh * 0.56, rng.uniform(-4, 4), rng, n_ctrl=8, wobble=0.07)
+                _f4e2_draw_stone(canv, b, h_p, s_p, bc, hc, sc, ow)
+                y += bh * 0.88
+
+        for cname, ccx, ccy in (
+            ("tl", ix0 - 10 * scale, iy0 - 10 * scale),
+            ("tr", ix1 + 10 * scale, iy0 - 10 * scale),
+            ("bl", ix0 - 10 * scale, iy1 + 10 * scale),
+            ("br", ix1 + 10 * scale, iy1 + 10 * scale),
+        ):
+            rc = _edge_rng_v2(seed, f"S5_c_{cname}")
+            bc, hc, sc = rc.choice(corner_tones)
+            b, h_p, s_p = _f4e2_oval_stone(ccx, ccy, 13.5 * scale, 12.5 * scale, rc.uniform(-10, 10), rc, n_ctrl=8, wobble=0.07)
+            _f4e2_draw_stone(canv, b, h_p, s_p, bc, hc, sc, ow)
+
+        # Scalloped olive-green moss cushions draped over top & corners
+        moss_spots = [
+            (ix0 + 52 * scale, iy0 - 17 * scale, 22 * scale, 7 * scale),
+            (ix1 - 68 * scale, iy0 - 16 * scale, 26 * scale, 7.5 * scale),
+            (ix0 - 14 * scale, iy0 + 6 * scale, 9 * scale, 15 * scale),
+            (ix1 + 14 * scale, iy1 - 2 * scale, 10 * scale, 13 * scale),
+            (ix0 + 96 * scale, iy1 + 15 * scale, 20 * scale, 6.5 * scale),
+        ]
+        for mx, my, mrx, mry in moss_spots:
+            rm = _edge_rng_v2(seed, f"S5_m_{int(mx)}")
+            mp = _chaikin_closed(
+                [
+                    (mx + math.cos((k / 8) * math.tau) * mrx * rm.uniform(0.82, 1.16), my + math.sin((k / 8) * math.tau) * mry * rm.uniform(0.75, 1.18))
+                    for k in range(8)
+                ],
+                1,
+            )
+            canv.create_polygon(*_f4e2_flat(mp), fill="#678754", outline="#283a1f", width=max(1.0, round(1.5 * scale, 1)), joinstyle="round")
+            hp = [(mx - mrx * 0.4, my - mry * 0.25), (mx + mrx * 0.25, my - mry * 0.35), (mx + mrx * 0.35, my + mry * 0.1), (mx - mrx * 0.3, my + mry * 0.1)]
+            canv.create_polygon(*_f4e2_flat(_chaikin_closed(hp, 1)), fill="#84a96c", outline="")
+
+        # Crisp small grass tufts sprouting from top moss/crevices (kept strictly inside y >= 2)
+        tufts = [
+            (ix0 + 50 * scale, iy0 - 15 * scale, -1),
+            (ix1 - 64 * scale, iy0 - 15 * scale, 1),
+            (ix0 + 2 * scale, iy0 - 14 * scale, -1),
+            (ix1 - 4 * scale, iy0 - 14 * scale, 1),
+        ]
+        for gx, gy, lean in tufts:
+            for dx, h_b, col in ((-4 * scale, 8 * scale, "#4f723d"), (0, 10.5 * scale, "#79a35a"), (4 * scale, 7.5 * scale, "#5c8246")):
+                tip_y = max(2.0 * scale, gy - h_b)
+                blade = [(gx + dx - 1.5 * scale, gy + 2 * scale), (gx + dx + lean * 2.5 * scale, tip_y), (gx + dx + 2.0 * scale, gy + 2 * scale)]
+                canv.create_polygon(*_f4e2_flat(blade), fill=col, outline=outline, width=max(1.0, round(1.1 * scale, 1)), joinstyle="miter")
+
+        canv.create_rectangle(ix0, iy0, ix1, iy1, fill=inner_bg, outline=outline, width=max(1.5, round(1.8 * scale, 1)))
+
+    elif style == "S6":
+        # Minimal hand-drawn wobbly comic border (echoing 4e.1 bubble) + 3 cute tiny pebble accents!
+        base_pts = _f4e2_rounded_rect_pts(ix0 - 3 * scale, iy0 - 3 * scale, ix1 + 3 * scale, iy1 + 3 * scale, 11 * scale, steps=3)
+        rw = _edge_rng_v2(seed, "S6_wobble")
+        # Subdivide straight spans slightly and apply deterministic gentle ink wobble (±1.2 px)
+        wob_pts: list[tuple[float, float]] = []
+        n_b = len(base_pts)
+        for i in range(n_b):
+            p0 = base_pts[i]
+            p1 = base_pts[(i + 1) % n_b]
+            dist = math.hypot(p1[0] - p0[0], p1[1] - p0[1])
+            segs = max(1, int(dist / (22 * scale)))
+            for j in range(segs):
+                t = j / segs
+                px = p0[0] + (p1[0] - p0[0]) * t
+                py = p0[1] + (p1[1] - p0[1]) * t
+                px += rw.uniform(-1.3, 1.3) * scale
+                py += rw.uniform(-1.3, 1.3) * scale
+                wob_pts.append((px, py))
+        canv.create_polygon(*_f4e2_flat(wob_pts), fill=inner_bg, outline=outline, width=max(2, round(3.0 * scale)), joinstyle="round")
+        # Tiny comic ink accent hatches near top-left inside border
+        canv.create_line(ix0 + 1 * scale, iy0 + 8 * scale, ix0 + 8 * scale, iy0 + 1 * scale, fill="#333333", width=max(1.0, round(1.3 * scale, 1)))
+        canv.create_line(ix0 + 2 * scale, iy0 + 14 * scale, ix0 + 14 * scale, iy0 + 2 * scale, fill="#333333", width=max(1.0, round(1.1 * scale, 1)))
+        # Only 3 tiny decorative Pebble-gray pebbles tucked outside the border
+        rp = _edge_rng_v2(seed, "S6_peb")
+        for px, py, rx, ry, rot in (
+            (ix0 + 6 * scale, iy1 + 4 * scale, 7.2 * scale, 5.4 * scale, -14),
+            (ix0 + 19 * scale, iy1 + 6 * scale, 4.8 * scale, 3.8 * scale, 12),
+            (ix1 - 10 * scale, iy0 - 3 * scale, 6.2 * scale, 4.6 * scale, 10),
+        ):
+            bc, hc, sc = rp.choice(corner_tones)
+            b, h_p, s_p = _f4e2_oval_stone(px, py, rx, ry, rot, rp, n_ctrl=8, wobble=0.07)
+            _f4e2_draw_stone(canv, b, h_p, s_p, bc, hc, sc, ow)
+
+    return (ix0, iy0, ix1, iy1)
+
+
+def generate_frames4e2(slice_name: str = "4e.2-frames") -> Path:
+    """Render 6 distinct WindowSkin frame styles (S1..S6) using stdlib + Tkinter Canvas ONLY (no Pillow)."""
+    from tkinter import font as tkfont
+
+    slice_dir = PROJECT_DIR / "design" / "preview" / slice_name
+    detail_dir = slice_dir / "detail"
+    slice_dir.mkdir(parents=True, exist_ok=True)
+    detail_dir.mkdir(parents=True, exist_ok=True)
+
+    light_rgb = (224, 228, 234)
+    dark_rgb = (36, 40, 48)
+    outline = "#111111"
+    btn_bg = "#e8e2d3"
+    hist_bg = "#f5f1e6"
+    seed = 42
+
+    styles = [
+        ("S1", "Tường đá khít"),
+        ("S2", "Góc đá"),
+        ("S3", "Phiến đá liền"),
+        ("S4", "Cổng đá cuội"),
+        ("S5", "Đá rêu"),
+        ("S6", "Truyện tranh tối giản"),
+    ]
+
+    root = tk.Tk()
+    root.withdraw()
+
+    def render_one(style_code: str, mode: str, scale: float, *, split_bg: bool):
+        m = _f4e2_inner_metrics(mode, scale)
+        it, ir, ib, il = _f4e2_insets(style_code, scale)
+        w = m["inner_w"] + il + ir
+        h = m["inner_h"] + it + ib
+
+        top = tk.Toplevel(root)
+        top.overrideredirect(True)
+        top.configure(bg=cfg.TRANSPARENT_KEY)
+        top.geometry(f"{w}x{h}+30+30")
+        canv = tk.Canvas(top, width=w, height=h, bg=cfg.TRANSPARENT_KEY, highlightthickness=0, bd=0)
+        canv.pack()
+
+        ix0, iy0, ix1, iy1 = _f4e2_draw_frame(canv, style_code, m["inner_w"], m["inner_h"], scale, seed)
+
+        # Identical inner widgets across all 6 styles for fair comparison (explicit >=8px pad every edge)
+        f_sm = tkfont.Font(root=root, family="Segoe UI", size=-max(9, round(10 * scale)))
+        f_b = tkfont.Font(root=root, family="Segoe UI", size=-max(10, round(12 * scale)), weight="bold")
+        pad = m["pad"]
+        gap = m["gap"]
+        y = iy0 + pad
+
+        canv.create_rectangle(ix0 + pad, y, ix0 + pad + round(66 * scale), y + m["h_hdr"], fill=btn_bg, outline=outline, width=max(1, round(scale)))
+        canv.create_text(ix0 + pad + round(33 * scale), y + m["h_hdr"] * 0.5, text=("Lịch sử ▴" if mode == "history" else "Lịch sử ▾"), font=f_sm, fill="#111111")
+        x_btn = round(20 * scale)
+        canv.create_rectangle(ix1 - pad - x_btn, y, ix1 - pad, y + m["h_hdr"], fill="#efe7d2", outline=outline, width=max(1, round(scale)))
+        canv.create_text(ix1 - pad - x_btn * 0.5, y + m["h_hdr"] * 0.5 - 0.5, text="×", font=f_b, fill="#111111")
+        y += m["h_hdr"] + gap
+
+        if mode == "history":
+            hh = m["h_hist"]
+            canv.create_rectangle(ix0 + pad, y, ix1 - pad, y + hh, fill=hist_bg, outline="#b8b0a0", width=max(1, round(scale)))
+            for li, ln in enumerate(("Bạn: Hôm nay vui không?", "Pebble: Dạ vui lắm! Con học được", "nhiều từ mới ở đây nè.")):
+                canv.create_text(ix0 + pad + round(7 * scale), y + round((8 + li * 19) * scale), text=ln, anchor="nw", font=f_sm, fill="#222222")
+            y += hh + gap
+
+        if mode == "teach":
+            th = m["h_teach"]
+            canv.create_text(ix0 + pad, y + th * 0.5, text="Sửa:", anchor="w", font=f_sm, fill="#111111")
+            e_x0 = ix0 + pad + round(30 * scale)
+            btn_w = round(34 * scale)
+            b_gap = round(4 * scale)
+            e_x1 = ix1 - pad - (2 * btn_w + 2 * b_gap)
+            canv.create_rectangle(e_x0, y, e_x1, y + th, fill="#ffffff", outline="#666666", width=1)
+            canv.create_text(e_x0 + round(5 * scale), y + th * 0.5, text="Dạ chào bạn!", anchor="w", font=f_sm, fill="#111111")
+            lx0 = e_x1 + b_gap
+            canv.create_rectangle(lx0, y, lx0 + btn_w, y + th, fill=btn_bg, outline=outline, width=1)
+            canv.create_text(lx0 + btn_w * 0.5, y + th * 0.5, text="Lưu", font=f_sm, fill="#111111")
+            hx0 = lx0 + btn_w + b_gap
+            canv.create_rectangle(hx0, y, hx0 + btn_w, y + th, fill=btn_bg, outline=outline, width=1)
+            canv.create_text(hx0 + btn_w * 0.5, y + th * 0.5, text="Hủy", font=f_sm, fill="#111111")
+            y += th + gap
+
+        ih = m["h_inp"]
+        send_w = round(44 * scale)
+        canv.create_rectangle(ix0 + pad, y, ix1 - pad - send_w - round(4 * scale), y + ih, fill="#ffffff", outline="#555555", width=1)
+        canv.create_text(ix0 + pad + round(6 * scale), y + ih * 0.5, text="Nhắn cho Pebble...", anchor="w", font=f_sm, fill="#777777")
+        sx0 = ix1 - pad - send_w
+        canv.create_rectangle(sx0, y, ix1 - pad, y + ih, fill=btn_bg, outline=outline, width=1)
+        canv.create_text(sx0 + send_w * 0.5, y + ih * 0.5, text="Gửi", font=f_sm, fill="#111111")
+
+        # Sanity check: bottom padding strictly >= 8 px at 100% DPI
+        bottom_gap = iy1 - (y + ih)
+        if bottom_gap < max(8, round(8 * scale)):
+            raise RuntimeError(f"{style_code}/{mode}/@{scale} bottom_gap={bottom_gap} < 8px")
+
+        raw = _stdlib_capture_safe(root, top, canv, w, h)
+        top.destroy()
+        comp = _stdlib_composite_key(raw, w, h, light_rgb, (dark_rgb if split_bg else None))
+        return comp, w, h
+
+    size_summary: list[str] = []
+    try:
+        # 1) Main overview SEND_ME.png: 2 cols x 3 rows, all teach mode, 100% DPI, split light/dark bg!
+        cell_w, cell_h, label_h = 440, 210, 28
+        sheet_w = cell_w * 2
+        sheet_h = (cell_h + label_h) * 3
+        sheet_rows = _stdlib_make_rows(sheet_w, sheet_h, (244, 244, 244))
+
+        for idx, (scode, sname) in enumerate(styles):
+            comp, tw, th = render_one(scode, "teach", 1.0, split_bg=True)
+            r, c = divmod(idx, 2)
+            ox = c * cell_w
+            oy = r * (cell_h + label_h)
+            lbl_rows = _stdlib_render_label(root, cell_w, label_h, f"{scode} — {sname} (teach, 100% DPI, {tw}×{th}px)", bold=True)
+            _stdlib_blit_rgb(sheet_rows, sheet_w, sheet_h, lbl_rows, cell_w, label_h, ox, oy)
+            # Split background: left half light, right half dark
+            _stdlib_fill_rect(sheet_rows, sheet_w, sheet_h, ox, oy + label_h, ox + cell_w // 2, oy + label_h + cell_h, light_rgb)
+            _stdlib_fill_rect(sheet_rows, sheet_w, sheet_h, ox + cell_w // 2, oy + label_h, ox + cell_w, oy + label_h + cell_h, dark_rgb)
+            _stdlib_blit_rgb(sheet_rows, sheet_w, sheet_h, comp, tw, th, ox + (cell_w - tw) // 2, oy + label_h + (cell_h - th) // 2)
+
+        out_main = slice_dir / "SEND_ME.png"
+        write_png(out_main, sheet_w, sheet_h, [bytes(r) for r in sheet_rows])
+        print(f"saved {out_main} ({sheet_w}x{sheet_h})")
+
+        # 2) Detail sheets S1.png..S6.png: compact, teach, history at 100% (left) & 150% (right)
+        d_cw_l, d_cw_r = 420, 600
+        d_lh = 26
+        d_rh = [208, 252, 348]
+        d_w = d_cw_l + d_cw_r
+        d_h = sum(rh + d_lh for rh in d_rh)
+
+        for scode, sname in styles:
+            d_rows = _stdlib_make_rows(d_w, d_h, light_rgb)
+            cy = 0
+            line_parts = [f"{scode} ({sname}):"]
+            for r_idx, mode in enumerate(("compact", "teach", "history")):
+                rh = d_rh[r_idx]
+                for c_idx, (scale, cw, x0) in enumerate(((1.0, d_cw_l, 0), (1.5, d_cw_r, d_cw_l))):
+                    comp, tw, th = render_one(scode, mode, scale, split_bg=True)
+                    pct = int(round(scale * 100))
+                    lbl = f"{scode} — {sname} | {mode} | {pct}% DPI ({tw}×{th}px)"
+                    lbl_rows = _stdlib_render_label(root, cw, d_lh, lbl, bg_hex="#e6e8ec", font_px=12)
+                    _stdlib_blit_rgb(d_rows, d_w, d_h, lbl_rows, cw, d_lh, x0, cy)
+                    _stdlib_fill_rect(d_rows, d_w, d_h, x0, cy + d_lh, x0 + cw // 2, cy + d_lh + rh, light_rgb)
+                    _stdlib_fill_rect(d_rows, d_w, d_h, x0 + cw // 2, cy + d_lh, x0 + cw, cy + d_lh + rh, dark_rgb)
+                    _stdlib_blit_rgb(d_rows, d_w, d_h, comp, tw, th, x0 + (cw - tw) // 2, cy + d_lh + (rh - th) // 2)
+                    if c_idx == 0:
+                        line_parts.append(f"{mode}={tw}x{th}")
+                cy += d_lh + rh
+            out_detail = detail_dir / f"{scode}.png"
+            write_png(out_detail, d_w, d_h, [bytes(r) for r in d_rows])
+            print(f"saved {out_detail} ({d_w}x{d_h})")
+            size_summary.append(" ".join(line_parts))
+    finally:
+        root.destroy()
+
+    print("--- SIZE SUMMARY (100% DPI) ---")
+    for line in size_summary:
+        print(line)
+    return out_main
+
+
+def generate_input4e2(slice_name: str = "4e.2") -> Path:
+    """Capture REAL PetBodyWindow.input_win: 6 rows (idle & hover scrollbar) x 2 themes."""
+    import tempfile
+    from unittest import mock
+
+    from core import app_paths
+    from core.engine import Engine
+    from storage import db
+    from ui.pet_body import PetBodyWindow
+
+    slice_dir = PROJECT_DIR / "design" / "preview" / slice_name
+    detail_dir = slice_dir / "detail"
+    slice_dir.mkdir(parents=True, exist_ok=True)
+    detail_dir.mkdir(parents=True, exist_ok=True)
+    for old_png in detail_dir.glob("*.png"):
+        old_png.unlink()
+
+    light_rgb = (224, 228, 234)
+    dark_rgb = (36, 40, 48)
+    cw, ch, lh = 430, 270, 28
+    modes = ("compact", "teach", "history", "history_long_idle", "history_long_hover", "history_teach")
+    themes = (("light", "Theme light (mặc định)"), ("night", "Theme night (Nền đá đêm)"))
+    labels = {
+        "compact": "compact",
+        "teach": "teach",
+        "history": "history (ngắn, không thanh cuộn)",
+        "history_long_idle": "history dài — nghỉ (thumb 4px mờ)",
+        "history_long_hover": "history dài — rê chuột (7px + ▲▼)",
+        "history_teach": "history_teach",
+    }
+    short_msgs = (
+        ("Bạn", "Hôm nay Pebble vui không?"),
+        (app_paths.APP_NAME, "Dạ vui lắm! Con học thêm được nhiều từ mới nha."),
+    )
+    long_msgs = short_msgs + (
+        ("Bạn", "Giỏi quá! Hôm nay trời đẹp không?"),
+        (app_paths.APP_NAME, "Con thấy ấm áp lắm khi có bạn trò chuyện cùng."),
+        ("Bạn", "Con có nhớ từ 'dễ thương' không?"),
+        (app_paths.APP_NAME, "Có chứ ạ, nghĩa là đáng yêu và dễ mến."),
+        ("Bạn", "Tốt lắm, tối nay mình kể chuyện tiếp nha."),
+        (app_paths.APP_NAME, "Dạ, con giữ lịch sử chỉ trong RAM thôi."),
+        ("Bạn", "Tin cuối để kiểm tra thanh cuộn nè!"),
+    )
+
+    sheet_w = cw * len(themes)
+    sheet_h = (ch + lh) * len(modes)
+    sheet_rows = _stdlib_make_rows(sheet_w, sheet_h, (244, 244, 244))
+
+    with tempfile.TemporaryDirectory() as tmp:
+        conn = db.connect(Path(tmp) / "preview.db")
+        db.init_schema(conn)
+        eng = Engine(conn, debug=False)
+        with mock.patch("sensors.screen_workarea.get_dpi_scale", return_value=1.0):
+            win = PetBodyWindow(eng, is_real_db=False, config_path=Path(tmp) / "cfg.json")
+            try:
+                for c_idx, (theme_name, theme_label) in enumerate(themes):
+                    win.set_frame_theme(theme_name, persist=False)
+                    for r_idx, mode in enumerate(modes):
+                        win._set_hist_sb_hover(False)
+                        win._chat_history.clear()
+                        chosen_msgs = long_msgs if mode.startswith("history_long") else short_msgs
+                        for spk, txt in chosen_msgs:
+                            win._chat_history.add(spk, txt)
+                        win._refresh_history_view(force_bottom=True)
+                        win.entry.delete(0, tk.END)
+                        win._sync_entry_placeholder()
+                        if mode == "compact":
+                            win._history_expanded = False
+                            win._hide_teach_box()
+                            win._show_input_popup()
+                        elif mode == "teach":
+                            win._history_expanded = False
+                            win._open_teach_box("Câu đúng:", mode="sai_wrong")
+                            win.teach_entry.delete(0, tk.END)
+                            win.teach_entry.insert(0, "Dạ chào bạn ạ!")
+                        elif mode in ("history", "history_long_idle", "history_long_hover"):
+                            win._hide_teach_box()
+                            win._open_history_view()
+                            win._refresh_history_view(force_bottom=True)
+                            if mode == "history_long_hover":
+                                win._set_hist_sb_hover(True)
+                        else:
+                            win._open_history_view()
+                            win._open_teach_box("Câu đúng:", mode="sai_wrong")
+                            win.teach_entry.delete(0, tk.END)
+                            win.teach_entry.insert(0, "Dạ chào bạn ạ!")
+
+                        win.input_win.geometry(f"{win._input_w}x{win._input_h}+80+80")
+                        try:
+                            win.input_win.wm_attributes("-transparentcolor", "")
+                        except tk.TclError:
+                            pass
+                        win.root.update_idletasks()
+                        win.root.update()
+                        time.sleep(0.08)
+                        win.root.update()
+                        if mode == "history_long_hover":
+                            win._set_hist_sb_hover(True)
+                            win.root.update()
+                        tw, th = win._input_w, win._input_h
+                        raw_rows = capture_hwnd_rgb(win.input_win.winfo_id(), tw, th)
+                        try:
+                            win.input_win.wm_attributes("-transparentcolor", cfg.TRANSPARENT_KEY)
+                        except tk.TclError:
+                            pass
+
+                        comp_split = _stdlib_composite_key(raw_rows, tw, th, light_rgb, dark_rgb)
+                        comp_light = _stdlib_composite_key(raw_rows, tw, th, light_rgb)
+                        comp_dark = _stdlib_composite_key(raw_rows, tw, th, dark_rgb)
+                        write_png(detail_dir / f"{theme_name}_{mode}_100_light.png", tw, th, comp_light)
+                        write_png(detail_dir / f"{theme_name}_{mode}_100_dark.png", tw, th, comp_dark)
+
+                        ry = r_idx * (ch + lh)
+                        ox = c_idx * cw
+                        lbl_txt = f"{labels[mode]} | {theme_label} | {tw}×{th}px"
+                        lbl_rows = _stdlib_render_label(win.root, cw, lh, lbl_txt, bold=True)
+                        _stdlib_blit_rgb(sheet_rows, sheet_w, sheet_h, lbl_rows, cw, lh, ox, ry)
+                        _stdlib_fill_rect(sheet_rows, sheet_w, sheet_h, ox, ry + lh, ox + cw // 2, ry + lh + ch, light_rgb)
+                        _stdlib_fill_rect(sheet_rows, sheet_w, sheet_h, ox + cw // 2, ry + lh, ox + cw, ry + lh + ch, dark_rgb)
+                        _stdlib_blit_rgb(
+                            sheet_rows,
+                            sheet_w,
+                            sheet_h,
+                            comp_split,
+                            tw,
+                            th,
+                            ox + (cw - tw) // 2,
+                            ry + lh + (ch - th) // 2,
+                        )
+            finally:
+                win.close()
+        conn.close()
+
+    out_path = slice_dir / "SEND_ME.png"
+    write_png(out_path, sheet_w, sheet_h, [bytes(r) for r in sheet_rows])
     print(f"saved {out_path} ({sheet_w}x{sheet_h})")
     return out_path
 
