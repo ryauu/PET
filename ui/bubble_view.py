@@ -518,6 +518,21 @@ class BubbleStateController:
         self.hide()
         return True
 
+    def consume_actions(self, text: str, now: float | None = None) -> int | None:
+        """Strip action state after one click and revert bubble to normal 4-12s duration."""
+        if self.state == "hidden" or not self.has_actions:
+            return None
+        hold_ms, fade_ms = compute_hold_and_fade_ms(text, has_actions=False)
+        self.has_actions = False
+        self.hold_ms = hold_ms
+        self.fade_ms = fade_ms
+        self.alpha = 1.0
+        self.phase_start_sec = self._now(now)
+        if self.state == "hover_hold":
+            return None
+        self.state = "shown"
+        return hold_ms
+
     def on_close_click(self) -> bool:
         """Q5: clicking × always closes both normal and action bubbles."""
         if self.state == "hidden":

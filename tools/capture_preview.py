@@ -1324,6 +1324,174 @@ def generate_slip4c132(slice_name: str, out_root: Path | None = None) -> Path:
     return out_path
 
 
+def generate_bubble4e11(slice_name: str = "4e.1.1") -> Path:
+    """Render BEFORE vs AFTER one-shot action pills for all 4 kinds + open teach_frame panel."""
+    from tkinter import font as tkfont
+
+    from PIL import Image, ImageDraw, ImageFont
+
+    from ui import bubble_view
+
+    slice_dir = PROJECT_DIR / "design" / "preview" / slice_name
+    detail_dir = slice_dir / "detail"
+    slice_dir.mkdir(parents=True, exist_ok=True)
+    detail_dir.mkdir(parents=True, exist_ok=True)
+
+    bg_rgb = (224, 228, 234)
+    cell_w, cell_h, label_h = 430, 175, 28
+    try:
+        pil_label_font = ImageFont.truetype("segoeui.ttf", 13)
+    except Exception:
+        pil_label_font = ImageFont.load_default()
+    try:
+        pil_small_font = ImageFont.truetype("segoeui.ttf", 12)
+    except Exception:
+        pil_small_font = ImageFont.load_default()
+
+    root = tk.Tk()
+    root.withdraw()
+    b_font = tkfont.Font(root=root, family=cfg.BUBBLE_FONT_FAMILY, size=-cfg.BUBBLE_FONT_BASE_PX)
+    p_font = tkfont.Font(root=root, family=cfg.BUBBLE_FONT_FAMILY, size=-cfg.BUBBLE_PILL_FONT_BASE_PX)
+
+    def render_bubble(text: str, pill_labels: list[str] | None):
+        top = tk.Toplevel(root)
+        top.overrideredirect(True)
+        top.configure(bg=cfg.TRANSPARENT_KEY)
+        top.geometry("+60+60")
+        canv = tk.Canvas(top, bg=cfg.TRANSPARENT_KEY, highlightthickness=0, bd=0)
+        canv.pack()
+        act_frame = tk.Frame(canv, bg=cfg.COLOR_BUBBLE_BG, bd=0, highlightthickness=0)
+        act_size = (0, 0)
+        if pill_labels:
+            for idx, plbl in enumerate(pill_labels):
+                tk.Button(
+                    act_frame,
+                    text=plbl,
+                    bg=cfg.BUBBLE_PILL_BG,
+                    fg=cfg.BUBBLE_PILL_FG,
+                    font=p_font,
+                    relief=tk.SOLID,
+                    bd=1,
+                    padx=7,
+                    pady=2,
+                    highlightthickness=0,
+                ).pack(side=tk.LEFT, padx=(0 if idx == 0 else cfg.BUBBLE_PILL_GAP, 0))
+            act_frame.update_idletasks()
+            act_size = (int(act_frame.winfo_reqwidth()), int(act_frame.winfo_reqheight()))
+        disp, _ = bubble_view.truncate_bubble_text(
+            text,
+            max_lines=cfg.BUBBLE_MAX_LINES,
+            max_chars=cfg.BUBBLE_MAX_CHARS,
+            max_width_px=cfg.BUBBLE_MAX_WIDTH,
+            measure_fn=b_font.measure,
+        )
+        info = bubble_view.render_comic_bubble_canvas(
+            canv,
+            disp,
+            font=b_font,
+            dpi_scale=1.0,
+            tail_side="bottom",
+            tail_anchor_ratio=0.5,
+            show_close_x=False,
+            actions_widget=(act_frame if pill_labels else None),
+            actions_size=act_size,
+        )
+        bw, bh = int(info["total_w"]), int(info["total_h"])
+        top.geometry(f"{bw}x{bh}+60+60")
+        top.update_idletasks()
+        top.update()
+        time.sleep(0.06)
+        top.update()
+        raw_im = _rgb_rows_to_pil(capture_hwnd_rgb(top.winfo_id(), bw, bh), bw, bh)
+        comp = _composite_colorkey_alpha(raw_im, bg_rgb, 1.0)
+        top.destroy()
+        return comp, bh
+
+    cases = [
+        ("chat_reply", "Dạ, con chào bạn ạ!", ["Đúng", "Sai rồi"]),
+        ("chat_unknown", "Con chưa biết trả lời câu này, dạy con bằng /sai <câu>", ["Dạy con"]),
+        ("ask_word", "Từ \"dễ thương\" là gì ạ?", ["Dạy nghĩa", "Là lời khen", "Là lời chửi"]),
+        ("rule_reaction", "Mình giữ luật đi ngủ sớm nhé?", ["Giữ luật", "Chiều"]),
+    ]
+
+    rows_data: list[tuple[str, Image.Image]] = []
+    try:
+        for idx, (kind, text, pills) in enumerate(cases, 1):
+            im_before, h_before = render_bubble(text, pills)
+            im_after, h_after = render_bubble(text, None)
+            dur_ms = bubble_view.compute_bubble_duration_ms(text, has_actions=False)
+
+            c_bef = Image.new("RGB", (cell_w, cell_h), bg_rgb)
+            c_bef.paste(im_before, ((cell_w - im_before.width) // 2, (cell_h - im_before.height) // 2))
+            c_bef.save(detail_dir / f"0{idx}_before_{kind}.png")
+            rows_data.append((f"{idx}A. TRƯỚC ({kind}) — h={h_before}px, giữ 30 s", c_bef))
+
+            c_aft = Image.new("RGB", (cell_w, cell_h), bg_rgb)
+            c_aft.paste(im_after, ((cell_w - im_after.width) // 2, (cell_h - im_after.height) // 2))
+            c_aft.save(detail_dir / f"0{idx}_after_{kind}.png")
+            delta = h_before - h_after
+            rows_data.append((f"{idx}B. SAU bấm ({kind}) — h={h_after}px (-{delta}px), về {dur_ms/1000:.1f} s", c_aft))
+
+        # Row 5: Combined teach_frame open view (left: Sai rồi clicked; right: Dạy nghĩa clicked)
+        for j, (tag, b_text, teach_lbl) in enumerate(
+            [
+                ("5A. Đã bấm 'Sai rồi': bong bóng co lại, hết nút Đúng!", "Dạ, con chào bạn ạ!", "Câu đúng:"),
+                ("5B. Đã bấm 'Dạy nghĩa': ẩn hết 3 nút ngay (Q-B)", "Từ \"dễ thương\" là gì ạ?", "dễ thương là:"),
+            ]
+        ):
+            im_shrunk, _ = render_bubble(b_text, None)
+            cell = Image.new("RGB", (cell_w, cell_h), bg_rgb)
+            d = ImageDraw.Draw(cell)
+            inp_w, inp_h = 340, 88
+            ix = (cell_w - inp_w) // 2
+            iy = cell_h - inp_h - 6
+            bx = (cell_w - im_shrunk.width) // 2
+            by = max(4, iy - im_shrunk.height - cfg.BUBBLE_GAP_PX)
+            cell.paste(im_shrunk, (bx, by))
+            # Draw mock -toolwindow input_win with teach_frame open
+            d.rectangle((ix, iy, ix + inp_w, iy + inp_h), fill=(240, 240, 240), outline=(120, 120, 120))
+            d.rectangle((ix, iy, ix + inp_w, iy + 20), fill=(255, 255, 255), outline=(160, 160, 160))
+            d.text((ix + 8, iy + 2), "Pebble", fill=(30, 30, 30), font=pil_small_font)
+            # teach_frame row
+            d.text((ix + 8, iy + 28), teach_lbl, fill=(17, 17, 17), font=pil_small_font)
+            lx = ix + 8 + len(teach_lbl) * 6 + 6
+            d.rectangle((lx, iy + 26, ix + inp_w - 86, iy + 48), fill=(255, 255, 255), outline=(130, 130, 130))
+            d.rectangle((ix + inp_w - 80, iy + 26, ix + inp_w - 44, iy + 48), fill=(225, 225, 225), outline=(130, 130, 130))
+            d.text((ix + inp_w - 72, iy + 28), "Lưu", fill=(17, 17, 17), font=pil_small_font)
+            d.rectangle((ix + inp_w - 40, iy + 26, ix + inp_w - 6, iy + 48), fill=(225, 225, 225), outline=(130, 130, 130))
+            d.text((ix + inp_w - 34, iy + 28), "Hủy", fill=(17, 17, 17), font=pil_small_font)
+            # input row
+            d.rectangle((ix + 8, iy + 56, ix + inp_w - 116, iy + 80), fill=(255, 255, 255), outline=(130, 130, 130))
+            d.rectangle((ix + inp_w - 110, iy + 56, ix + inp_w - 62, iy + 80), fill=(225, 225, 225), outline=(130, 130, 130))
+            d.text((ix + inp_w - 96, iy + 59), "Gửi", fill=(17, 17, 17), font=pil_small_font)
+            d.rectangle((ix + inp_w - 56, iy + 56, ix + inp_w - 6, iy + 80), fill=(225, 225, 225), outline=(130, 130, 130))
+            d.text((ix + inp_w - 52, iy + 59), "Nhật ký", fill=(17, 17, 17), font=pil_small_font)
+            d.line((ix + 10, by + im_shrunk.height, ix + 10, iy), fill=(30, 140, 60), width=2)
+            cell.save(detail_dir / f"05_{j}_teach_open.png")
+            rows_data.append((tag, cell))
+    finally:
+        root.destroy()
+
+    cols, rows_n = 2, 5
+    sheet_w = cols * cell_w
+    sheet_h = rows_n * (cell_h + label_h)
+    sheet = Image.new("RGB", (sheet_w, sheet_h), (244, 244, 244))
+    draw = ImageDraw.Draw(sheet)
+    for idx, (lbl, cell) in enumerate(rows_data):
+        r, c = divmod(idx, cols)
+        x0 = c * cell_w
+        y0 = r * (cell_h + label_h)
+        draw.rectangle((x0, y0, x0 + cell_w - 1, y0 + label_h - 1), fill=(236, 236, 236), outline=(198, 198, 198))
+        draw.text((x0 + 8, y0 + 5), lbl, fill=(17, 17, 17), font=pil_label_font)
+        sheet.paste(cell, (x0, y0 + label_h))
+        draw.rectangle((x0, y0 + label_h, x0 + cell_w - 1, y0 + label_h + cell_h - 1), outline=(198, 198, 198))
+
+    out_path = slice_dir / "SEND_ME.png"
+    sheet.save(out_path, format="PNG")
+    print(f"saved {out_path} ({sheet_w}x{sheet_h})")
+    return out_path
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Render my_pet expression previews into design/preview/<slice>/")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -1350,6 +1518,8 @@ def main() -> None:
     ps132.add_argument("--slice", default="4c.1.3.2", help="Target slice subfolder name under design/preview/")
     pb4e1 = sub.add_parser("bubble4e1", help="Render 4x2 comic speech bubble states preview sheet (slice-4e.1)")
     pb4e1.add_argument("--slice", default="4e.1", help="Target slice subfolder name under design/preview/")
+    pb4e11 = sub.add_parser("bubble4e11", help="Render before/after one-shot action pills preview (slice-4e.1.1)")
+    pb4e11.add_argument("--slice", default="4e.1.1", help="Target slice subfolder name under design/preview/")
     args = parser.parse_args()
     if args.cmd == "sheet16":
         generate_sheet16(args.slice, snout_zoom=args.snout_zoom)
@@ -1369,6 +1539,8 @@ def main() -> None:
         generate_slip4c132(args.slice)
     elif args.cmd == "bubble4e1":
         generate_bubble4e1(args.slice)
+    elif args.cmd == "bubble4e11":
+        generate_bubble4e11(args.slice)
 
 
 def _rgb_rows_to_pil(rows: list[bytes], width: int, height: int):
@@ -1651,6 +1823,174 @@ def generate_bubble4e1(slice_name: str = "4e.1") -> Path:
         y0 = r * (cell_h + label_h)
         draw.rectangle((x0, y0, x0 + cell_w - 1, y0 + label_h - 1), fill=(236, 236, 236), outline=(198, 198, 198))
         draw.text((x0 + 10, y0 + 5), lbl, fill=(17, 17, 17), font=pil_label_font)
+        sheet.paste(cell, (x0, y0 + label_h))
+        draw.rectangle((x0, y0 + label_h, x0 + cell_w - 1, y0 + label_h + cell_h - 1), outline=(198, 198, 198))
+
+    out_path = slice_dir / "SEND_ME.png"
+    sheet.save(out_path, format="PNG")
+    print(f"saved {out_path} ({sheet_w}x{sheet_h})")
+    return out_path
+
+
+def generate_bubble4e11(slice_name: str = "4e.1.1") -> Path:
+    """Render BEFORE vs AFTER one-shot action pills for all 4 kinds + open teach_frame panel."""
+    from tkinter import font as tkfont
+
+    from PIL import Image, ImageDraw, ImageFont
+
+    from ui import bubble_view
+
+    slice_dir = PROJECT_DIR / "design" / "preview" / slice_name
+    detail_dir = slice_dir / "detail"
+    slice_dir.mkdir(parents=True, exist_ok=True)
+    detail_dir.mkdir(parents=True, exist_ok=True)
+
+    bg_rgb = (224, 228, 234)
+    cell_w, cell_h, label_h = 430, 175, 28
+    try:
+        pil_label_font = ImageFont.truetype("segoeui.ttf", 13)
+    except Exception:
+        pil_label_font = ImageFont.load_default()
+    try:
+        pil_small_font = ImageFont.truetype("segoeui.ttf", 12)
+    except Exception:
+        pil_small_font = ImageFont.load_default()
+
+    root = tk.Tk()
+    root.withdraw()
+    b_font = tkfont.Font(root=root, family=cfg.BUBBLE_FONT_FAMILY, size=-cfg.BUBBLE_FONT_BASE_PX)
+    p_font = tkfont.Font(root=root, family=cfg.BUBBLE_FONT_FAMILY, size=-cfg.BUBBLE_PILL_FONT_BASE_PX)
+
+    def render_bubble(text: str, pill_labels: list[str] | None):
+        top = tk.Toplevel(root)
+        top.overrideredirect(True)
+        top.configure(bg=cfg.TRANSPARENT_KEY)
+        top.geometry("+60+60")
+        canv = tk.Canvas(top, bg=cfg.TRANSPARENT_KEY, highlightthickness=0, bd=0)
+        canv.pack()
+        act_frame = tk.Frame(canv, bg=cfg.COLOR_BUBBLE_BG, bd=0, highlightthickness=0)
+        act_size = (0, 0)
+        if pill_labels:
+            for idx, plbl in enumerate(pill_labels):
+                tk.Button(
+                    act_frame,
+                    text=plbl,
+                    bg=cfg.BUBBLE_PILL_BG,
+                    fg=cfg.BUBBLE_PILL_FG,
+                    font=p_font,
+                    relief=tk.SOLID,
+                    bd=1,
+                    padx=7,
+                    pady=2,
+                    highlightthickness=0,
+                ).pack(side=tk.LEFT, padx=(0 if idx == 0 else cfg.BUBBLE_PILL_GAP, 0))
+            act_frame.update_idletasks()
+            act_size = (int(act_frame.winfo_reqwidth()), int(act_frame.winfo_reqheight()))
+        disp, _ = bubble_view.truncate_bubble_text(
+            text,
+            max_lines=cfg.BUBBLE_MAX_LINES,
+            max_chars=cfg.BUBBLE_MAX_CHARS,
+            max_width_px=cfg.BUBBLE_MAX_WIDTH,
+            measure_fn=b_font.measure,
+        )
+        info = bubble_view.render_comic_bubble_canvas(
+            canv,
+            disp,
+            font=b_font,
+            dpi_scale=1.0,
+            tail_side="bottom",
+            tail_anchor_ratio=0.5,
+            show_close_x=False,
+            actions_widget=(act_frame if pill_labels else None),
+            actions_size=act_size,
+        )
+        bw, bh = int(info["total_w"]), int(info["total_h"])
+        top.geometry(f"{bw}x{bh}+60+60")
+        top.update_idletasks()
+        top.update()
+        time.sleep(0.06)
+        top.update()
+        raw_im = _rgb_rows_to_pil(capture_hwnd_rgb(top.winfo_id(), bw, bh), bw, bh)
+        comp = _composite_colorkey_alpha(raw_im, bg_rgb, 1.0)
+        top.destroy()
+        return comp, bh
+
+    cases = [
+        ("chat_reply", "Dạ, con chào bạn ạ!", ["Đúng", "Sai rồi"]),
+        ("chat_unknown", "Con chưa biết trả lời câu này, dạy con bằng /sai <câu>", ["Dạy con"]),
+        ("ask_word", "Từ \"dễ thương\" là gì ạ?", ["Dạy nghĩa", "Là lời khen", "Là lời chửi"]),
+        ("rule_reaction", "Mình giữ luật đi ngủ sớm nhé?", ["Giữ luật", "Chiều"]),
+    ]
+
+    rows_data: list[tuple[str, Image.Image]] = []
+    try:
+        for idx, (kind, text, pills) in enumerate(cases, 1):
+            im_before, h_before = render_bubble(text, pills)
+            im_after, h_after = render_bubble(text, None)
+            dur_ms = bubble_view.compute_bubble_duration_ms(text, has_actions=False)
+
+            c_bef = Image.new("RGB", (cell_w, cell_h), bg_rgb)
+            c_bef.paste(im_before, ((cell_w - im_before.width) // 2, (cell_h - im_before.height) // 2))
+            c_bef.save(detail_dir / f"0{idx}_before_{kind}.png")
+            rows_data.append((f"{idx}A. TRƯỚC ({kind}) — h={h_before}px, giữ 30 s", c_bef))
+
+            c_aft = Image.new("RGB", (cell_w, cell_h), bg_rgb)
+            c_aft.paste(im_after, ((cell_w - im_after.width) // 2, (cell_h - im_after.height) // 2))
+            c_aft.save(detail_dir / f"0{idx}_after_{kind}.png")
+            delta = h_before - h_after
+            rows_data.append((f"{idx}B. SAU bấm ({kind}) — h={h_after}px (-{delta}px), về {dur_ms/1000:.1f} s", c_aft))
+
+        # Row 5: Combined teach_frame open view (left: Sai rồi clicked; right: Dạy nghĩa clicked)
+        for j, (tag, b_text, teach_lbl) in enumerate(
+            [
+                ("5A. Đã bấm 'Sai rồi': bong bóng co lại, hết nút Đúng!", "Dạ, con chào bạn ạ!", "Câu đúng:"),
+                ("5B. Đã bấm 'Dạy nghĩa': ẩn hết 3 nút ngay (Q-B)", "Từ \"dễ thương\" là gì ạ?", "dễ thương là:"),
+            ]
+        ):
+            im_shrunk, _ = render_bubble(b_text, None)
+            cell = Image.new("RGB", (cell_w, cell_h), bg_rgb)
+            d = ImageDraw.Draw(cell)
+            inp_w, inp_h = 340, 88
+            ix = (cell_w - inp_w) // 2
+            iy = cell_h - inp_h - 6
+            bx = (cell_w - im_shrunk.width) // 2
+            by = max(4, iy - im_shrunk.height - cfg.BUBBLE_GAP_PX)
+            cell.paste(im_shrunk, (bx, by))
+            # Draw mock -toolwindow input_win with teach_frame open
+            d.rectangle((ix, iy, ix + inp_w, iy + inp_h), fill=(240, 240, 240), outline=(120, 120, 120))
+            d.rectangle((ix, iy, ix + inp_w, iy + 20), fill=(255, 255, 255), outline=(160, 160, 160))
+            d.text((ix + 8, iy + 2), "Pebble", fill=(30, 30, 30), font=pil_small_font)
+            # teach_frame row
+            d.text((ix + 8, iy + 28), teach_lbl, fill=(17, 17, 17), font=pil_small_font)
+            lx = ix + 8 + len(teach_lbl) * 6 + 6
+            d.rectangle((lx, iy + 26, ix + inp_w - 86, iy + 48), fill=(255, 255, 255), outline=(130, 130, 130))
+            d.rectangle((ix + inp_w - 80, iy + 26, ix + inp_w - 44, iy + 48), fill=(225, 225, 225), outline=(130, 130, 130))
+            d.text((ix + inp_w - 72, iy + 28), "Lưu", fill=(17, 17, 17), font=pil_small_font)
+            d.rectangle((ix + inp_w - 40, iy + 26, ix + inp_w - 6, iy + 48), fill=(225, 225, 225), outline=(130, 130, 130))
+            d.text((ix + inp_w - 34, iy + 28), "Hủy", fill=(17, 17, 17), font=pil_small_font)
+            # input row
+            d.rectangle((ix + 8, iy + 56, ix + inp_w - 116, iy + 80), fill=(255, 255, 255), outline=(130, 130, 130))
+            d.rectangle((ix + inp_w - 110, iy + 56, ix + inp_w - 62, iy + 80), fill=(225, 225, 225), outline=(130, 130, 130))
+            d.text((ix + inp_w - 96, iy + 59), "Gửi", fill=(17, 17, 17), font=pil_small_font)
+            d.rectangle((ix + inp_w - 56, iy + 56, ix + inp_w - 6, iy + 80), fill=(225, 225, 225), outline=(130, 130, 130))
+            d.text((ix + inp_w - 52, iy + 59), "Nhật ký", fill=(17, 17, 17), font=pil_small_font)
+            d.line((ix + 10, by + im_shrunk.height, ix + 10, iy), fill=(30, 140, 60), width=2)
+            cell.save(detail_dir / f"05_{j}_teach_open.png")
+            rows_data.append((tag, cell))
+    finally:
+        root.destroy()
+
+    cols, rows_n = 2, 5
+    sheet_w = cols * cell_w
+    sheet_h = rows_n * (cell_h + label_h)
+    sheet = Image.new("RGB", (sheet_w, sheet_h), (244, 244, 244))
+    draw = ImageDraw.Draw(sheet)
+    for idx, (lbl, cell) in enumerate(rows_data):
+        r, c = divmod(idx, cols)
+        x0 = c * cell_w
+        y0 = r * (cell_h + label_h)
+        draw.rectangle((x0, y0, x0 + cell_w - 1, y0 + label_h - 1), fill=(236, 236, 236), outline=(198, 198, 198))
+        draw.text((x0 + 8, y0 + 5), lbl, fill=(17, 17, 17), font=pil_label_font)
         sheet.paste(cell, (x0, y0 + label_h))
         draw.rectangle((x0, y0 + label_h, x0 + cell_w - 1, y0 + label_h + cell_h - 1), outline=(198, 198, 198))
 

@@ -715,6 +715,76 @@ class PetBodyWindow:
         self._bubble_h = int(info["total_h"])  # type: ignore[arg-type]
         return self._bubble_w, self._bubble_h
 
+    def _consume_bubble_actions(self) -> None:
+        """Remove all context-action pills immediately, shrink bubble to text, and revert to normal TTL."""
+        for child in self.bubble_actions.winfo_children():
+            child.destroy()
+        self._bubble_has_actions = False
+        self._bubble_actions_size = (0, 0)
+        for attr in ("_bubble_timer_id", "_bubble_fade_timer_id"):
+            tid = getattr(self, attr, None)
+            if tid is not None:
+                try:
+                    self.root.after_cancel(tid)
+                except tk.TclError:
+                    pass
+                setattr(self, attr, None)
+        ctrl = getattr(self, "_bubble_ctrl", None)
+        new_hold = ctrl.consume_actions(self._bubble_display_text) if ctrl is not None else None
+        b_canvas = getattr(self, "bubble_canvas", None)
+        is_mapped = False
+        try:
+            is_mapped = bool(self.bubble_win.winfo_ismapped())
+        except Exception:
+            is_mapped = False
+        if b_canvas is not None and is_mapped:
+            bw, bh = self._render_bubble_canvas()
+            bx, by = pet_canvas.compute_bubble_position(
+                self._pet_x,
+                self._pet_y,
+                self._canvas_size,
+                self._canvas_size,
+                bw,
+                bh,
+                self._work_area(),
+                avoid_rect=self._get_input_outer_rect(),
+            )
+            tail_side, tail_ratio = bubble_view.compute_tail_placement(
+                self._pet_x,
+                self._pet_y,
+                self._canvas_size,
+                self._canvas_size,
+                bx,
+                by,
+                bw,
+                bh,
+            )
+            if (
+                tail_side != self._bubble_tail_side
+                or abs(tail_ratio - self._bubble_tail_anchor_ratio) * bw >= 1.0
+            ):
+                self._bubble_tail_side = tail_side
+                self._bubble_tail_anchor_ratio = tail_ratio
+                bw, bh = self._render_bubble_canvas()
+                bx, by = pet_canvas.compute_bubble_position(
+                    self._pet_x,
+                    self._pet_y,
+                    self._canvas_size,
+                    self._canvas_size,
+                    bw,
+                    bh,
+                    self._work_area(),
+                    avoid_rect=self._get_input_outer_rect(),
+                )
+            self._set_bubble_alpha(1.0)
+            self.bubble_win.geometry(f"{bw}x{bh}+{bx}+{by}")
+        if new_hold is not None and not self._hidden and not self._closed:
+            self._bubble_timer_id = self.root.after(new_hold, self._begin_bubble_fade)
+
+    def _invoke_bubble_action(self, action_cb: Callable[[], None]) -> None:
+        self._consume_bubble_actions()
+        action_cb()
+
     def _hide_bubble(self) -> None:
         self._cancel_bubble_timer()
         ctrl = getattr(self, "_bubble_ctrl", None)
@@ -764,11 +834,17 @@ class PetBodyWindow:
         pills: list[tk.Button] = []
         if kind == "chat_reply":
             pills = [
-                self._make_pill_button(self.bubble_actions, "Đúng", lambda: self._dispatch("/dung")),
+                self._make_pill_button(
+                    self.bubble_actions,
+                    "Đúng",
+                    lambda: self._invoke_bubble_action(lambda: self._dispatch("/dung")),
+                ),
                 self._make_pill_button(
                     self.bubble_actions,
                     "Sai rồi",
-                    lambda: self._open_teach_box("Câu đúng:", mode="sai_wrong"),
+                    lambda: self._invoke_bubble_action(
+                        lambda: self._open_teach_box("Câu đúng:", mode="sai_wrong")
+                    ),
                 ),
             ]
         elif kind == "chat_unknown":
@@ -776,7 +852,9 @@ class PetBodyWindow:
                 self._make_pill_button(
                     self.bubble_actions,
                     "Dạy con",
-                    lambda: self._open_teach_box("Dạy con:", mode="teach_reply"),
+                    lambda: self._invoke_bubble_action(
+                        lambda: self._open_teach_box("Dạy con:", mode="teach_reply")
+                    ),
                 ),
             ]
         elif kind == "ask_word" and data:
@@ -785,23 +863,33 @@ class PetBodyWindow:
                 self._make_pill_button(
                     self.bubble_actions,
                     "Dạy nghĩa",
-                    lambda word=w: self._open_teach_box(f"{word} là:", mode="word", word=word),
+                    lambda word=w: self._invoke_bubble_action(
+                        lambda: self._open_teach_box(f"{word} là:", mode="word", word=word)
+                    ),
                 ),
                 self._make_pill_button(
                     self.bubble_actions,
                     "Là lời khen",
-                    lambda word=w: self._dispatch(f"/khen {word}"),
+                    lambda word=w: self._invoke_bubble_action(lambda: self._dispatch(f"/khen {word}")),
                 ),
                 self._make_pill_button(
                     self.bubble_actions,
                     "Là lời chửi",
-                    lambda word=w: self._dispatch(f"/chui {word}"),
+                    lambda word=w: self._invoke_bubble_action(lambda: self._dispatch(f"/chui {word}")),
                 ),
             ]
         elif kind == "rule_reaction":
             pills = [
-                self._make_pill_button(self.bubble_actions, "Giữ luật", lambda: self._dispatch("/giu")),
-                self._make_pill_button(self.bubble_actions, "Chiều", lambda: self._dispatch("/chieu")),
+                self._make_pill_button(
+                    self.bubble_actions,
+                    "Giữ luật",
+                    lambda: self._invoke_bubble_action(lambda: self._dispatch("/giu")),
+                ),
+                self._make_pill_button(
+                    self.bubble_actions,
+                    "Chiều",
+                    lambda: self._invoke_bubble_action(lambda: self._dispatch("/chieu")),
+                ),
             ]
 
         has_actions = bool(pills)
