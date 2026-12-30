@@ -1043,7 +1043,7 @@ def generate_drop4c13(slice_name: str, out_root: Path | None = None) -> Path:
 
 
 def generate_drop4c131(slice_name: str, out_root: Path | None = None) -> Path:
-    """Render compact 4x6 finalized PA-B drop-fall sheet with red bbox + 4x +met eye zoom."""
+    """Render 6-frame continuity strip (fall -> land 1-2-3 -> down 1 -> down mid) x 4 emotions x 2 facings."""
     from ui import character_painter as cp
     from ui import pet_geometry as geo
 
@@ -1051,36 +1051,37 @@ def generate_drop4c131(slice_name: str, out_root: Path | None = None) -> Path:
     slice_dir = root_dir / slice_name
     detail_dir = slice_dir / "detail"
     detail_dir.mkdir(parents=True, exist_ok=True)
-    # Remove stale tiles from the earlier PA-A/PA-B comparison preview
     for old_png in detail_dir.glob("*.png"):
         old_png.unlink()
 
     cell_w = cfg.PET_CANVAS_WIDTH
     cell_h = cfg.PET_CANVAS_HEIGHT
+    half_w = geo.compute_outline_width(cell_w) / 2.0
     label_h = 24
     pebble = cp.PebblePainter()
 
     def _bs(primary: str, tags: tuple[str, ...] = ()) -> BodyState:
         return BodyState.from_expression_dict(expressions.get_expression(primary, tags))
 
-    tiles: list[tuple[str, str, BodyState, int, str, float]] = []
-    # 6 rows: 4 down_blink=True + 2 down_blink=False; 4 cols: down L/R, get_up L/R
+    tiles: list[tuple[str, str, BodyState, int, str, str, float]] = []
+    # 8 rows: vui/bt/doi/+met x L(-1)/R(+1); 6 cols: fall, land1, land2, land3, dn1, dnMid
     for emo_lbl, primary, tags, rec in (
         ("vui", "vui", (), "recover_laugh_bounce"),
         ("bt", "binh_thuong", (), "recover_brush_off"),
-        ("buon", "buon", (), "recover_sit_quiet"),
-        ("+met", "binh_thuong", ("met",), "recover_tired_recover"),
-        ("so_set", "so_set", (), "recover_cower_recover"),
         ("doi", "doi", (), "recover_sulk_recover"),
+        ("+met", "binh_thuong", ("met",), "recover_tired_recover"),
     ):
         st = _bs(primary, tags)
         key = f"{primary}_{'_'.join(tags)}" if tags else primary
-        tiles.extend([
-            (f"{key}_dn_L", f"{emo_lbl} dn L(-1)", st, -1, rec, 0.12),
-            (f"{key}_dn_R", f"{emo_lbl} dn R(+1)", st, 1, rec, 0.12),
-            (f"{key}_up_L", f"{emo_lbl} up L(-1)", st, -1, rec, 0.36),
-            (f"{key}_up_R", f"{emo_lbl} up R(+1)", st, 1, rec, 0.36),
-        ])
+        for fac, flbl in ((-1, "L"), (1, "R")):
+            tiles.extend([
+                (f"{key}_{flbl}_0_fall", f"{emo_lbl} {flbl} fall", st, fac, "fall", "slip", 0.0),
+                (f"{key}_{flbl}_1_l1", f"{emo_lbl} {flbl} land1", st, fac, "land", "land", 0.0),
+                (f"{key}_{flbl}_2_l2", f"{emo_lbl} {flbl} land2", st, fac, "land", "land", 0.50),
+                (f"{key}_{flbl}_3_l3", f"{emo_lbl} {flbl} land3", st, fac, "land", "land", 0.85),
+                (f"{key}_{flbl}_4_dn1", f"{emo_lbl} {flbl} dn1", st, fac, "recover", rec, 0.0),
+                (f"{key}_{flbl}_5_dnM", f"{emo_lbl} {flbl} dnMid", st, fac, "recover", rec, 0.14),
+            ])
 
     slots: list[tuple[str, Path | None, bool]] = []
     tk_root = tk.Tk()
@@ -1098,7 +1099,7 @@ def generate_drop4c131(slice_name: str, out_root: Path | None = None) -> Path:
     met_0_rows: list[bytes] = []
     met_75_rows: list[bytes] = []
     try:
-        for fname, lbl, st, fac, rec, prog in tiles:
+        for fname, lbl, st, fac, mode, eff, prog in tiles:
             pebble.draw(
                 canvas,
                 st,
@@ -1107,13 +1108,12 @@ def generate_drop4c131(slice_name: str, out_root: Path | None = None) -> Path:
                 blink=False,
                 tilt_offset=0.0,
                 is_moving=False,
-                climb_mode="recover",
+                climb_mode=mode,
                 wall_side="left",
-                climb_effect=rec,
+                climb_effect=eff,
                 climb_progress=prog,
                 fall_reason="drop",
             )
-            # Draw thin red bounding box around all polygon/line items (excluding oval dust specks)
             xs: list[float] = []
             ys: list[float] = []
             for item_id in canvas.find_all():
@@ -1123,12 +1123,15 @@ def generate_drop4c131(slice_name: str, out_root: Path | None = None) -> Path:
                         xs.append(float(coords[i]))
                         ys.append(float(coords[i + 1]))
             if xs and ys:
-                x0, y0, x1, y1 = min(xs), min(ys), max(xs), max(ys)
+                sx0 = max(0.0, min(xs) - half_w)
+                sy0 = max(0.0, min(ys) - half_w)
+                sx1 = min(float(cell_w - 1), max(xs) + half_w)
+                sy1 = min(float(cell_h - 1), max(ys) + half_w)
                 canvas.create_rectangle(
-                    x0, y0, x1, y1,
+                    sx0, sy0, sx1, sy1,
                     outline="#e02020", width=1,
                 )
-                lbl = f"{lbl} [{round(x0)}..{round(x1)}]"
+                lbl = f"{lbl} [{round(min(xs)-half_w)}..{round(max(xs)+half_w)}]"
             tk_root.update_idletasks()
             tk_root.update()
             rows = capture_hwnd_rgb(canvas.winfo_id(), cell_w, cell_h)
@@ -1137,7 +1140,7 @@ def generate_drop4c131(slice_name: str, out_root: Path | None = None) -> Path:
             slots.append((lbl, tile_path, False))
             print(f"saved {tile_path}")
 
-        # 4x zoom verification for +met PA-B main eye at straight (0 deg) and tilted (-75 deg)
+        # Keep 4x zoom verification for +met PA-B main eye
         st_met = _bs("binh_thuong", ("met",))
         canvas.delete("all")
         pet_canvas._draw_main_eye(
@@ -1175,7 +1178,6 @@ def generate_drop4c131(slice_name: str, out_root: Path | None = None) -> Path:
     finally:
         tk_root.destroy()
 
-    # Compose 4x nearest-neighbor zoom side-by-side: [0 deg straight] | [75 deg down L]
     z0 = _crop_and_scale_rgb(met_0_rows, x0=64, y0=22, w=72, h=72, scale=4)
     z75 = _crop_and_scale_rgb(met_75_rows, x0=24, y0=48, w=72, h=72, scale=4)
     sep = b"\xe0\x20\x20" * 4
@@ -1186,8 +1188,8 @@ def generate_drop4c131(slice_name: str, out_root: Path | None = None) -> Path:
 
     return _compose_grid_png(
         slots,
-        grid_cols=4,
-        grid_rows=6,
+        grid_cols=6,
+        grid_rows=8,
         cell_w=cell_w,
         cell_h=cell_h,
         label_h=label_h,

@@ -580,7 +580,9 @@ class ClimbController:
                     self.state.mode = "land"
                     self.state.fall_speed = 0.0
                     self.state.sub_elapsed_sec = 0.0
-                    self.state.sub_duration_sec = float(cfg.CLIMB_LAND_DURATION_SEC)
+                    self.state.sub_duration_sec = float(
+                        cfg.DROP_LAND_DURATION_SEC if is_drop_chain else cfg.CLIMB_LAND_DURATION_SEC
+                    )
                     return (nx, floor_y)
                 self.cancel_for_drag()
                 return (nx, floor_y)

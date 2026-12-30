@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Mapping
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
@@ -1046,6 +1047,17 @@ def _land_squish_for_progress(progress: float) -> float:
     return 1.0
 
 
+def compute_drop_land_pose(profile: Mapping[str, object], progress: float) -> tuple[float, float]:
+    """Return (abs_angle_deg, squish_y) for Pebble drop/floor_drop land ease-in."""
+    p = min(1.0, max(0.0, float(progress)))
+    fall_ang = float(profile["fall_tilt"])  # type: ignore[arg-type]
+    down_ang = float(profile["down_angle"])  # type: ignore[arg-type]
+    start_ang = max(0.45 * down_ang, fall_ang + 0.30 * max(0.0, down_ang - fall_ang))
+    ang = start_ang + (0.90 * down_ang - start_ang) * p
+    squish_y = 0.80 + 0.08 * p
+    return (ang, squish_y)
+
+
 FALL_VISUAL_PROFILES: dict[str, dict[str, object]] = {
     "vui": {
         "eyes": "happy_arc",
@@ -1057,8 +1069,8 @@ FALL_VISUAL_PROFILES: dict[str, dict[str, object]] = {
         "dust_scale": 1.0,
         "fall_shake": False,
         "fall_mark": "sparkle",
-        "fit_scale": 1.0,
-        "fit_dx": -0.35,
+        "fit_scale": 0.98,
+        "fit_dx": -0.3,
     },
     "phan_khich": {
         "eyes": "sparkle_wide",
@@ -1070,7 +1082,7 @@ FALL_VISUAL_PROFILES: dict[str, dict[str, object]] = {
         "dust_scale": 1.3,
         "fall_shake": False,
         "fall_mark": "sparkle",
-        "fit_scale": 0.95,
+        "fit_scale": 0.94,
         "fit_dx": -0.5,
     },
     "hanh_dien": {
@@ -1083,8 +1095,8 @@ FALL_VISUAL_PROFILES: dict[str, dict[str, object]] = {
         "dust_scale": 0.9,
         "fall_shake": False,
         "fall_mark": "none",
-        "fit_scale": 1.0,
-        "fit_dx": -1.3,
+        "fit_scale": 0.99,
+        "fit_dx": -0.8,
     },
     "to_mo": {
         "eyes": "wide_tilt",
@@ -1096,7 +1108,7 @@ FALL_VISUAL_PROFILES: dict[str, dict[str, object]] = {
         "dust_scale": 0.9,
         "fall_shake": False,
         "fall_mark": "question",
-        "fit_scale": 0.99,
+        "fit_scale": 0.98,
         "fit_dx": -4.0,
     },
     "binh_thuong": {
@@ -1109,7 +1121,7 @@ FALL_VISUAL_PROFILES: dict[str, dict[str, object]] = {
         "dust_scale": 1.0,
         "fall_shake": False,
         "fall_mark": "bang",
-        "fit_scale": 0.99,
+        "fit_scale": 0.98,
         "fit_dx": 0.0,
     },
     "doi": {
@@ -1122,7 +1134,7 @@ FALL_VISUAL_PROFILES: dict[str, dict[str, object]] = {
         "dust_scale": 1.0,
         "fall_shake": False,
         "fall_mark": "none",
-        "fit_scale": 0.93,
+        "fit_scale": 0.92,
         "fit_dx": 3.7,
     },
     "buon": {
@@ -1135,7 +1147,7 @@ FALL_VISUAL_PROFILES: dict[str, dict[str, object]] = {
         "dust_scale": 0.8,
         "fall_shake": False,
         "fall_mark": "none",
-        "fit_scale": 0.98,
+        "fit_scale": 0.97,
         "fit_dx": 1.5,
     },
     "tui": {
@@ -1148,7 +1160,7 @@ FALL_VISUAL_PROFILES: dict[str, dict[str, object]] = {
         "dust_scale": 0.8,
         "fall_shake": False,
         "fall_mark": "none",
-        "fit_scale": 0.98,
+        "fit_scale": 0.97,
         "fit_dx": 1.3,
     },
     "so_set": {
@@ -1161,7 +1173,7 @@ FALL_VISUAL_PROFILES: dict[str, dict[str, object]] = {
         "dust_scale": 0.9,
         "fall_shake": True,
         "fall_mark": "bang",
-        "fit_scale": 0.96,
+        "fit_scale": 0.95,
         "fit_dx": 0.4,
     },
     "met": {
@@ -1174,7 +1186,7 @@ FALL_VISUAL_PROFILES: dict[str, dict[str, object]] = {
         "dust_scale": 1.0,
         "fall_shake": False,
         "fall_mark": "none",
-        "fit_scale": 0.99,
+        "fit_scale": 0.98,
         "fit_dx": 0.4,
     },
 }
@@ -1362,8 +1374,13 @@ def render_pet_frame(
             eyes=str(profile["eyes"]),
             mouth=str(profile["mouth"]),
         )
-        sign = 1.0 if ((phase // 2) % 2 == 0) else -1.0
-        eff_tilt = sign * float(profile["fall_tilt"])  # type: ignore[arg-type]
+        if use_facing:
+            dir_sign = 1.0 if eff_facing >= 0 else -1.0
+            wobble = 1.0 if ((phase // 2) % 2 == 0) else 0.75
+            eff_tilt = dir_sign * float(profile["fall_tilt"]) * wobble  # type: ignore[arg-type]
+        else:
+            sign = 1.0 if ((phase // 2) % 2 == 0) else -1.0
+            eff_tilt = sign * float(profile["fall_tilt"])  # type: ignore[arg-type]
         eff_moving = False
         eff_blink = False
     elif climb_effect.startswith("recover_") and recover_subphase == "down":
@@ -1396,7 +1413,15 @@ def render_pet_frame(
     elif climb_effect in ("recover_sit_quiet", "recover_cower_recover", "recover_tired_recover"):
         eff_tilt = 0.0
         eff_moving = False
-    elif climb_effect in ("land", "recover_laugh_bounce", "recover_brush_off"):
+    elif climb_effect == "land":
+        if use_facing:
+            dir_sign = 1.0 if eff_facing >= 0 else -1.0
+            land_ang, _ = compute_drop_land_pose(profile, climb_progress)
+            eff_tilt = land_ang * dir_sign
+        else:
+            eff_tilt = 0.0
+        eff_moving = False
+    elif climb_effect in ("recover_laugh_bounce", "recover_brush_off"):
         eff_tilt = 0.0
         eff_moving = False
 
@@ -1410,9 +1435,19 @@ def render_pet_frame(
     if climb_effect == "slip" and bool(profile.get("fall_shake", False)):
         tf["dx"] = float(tf["dx"]) + (3.0 if (phase % 2 == 0) else -3.0) * scale
     elif climb_effect == "land":
-        sq = _land_squish_for_progress(climb_progress)
-        tf["squish_y"] = sq
-        tf["dy"] = float(tf["dy"]) + (1.0 - sq) * 18.0 * scale
+        if use_facing:
+            _, sq = compute_drop_land_pose(profile, climb_progress)
+            tf["squish_y"] = sq
+            tf["dy"] = float(tf["dy"]) + (1.0 - sq) * 14.0 * scale
+            fit_scale = float(profile.get("fit_scale", 1.0))  # type: ignore[arg-type]
+            fit_dx = float(profile.get("fit_dx", 0.0))  # type: ignore[arg-type]
+            dir_sign = 1.0 if eff_facing >= 0 else -1.0
+            tf["fit_scale"] = fit_scale
+            tf["dx"] = float(tf["dx"]) + fit_dx * dir_sign
+        else:
+            sq = _land_squish_for_progress(climb_progress)
+            tf["squish_y"] = sq
+            tf["dy"] = float(tf["dy"]) + (1.0 - sq) * 18.0 * scale
     elif climb_effect.startswith("recover_") and recover_subphase == "down":
         if state.primary == "so_set":
             tf["squish_y"] = 0.84

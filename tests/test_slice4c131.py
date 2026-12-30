@@ -670,18 +670,16 @@ class TestSlice4c131(unittest.TestCase):
             ("so_set", ()),
             ("binh_thuong", ("met",)),
         )
-        # (b) Profile invariants: 0 < fit_scale <= 1.0; only raw-overflow (>198px) emotions < 1.0
+        # (b) Profile invariants: 0 < fit_scale <= 1.0 (stroke-safe including land frames)
         for key, prof in pet_canvas.FALL_VISUAL_PROFILES.items():
             fs = float(prof["fit_scale"])  # type: ignore[arg-type]
             self.assertGreater(fs, 0.0, key)
             self.assertLessEqual(fs, 1.0, key)
-            if key in ("vui", "hanh_dien"):
-                self.assertEqual(fs, 1.0, f"{key} fits <=198px raw so fit_scale must be 1.0")
-            else:
-                self.assertLess(fs, 1.0, f"{key} exceeds 198px raw so fit_scale must be < 1.0")
 
-        # (a) Zero _clamp_coord activations across 10 emotions x drop/floor_drop x facing -1/+1 x down & all get_up steps
+        # (a) Zero _clamp_coord activations AND full stroke [x +- outline_w/2] inside [0, 200]
+        # across 10 emotions x drop/floor_drop x facing -1/+1 x (3 land frames + down + all get_up steps)
         orig_clamp = geo._clamp_coord
+        half_stroke = geo.compute_outline_width(200) / 2.0
         clamped_hits: list[tuple[str, float, float]] = []
 
         def _spy_clamp(val: float, limit: float) -> float:
@@ -696,17 +694,22 @@ class TestSlice4c131(unittest.TestCase):
                 st = _bs(pr, tg)
                 prof = pet_canvas.compute_fall_visual_profile(st)
                 n_steps = len(prof["getup_steps"])  # type: ignore[arg-type]
-                progs = [0.12, 0.36] + [0.28 + (i + 0.5) / n_steps * 0.27 for i in range(n_steps)]
+                recover_progs = [0.12, 0.36] + [0.28 + (i + 0.5) / n_steps * 0.27 for i in range(n_steps)]
                 for reason in ("drop", "floor_drop"):
                     rec = f"recover_{cm.choose_recover_style(st, reason=reason)}"
-                    for prog in progs:
+                    frame_specs = [
+                        ("land", "land", lp) for lp in (0.0, 0.5, 0.85)
+                    ] + [
+                        ("recover", rec, prog) for prog in recover_progs
+                    ]
+                    for mode, eff, prog in frame_specs:
                         for ph in (0, 1):
                             for fac in (-1, 1):
-                                current_case = f"{key}/{reason}/p={prog:.3f}/ph={ph}/f={fac}"
+                                current_case = f"{key}/{reason}/{mode}/p={prog:.3f}/ph={ph}/f={fac}"
                                 pet_canvas.render_pet_frame(
                                     c, st, phase=ph, facing=fac,
-                                    climb_mode="recover", wall_side="left",
-                                    climb_effect=rec, climb_progress=prog,
+                                    climb_mode=mode, wall_side="left",
+                                    climb_effect=eff, climb_progress=prog,
                                     fall_reason=reason,
                                 )
                                 for item in c.items:
@@ -714,10 +717,10 @@ class TestSlice4c131(unittest.TestCase):
                                         flat = item["args"][0]  # type: ignore[index]
                                         for k in range(0, len(flat), 2):
                                             x, y = float(flat[k]), float(flat[k + 1])
-                                            self.assertGreaterEqual(x, 1.0, current_case)
-                                            self.assertLessEqual(x, 199.0, current_case)
-                                            self.assertGreaterEqual(y, 1.0, current_case)
-                                            self.assertLessEqual(y, 199.0, current_case)
+                                            self.assertGreaterEqual(x - half_stroke, 0.0, current_case)
+                                            self.assertLessEqual(x + half_stroke, 200.0, current_case)
+                                            self.assertGreaterEqual(y - half_stroke, 0.0, current_case)
+                                            self.assertLessEqual(y + half_stroke, 200.0, current_case)
         self.assertEqual(clamped_hits, [], f"_clamp_coord triggered: {clamped_hits[:5]}")
 
         # (b) & (c) Same fit_scale/fit_dx for down and get_up & exact mirror symmetry after fit_dx
@@ -744,6 +747,189 @@ class TestSlice4c131(unittest.TestCase):
                     for (xl, yl), (xr, yr) in zip(pl, pr_poly):
                         self.assertLessEqual(abs((200.0 - xl) - xr), 1.5, f"{pr}/p={prog}")
                         self.assertLessEqual(abs(yl - yr), 1.5, f"{pr}/p={prog}")
+
+    def test_8_drop_land_ease_in_continuity_slip_unchanged_and_sprite_ok(self) -> None:
+        """Option C: drop land 0.12s, ease-in tilt >10deg in <=70ms, monotonic fall->land->down, slip/sprite unchanged."""
+        import math
+
+        emotions = (
+            ("vui", ()), ("phan_khich", ()), ("hanh_dien", ()), ("to_mo", ()), ("binh_thuong", ()),
+            ("doi", ()), ("buon", ()), ("tui", ()), ("so_set", ()), ("binh_thuong", ("met",)),
+        )
+        c = _RecorderCanvas(200)
+        wa = (0, 0, 1000, 800)
+
+        # (a) Time from floor impact to first frame tilted > 10 deg is <= 0.070 s (actually 0.0 s on land frame 1)
+        for pr, tg in emotions:
+            key = "met" if tg else pr
+            st = _bs(pr, tg)
+            prof = pet_canvas.compute_fall_visual_profile(st)
+            for reason in ("drop", "floor_drop"):
+                ctrl = cm.ClimbController(rng=random.Random(1))
+                nx, ny = (
+                    ctrl.start_drop_fall(100, 200, 200, wa)
+                    if reason == "drop"
+                    else ctrl.start_floor_drop(100, 200, 200, wa)
+                )
+                for _ in range(100):
+                    nx, ny = ctrl.step(
+                        cfg.ACTIVE_FRAME_MS / 1000.0, pet_x=nx, pet_y=ny, canvas_size=200, work_area=wa,
+                        state=st, allow_climb=False, playful_climb=False,
+                        is_walking=False, preview_active=False, input_open=False, hidden=False, dragging=False,
+                    )
+                    if ctrl.state.mode == "land":
+                        break
+                self.assertEqual(ctrl.state.mode, "land", key)
+                self.assertAlmostEqual(ctrl.state.sub_duration_sec, cfg.DROP_LAND_DURATION_SEC, places=6)
+                self.assertAlmostEqual(ctrl.state.sub_duration_sec, 0.12, places=6)
+                land_ang0, _ = pet_canvas.compute_drop_land_pose(prof, ctrl.current_progress())
+                self.assertGreater(land_ang0, 10.0, f"{key}/{reason} frame 1 angle <= 10 deg")
+
+        # (b) Continuous monotonic angle fall -> land(0.0) -> land(0.5) -> land(0.85) -> down, matching facing sign
+        c_l, c_r = _RecorderCanvas(200), _RecorderCanvas(200)
+        for pr, tg in emotions:
+            key = "met" if tg else pr
+            st = _bs(pr, tg)
+            prof = pet_canvas.compute_fall_visual_profile(st)
+            captured_tilts: list[float] = []
+            orig_cpt = pet_canvas.compute_posture_transform
+
+            def _spy_cpt(*args: object, **kwargs: object) -> dict[str, float]:
+                captured_tilts.append(float(kwargs.get("tilt_offset", 0.0)))  # type: ignore[arg-type]
+                return orig_cpt(*args, **kwargs)  # type: ignore[arg-type]
+
+            rec = f"recover_{cm.choose_recover_style(st, reason='drop')}"
+            with mock.patch.object(pet_canvas, "compute_posture_transform", side_effect=_spy_cpt):
+                for fac in (-1, 1):
+                    dir_sign = 1.0 if fac >= 0 else -1.0
+                    captured_tilts.clear()
+                    seq = (
+                        ("fall", "slip", 0.0),
+                        ("land", "land", 0.0),
+                        ("land", "land", 0.50),
+                        ("land", "land", 0.85),
+                        ("recover", rec, 0.12),
+                    )
+                    for mode, eff, prog in seq:
+                        pet_canvas.render_pet_frame(
+                            c, st, phase=0, facing=fac,
+                            climb_mode=mode, wall_side="left",
+                            climb_effect=eff, climb_progress=prog,
+                            fall_reason="drop",
+                        )
+                    self.assertEqual(len(captured_tilts), 5)
+                    for t in captured_tilts:
+                        self.assertGreater(t * dir_sign, 0.0, f"{key}/fac={fac} wrong sign {captured_tilts}")
+                    mags = [abs(t) for t in captured_tilts]
+                    for i in range(len(mags) - 1):
+                        self.assertLess(mags[i], mags[i + 1], f"{key}/fac={fac} non-monotonic {mags}")
+                    self.assertAlmostEqual(mags[-1], float(prof["down_angle"]), places=4)  # type: ignore[arg-type]
+
+            # Mirror symmetry during land for facing=-1 vs +1
+            ph_r = 1 if pr == "so_set" else 0
+            for lp in (0.0, 0.50, 0.85):
+                pet_canvas.render_pet_frame(
+                    c_l, st, phase=0, facing=-1,
+                    climb_mode="land", wall_side="left",
+                    climb_effect="land", climb_progress=lp,
+                    fall_reason="drop",
+                )
+                pet_canvas.render_pet_frame(
+                    c_r, st, phase=ph_r, facing=1,
+                    climb_mode="land", wall_side="left",
+                    climb_effect="land", climb_progress=lp,
+                    fall_reason="drop",
+                )
+                for p_idx, (pl, pr_poly) in enumerate(zip(_extract_polygons(c_l), _extract_polygons(c_r))):
+                    tol = 2.5 if (pr == "so_set" and p_idx in (0, 1, 9, 10)) else 1.5
+                    for (xl, yl), (xr, yr) in zip(pl, pr_poly):
+                        self.assertLessEqual(abs((200.0 - xl) - xr), tol, f"{key}/land p={lp}/poly={p_idx}")
+                        self.assertLessEqual(abs(yl - yr), tol, f"{key}/land p={lp}/poly={p_idx}")
+
+        # (c) slip & blocked keep CLIMB_LAND_DURATION_SEC = 0.30 and exact baseline coordinates (tilt=0 in land)
+        st_bt = _bs("binh_thuong")
+        ctrl_slip = cm.ClimbController(rng=random.Random(1))
+        nx, ny = ctrl_slip.trigger_debug_slip(0, 200, 200, wa)
+        for _ in range(100):
+            nx, ny = ctrl_slip.step(
+                0.06, pet_x=nx, pet_y=ny, canvas_size=200, work_area=wa,
+                state=st_bt, allow_climb=True, playful_climb=True,
+                is_walking=False, preview_active=False, input_open=False, hidden=False, dragging=False,
+            )
+            if ctrl_slip.state.mode == "land":
+                break
+        self.assertEqual(ctrl_slip.state.mode, "land")
+        self.assertAlmostEqual(ctrl_slip.state.sub_duration_sec, cfg.CLIMB_LAND_DURATION_SEC, places=6)
+        self.assertAlmostEqual(ctrl_slip.state.sub_duration_sec, 0.30, places=6)
+
+        c_base = _RecorderCanvas(200)
+        for mode, eff, prog in (("fall", "slip", 0.0), ("land", "land", 0.0), ("land", "land", 0.5)):
+            pet_canvas.render_pet_frame(
+                c_base, st_bt, phase=0, facing=-1,
+                climb_mode=mode, wall_side="left",
+                climb_effect=eff, climb_progress=prog,
+                fall_reason="",
+            )
+            base_snap = _extract_items_snapshot(c_base)
+            for reason in ("slip", "blocked"):
+                pet_canvas.render_pet_frame(
+                    c, st_bt, phase=0, facing=-1,
+                    climb_mode=mode, wall_side="left",
+                    climb_effect=eff, climb_progress=prog,
+                    fall_reason=reason,
+                )
+                self.assertEqual(_extract_items_snapshot(c), base_snap, f"{reason}/{mode}/{prog}")
+
+        # (e) Sprite runs cleanly through fall -> land (0.12 s, angle_deg==0.0) -> recover for both default_facings
+        if cp.is_pillow_available():
+            from PIL import Image
+
+            with tempfile.TemporaryDirectory() as tmp:
+                tp = Path(tmp)
+                src = tp / "s.png"
+                Image.new("RGBA", (120, 120), (140, 150, 160, 255)).save(src, format="PNG")
+                for def_fac in (-1, 1):
+                    pk = cp.import_single_sprite(src, name=f"Sp{def_fac}", default_facing=def_fac, characters_dir=tp / f"c{def_fac}")
+                    sp = cp.SpritePainter(pk)
+                    seen_land_angles: list[float] = []
+                    orig_gtp = sp._get_transformed_photo
+
+                    def _spy_sp(_orig=orig_gtp, **kw: object) -> _DummyPhoto:
+                        seen_land_angles.append(float(kw["angle_deg"]))  # type: ignore[arg-type]
+                        return _DummyPhoto(None)
+
+                    try:
+                        with mock.patch.object(sp, "_get_transformed_photo", side_effect=_spy_sp):
+                            for reason in ("drop", "floor_drop"):
+                                ctrl = cm.ClimbController(rng=random.Random(2))
+                                nx, ny = (
+                                    ctrl.start_drop_fall(100, 200, 200, wa)
+                                    if reason == "drop"
+                                    else ctrl.start_floor_drop(100, 200, 200, wa)
+                                )
+                                for _ in range(180):
+                                    nx, ny = ctrl.step(
+                                        0.06, pet_x=nx, pet_y=ny, canvas_size=200, work_area=wa,
+                                        state=st_bt, allow_climb=False, playful_climb=False,
+                                        is_walking=False, preview_active=False, input_open=False, hidden=False, dragging=False,
+                                    )
+                                    if ctrl.state.mode == "land":
+                                        seen_land_angles.clear()
+                                        sp.draw(
+                                            c, st_bt, phase=0, facing=1,
+                                            climb_mode="land", wall_side="left",
+                                            climb_effect="land", climb_progress=ctrl.current_progress(),
+                                            fall_reason=reason,
+                                        )
+                                        self.assertTrue(seen_land_angles)
+                                        self.assertEqual(seen_land_angles[-1], 0.0)
+                                    if ctrl.state.mode == "idle":
+                                        break
+                                self.assertEqual(ctrl.state.mode, "idle")
+                    finally:
+                        sp.cleanup()
+        # Keep math imported check harmlessly used
+        self.assertTrue(math.isfinite(cfg.DROP_LAND_DURATION_SEC))
 
 
 if __name__ == "__main__":

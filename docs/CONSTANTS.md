@@ -211,6 +211,7 @@ Tài liệu liệt kê toàn bộ các hằng số điều chỉnh và tham số
 | `DROP_FALL_MIN_HEIGHT_PX` / `DROP_DEBUG_HEIGHT_PX` | `40` / `220` | Độ cao tối thiểu khi thả để tính là té (px; `< 40 px` đặt êm) và độ cao nút `"Thử thả rơi"` |
 | `DROP_FALL_ACCEL_PX` / `DROP_FALL_MAX_SPEED_PX` | `4.5` / `48.0` | Gia tốc và vận tốc tối đa cho thả rơi (px/khung `60 ms`, tách riêng khỏi `CLIMB_FALL_*`; `200 px` = `9` khung / `0.54 s`, `520 px` = `16` khung / `0.96 s`) |
 | `DROP_GENTLE_SPEED_PX` | `10` | Tốc độ hạ êm xuống sàn khi tắt `drop_fall` (px/khung, không ngã, Q1) |
+| `DROP_LAND_DURATION_SEC` | `0.12` | Thời lượng pha `land` riêng cho `drop`/`floor_drop` (giây, `2` khung `60 ms`); Pebble vừa nén + bụi vừa nghiêng ease-in về hướng `facing` (`slip`/`blocked` giữ `CLIMB_LAND_DURATION_SEC = 0.30`) |
 | `DROP_DOWN_RATIO` / `DROP_GETUP_RATIO` | `0.28` / `0.27` | Tỉ lệ tiểu pha `down` (`28%`), `get_up` (`27%`), phần còn lại `react` (`45%`) |
 | `DROP_RECOVER_DURATIONS` | Tích cực/trung tính `2.0`, `doi` `2.6`, `buon`/`tui` `2.8`, `so_set` `3.0`, `met` `3.2` | Tổng thời lượng `recover` (giây) cho `slip`/`drop`/`floor_drop` (giữ nguyên `CLIMB_RECOVER_*` cũ cho nhánh `blocked`) |
 
