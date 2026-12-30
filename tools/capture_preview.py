@@ -1123,10 +1123,12 @@ def generate_drop4c131(slice_name: str, out_root: Path | None = None) -> Path:
                         xs.append(float(coords[i]))
                         ys.append(float(coords[i + 1]))
             if xs and ys:
+                x0, y0, x1, y1 = min(xs), min(ys), max(xs), max(ys)
                 canvas.create_rectangle(
-                    min(xs), min(ys), max(xs), max(ys),
+                    x0, y0, x1, y1,
                     outline="#e02020", width=1,
                 )
+                lbl = f"{lbl} [{round(x0)}..{round(x1)}]"
             tk_root.update_idletasks()
             tk_root.update()
             rows = capture_hwnd_rgb(canvas.winfo_id(), cell_w, cell_h)

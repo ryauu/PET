@@ -655,6 +655,96 @@ class TestSlice4c131(unittest.TestCase):
             self.assertGreater(len(polys), 8)
             self.assertGreater(idle_h, 15.0)
 
+    def test_7_pebble_fit_scale_dx_no_clamp_and_mirror(self) -> None:
+        """All 10 Pebble emotions fit strictly inside [1, 199] in drop down/get_up without _clamp_coord."""
+        c = _RecorderCanvas(200)
+        emotions = (
+            ("vui", ()),
+            ("phan_khich", ()),
+            ("hanh_dien", ()),
+            ("to_mo", ()),
+            ("binh_thuong", ()),
+            ("doi", ()),
+            ("buon", ()),
+            ("tui", ()),
+            ("so_set", ()),
+            ("binh_thuong", ("met",)),
+        )
+        # (b) Profile invariants: 0 < fit_scale <= 1.0; only raw-overflow (>198px) emotions < 1.0
+        for key, prof in pet_canvas.FALL_VISUAL_PROFILES.items():
+            fs = float(prof["fit_scale"])  # type: ignore[arg-type]
+            self.assertGreater(fs, 0.0, key)
+            self.assertLessEqual(fs, 1.0, key)
+            if key in ("vui", "hanh_dien"):
+                self.assertEqual(fs, 1.0, f"{key} fits <=198px raw so fit_scale must be 1.0")
+            else:
+                self.assertLess(fs, 1.0, f"{key} exceeds 198px raw so fit_scale must be < 1.0")
+
+        # (a) Zero _clamp_coord activations across 10 emotions x drop/floor_drop x facing -1/+1 x down & all get_up steps
+        orig_clamp = geo._clamp_coord
+        clamped_hits: list[tuple[str, float, float]] = []
+
+        def _spy_clamp(val: float, limit: float) -> float:
+            if val < 1.0 or val > (limit - 1.0):
+                clamped_hits.append((current_case, float(val), float(limit)))
+            return orig_clamp(val, limit)
+
+        current_case = ""
+        with mock.patch.object(geo, "_clamp_coord", side_effect=_spy_clamp):
+            for pr, tg in emotions:
+                key = "met" if tg else pr
+                st = _bs(pr, tg)
+                prof = pet_canvas.compute_fall_visual_profile(st)
+                n_steps = len(prof["getup_steps"])  # type: ignore[arg-type]
+                progs = [0.12, 0.36] + [0.28 + (i + 0.5) / n_steps * 0.27 for i in range(n_steps)]
+                for reason in ("drop", "floor_drop"):
+                    rec = f"recover_{cm.choose_recover_style(st, reason=reason)}"
+                    for prog in progs:
+                        for ph in (0, 1):
+                            for fac in (-1, 1):
+                                current_case = f"{key}/{reason}/p={prog:.3f}/ph={ph}/f={fac}"
+                                pet_canvas.render_pet_frame(
+                                    c, st, phase=ph, facing=fac,
+                                    climb_mode="recover", wall_side="left",
+                                    climb_effect=rec, climb_progress=prog,
+                                    fall_reason=reason,
+                                )
+                                for item in c.items:
+                                    if item["kind"] in ("polygon", "line"):
+                                        flat = item["args"][0]  # type: ignore[index]
+                                        for k in range(0, len(flat), 2):
+                                            x, y = float(flat[k]), float(flat[k + 1])
+                                            self.assertGreaterEqual(x, 1.0, current_case)
+                                            self.assertLessEqual(x, 199.0, current_case)
+                                            self.assertGreaterEqual(y, 1.0, current_case)
+                                            self.assertLessEqual(y, 199.0, current_case)
+        self.assertEqual(clamped_hits, [], f"_clamp_coord triggered: {clamped_hits[:5]}")
+
+        # (b) & (c) Same fit_scale/fit_dx for down and get_up & exact mirror symmetry after fit_dx
+        c_l = _RecorderCanvas(200)
+        c_r = _RecorderCanvas(200)
+        for pr, tg in (("to_mo", ()), ("doi", ()), ("buon", ()), ("hanh_dien", ())):
+            st = _bs(pr, tg)
+            rec = f"recover_{cm.choose_recover_style(st, reason='drop')}"
+            for prog in (0.12, 0.36):
+                ph_r = 1 if (pr == "doi" and prog == 0.12) else 0
+                pet_canvas.render_pet_frame(
+                    c_l, st, phase=0, facing=-1,
+                    climb_mode="recover", wall_side="left",
+                    climb_effect=rec, climb_progress=prog,
+                    fall_reason="drop",
+                )
+                pet_canvas.render_pet_frame(
+                    c_r, st, phase=ph_r, facing=1,
+                    climb_mode="recover", wall_side="left",
+                    climb_effect=rec, climb_progress=prog,
+                    fall_reason="drop",
+                )
+                for pl, pr_poly in zip(_extract_polygons(c_l), _extract_polygons(c_r)):
+                    for (xl, yl), (xr, yr) in zip(pl, pr_poly):
+                        self.assertLessEqual(abs((200.0 - xl) - xr), 1.5, f"{pr}/p={prog}")
+                        self.assertLessEqual(abs(yl - yr), 1.5, f"{pr}/p={prog}")
+
 
 if __name__ == "__main__":
     unittest.main()

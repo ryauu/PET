@@ -1057,6 +1057,8 @@ FALL_VISUAL_PROFILES: dict[str, dict[str, object]] = {
         "dust_scale": 1.0,
         "fall_shake": False,
         "fall_mark": "sparkle",
+        "fit_scale": 1.0,
+        "fit_dx": -0.35,
     },
     "phan_khich": {
         "eyes": "sparkle_wide",
@@ -1068,6 +1070,8 @@ FALL_VISUAL_PROFILES: dict[str, dict[str, object]] = {
         "dust_scale": 1.3,
         "fall_shake": False,
         "fall_mark": "sparkle",
+        "fit_scale": 0.95,
+        "fit_dx": -0.5,
     },
     "hanh_dien": {
         "eyes": "confident_smile",
@@ -1079,6 +1083,8 @@ FALL_VISUAL_PROFILES: dict[str, dict[str, object]] = {
         "dust_scale": 0.9,
         "fall_shake": False,
         "fall_mark": "none",
+        "fit_scale": 1.0,
+        "fit_dx": -1.3,
     },
     "to_mo": {
         "eyes": "wide_tilt",
@@ -1090,6 +1096,8 @@ FALL_VISUAL_PROFILES: dict[str, dict[str, object]] = {
         "dust_scale": 0.9,
         "fall_shake": False,
         "fall_mark": "question",
+        "fit_scale": 0.99,
+        "fit_dx": -4.0,
     },
     "binh_thuong": {
         "eyes": "wide_shaky",
@@ -1101,6 +1109,8 @@ FALL_VISUAL_PROFILES: dict[str, dict[str, object]] = {
         "dust_scale": 1.0,
         "fall_shake": False,
         "fall_mark": "bang",
+        "fit_scale": 0.99,
+        "fit_dx": 0.0,
     },
     "doi": {
         "eyes": "glare_side",
@@ -1112,6 +1122,8 @@ FALL_VISUAL_PROFILES: dict[str, dict[str, object]] = {
         "dust_scale": 1.0,
         "fall_shake": False,
         "fall_mark": "none",
+        "fit_scale": 0.93,
+        "fit_dx": 3.7,
     },
     "buon": {
         "eyes": "downcast",
@@ -1123,6 +1135,8 @@ FALL_VISUAL_PROFILES: dict[str, dict[str, object]] = {
         "dust_scale": 0.8,
         "fall_shake": False,
         "fall_mark": "none",
+        "fit_scale": 0.98,
+        "fit_dx": 1.5,
     },
     "tui": {
         "eyes": "teary",
@@ -1134,6 +1148,8 @@ FALL_VISUAL_PROFILES: dict[str, dict[str, object]] = {
         "dust_scale": 0.8,
         "fall_shake": False,
         "fall_mark": "none",
+        "fit_scale": 0.98,
+        "fit_dx": 1.3,
     },
     "so_set": {
         "eyes": "wide_shaky",
@@ -1145,6 +1161,8 @@ FALL_VISUAL_PROFILES: dict[str, dict[str, object]] = {
         "dust_scale": 0.9,
         "fall_shake": True,
         "fall_mark": "bang",
+        "fit_scale": 0.96,
+        "fit_dx": 0.4,
     },
     "met": {
         "eyes": "droopy",
@@ -1156,6 +1174,8 @@ FALL_VISUAL_PROFILES: dict[str, dict[str, object]] = {
         "dust_scale": 1.0,
         "fall_shake": False,
         "fall_mark": "none",
+        "fit_scale": 0.99,
+        "fit_dx": 0.4,
     },
 }
 
@@ -1424,6 +1444,13 @@ def render_pet_frame(
     elif climb_effect == "recover_brush_off":
         shake = 4.0 if (int(round(recover_sub_p * 10.0)) % 2 == 0) else -4.0
         tf["dx"] = float(tf["dx"]) + shake * scale
+
+    if use_facing and climb_effect.startswith("recover_") and recover_subphase in ("down", "get_up"):
+        fit_scale = float(profile.get("fit_scale", 1.0))  # type: ignore[arg-type]
+        fit_dx = float(profile.get("fit_dx", 0.0))  # type: ignore[arg-type]
+        dir_sign = 1.0 if eff_facing >= 0 else -1.0
+        tf["fit_scale"] = fit_scale
+        tf["dx"] = float(tf["dx"]) + fit_dx * dir_sign
 
     walk = compute_walk_offsets(phase, is_moving=eff_moving, posture=draw_state.posture)
     leg_du: dict[str, float] = walk["leg_du"]  # type: ignore[assignment]

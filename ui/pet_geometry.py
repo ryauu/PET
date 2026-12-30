@@ -258,8 +258,9 @@ def unit_to_canvas(
 
     cx = size * 0.5
     cy = size * 0.54
-    lx = base_x - cx
-    ly = (base_y - cy) * float(tf.get("squish_y", 1.0))
+    fit_scale = float(tf.get("fit_scale", 1.0))
+    lx = (base_x - cx) * fit_scale
+    ly = (base_y - cy) * float(tf.get("squish_y", 1.0)) * fit_scale
 
     tilt_rad = float(tf.get("tilt_rad", 0.0))
     cos_a = math.cos(tilt_rad)
