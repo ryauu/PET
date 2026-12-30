@@ -178,3 +178,7 @@ DROP_RECOVER_DURATIONS: dict[str, float] = {
     "so_set": 3.0,
     "met": 3.2,
 }
+
+# Temporary preview flag for slice-4c.1.3.1 (remove with unchosen eye branch after selection):
+# "A" = concave-up closed-eye arc (∪) at eye center; "B" = open eye with shrunk pupil.
+DOWN_EYE_PREVIEW_MODE: str = "A"

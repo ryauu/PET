@@ -1042,6 +1042,146 @@ def generate_drop4c13(slice_name: str, out_root: Path | None = None) -> Path:
     )
 
 
+def generate_drop4c131(slice_name: str, out_root: Path | None = None) -> Path:
+    """Render 6x8 drop-fall mirror & eye PA-A/PA-B preview sheet into design/preview/<slice>/SEND_ME.png."""
+    import tempfile
+
+    from ui import character_painter as cp
+
+    root_dir = out_root if out_root is not None else (PROJECT_DIR / "design" / "preview")
+    slice_dir = root_dir / slice_name
+    detail_dir = slice_dir / "detail"
+    detail_dir.mkdir(parents=True, exist_ok=True)
+
+    cell_w = cfg.PET_CANVAS_WIDTH
+    cell_h = cfg.PET_CANVAS_HEIGHT
+    label_h = 24
+    sample_png = _create_sample_sprite_png(detail_dir / "sample_sprite.png")
+
+    def _bs(primary: str, tags: tuple[str, ...] = ()) -> BodyState:
+        return BodyState.from_expression_dict(expressions.get_expression(primary, tags))
+
+    tiles: list[tuple[str, str, str, str, BodyState, int, str, str, float, str, str]] = []
+    # (painter_key, eye_mode, fname, label, state, facing, wall_side, effect, prog, reason, climb_mode)
+
+    # Rows 1-4: 4 down_blink=True emotions
+    for emo_lbl, primary, tags, rec in (
+        ("vui", "vui", (), "recover_laugh_bounce"),
+        ("bt", "binh_thuong", (), "recover_brush_off"),
+        ("buon", "buon", (), "recover_sit_quiet"),
+        ("+met", "binh_thuong", ("met",), "recover_tired_recover"),
+    ):
+        st = _bs(primary, tags)
+        tiles.extend([
+            ("pebble", "A", f"{primary}_{'_'.join(tags) or 'p'}_A_dn_L", f"{emo_lbl} PA-A dn L", st, -1, "left", rec, 0.12, "drop", "recover"),
+            ("pebble", "A", f"{primary}_{'_'.join(tags) or 'p'}_A_dn_R", f"{emo_lbl} PA-A dn R", st, 1, "left", rec, 0.12, "drop", "recover"),
+            ("pebble", "B", f"{primary}_{'_'.join(tags) or 'p'}_B_dn_L", f"{emo_lbl} PA-B dn L", st, -1, "left", rec, 0.12, "drop", "recover"),
+            ("pebble", "B", f"{primary}_{'_'.join(tags) or 'p'}_B_dn_R", f"{emo_lbl} PA-B dn R", st, 1, "left", rec, 0.12, "drop", "recover"),
+            ("pebble", "A", f"{primary}_{'_'.join(tags) or 'p'}_up_L", f"{emo_lbl} up L(-1)", st, -1, "left", rec, 0.36, "drop", "recover"),
+            ("pebble", "A", f"{primary}_{'_'.join(tags) or 'p'}_up_R", f"{emo_lbl} up R(+1)", st, 1, "left", rec, 0.36, "drop", "recover"),
+        ])
+
+    # Rows 5-6: 2 down_blink=False emotions (so_set, doi)
+    for emo_lbl, primary, rec in (
+        ("so_set", "so_set", "recover_cower_recover"),
+        ("doi", "doi", "recover_sulk_recover"),
+    ):
+        st = _bs(primary)
+        tiles.extend([
+            ("pebble", "A", f"{primary}_dn_L", f"{emo_lbl} dn L(-1)", st, -1, "left", rec, 0.12, "drop", "recover"),
+            ("pebble", "A", f"{primary}_dn_R", f"{emo_lbl} dn R(+1)", st, 1, "left", rec, 0.12, "drop", "recover"),
+            ("pebble", "A", f"{primary}_up_L", f"{emo_lbl} up L(-1)", st, -1, "left", rec, 0.36, "drop", "recover"),
+            ("pebble", "A", f"{primary}_up_R", f"{emo_lbl} up R(+1)", st, 1, "left", rec, 0.36, "drop", "recover"),
+            ("pebble", "A", f"{primary}_re_L", f"{emo_lbl} re L(-1)", st, -1, "left", rec, 0.80, "drop", "recover"),
+            ("pebble", "A", f"{primary}_re_R", f"{emo_lbl} re R(+1)", st, 1, "left", rec, 0.80, "drop", "recover"),
+        ])
+
+    # Row 7: Sprite drop for both default_facing=-1 and +1
+    st_bt = _bs("binh_thuong")
+    tiles.extend([
+        ("spr_l", "A", "spr_defL_dn_L", "Spr def-1 dn L", st_bt, -1, "left", "recover_brush_off", 0.12, "drop", "recover"),
+        ("spr_l", "A", "spr_defL_dn_R", "Spr def-1 dn R", st_bt, 1, "left", "recover_brush_off", 0.12, "drop", "recover"),
+        ("spr_r", "A", "spr_defR_dn_L", "Spr def+1 dn L", st_bt, -1, "left", "recover_brush_off", 0.12, "drop", "recover"),
+        ("spr_r", "A", "spr_defR_dn_R", "Spr def+1 dn R", st_bt, 1, "left", "recover_brush_off", 0.12, "drop", "recover"),
+        ("spr_l", "A", "spr_defL_up_L", "Spr def-1 up L", st_bt, -1, "left", "recover_brush_off", 0.36, "drop", "recover"),
+        ("spr_r", "A", "spr_defR_up_R", "Spr def+1 up R", st_bt, 1, "left", "recover_brush_off", 0.36, "drop", "recover"),
+    ])
+
+    # Row 8: Wall-slip unchanged (left vs right wall regardless of facing)
+    tiles.extend([
+        ("pebble", "A", "slip_WL_fL_dn", "Slip W:L f-1 dn", st_bt, -1, "left", "recover_brush_off", 0.12, "slip", "recover"),
+        ("pebble", "A", "slip_WL_fR_dn", "Slip W:L f+1 dn", st_bt, 1, "left", "recover_brush_off", 0.12, "slip", "recover"),
+        ("pebble", "A", "slip_WR_fL_dn", "Slip W:R f-1 dn", st_bt, -1, "right", "recover_brush_off", 0.12, "slip", "recover"),
+        ("pebble", "A", "slip_WR_fR_dn", "Slip W:R f+1 dn", st_bt, 1, "right", "recover_brush_off", 0.12, "slip", "recover"),
+        ("pebble", "A", "slip_WL_up", "Slip W:L up", st_bt, -1, "left", "recover_brush_off", 0.36, "slip", "recover"),
+        ("pebble", "A", "slip_WR_up", "Slip W:R up", st_bt, -1, "right", "recover_brush_off", 0.36, "slip", "recover"),
+    ])
+
+    slots: list[tuple[str, Path | None, bool]] = []
+    orig_eye_mode = cfg.DOWN_EYE_PREVIEW_MODE
+    with tempfile.TemporaryDirectory() as tmp_chars:
+        pack_l = cp.import_single_sprite(sample_png, name="MiuL", default_facing=-1, characters_dir=Path(tmp_chars) / "l")
+        pack_r = cp.import_single_sprite(sample_png, name="MiuR", default_facing=1, characters_dir=Path(tmp_chars) / "r")
+        painters = {
+            "pebble": cp.PebblePainter(),
+            "spr_l": cp.SpritePainter(pack_l),
+            "spr_r": cp.SpritePainter(pack_r),
+        }
+
+        tk_root = tk.Tk()
+        tk_root.overrideredirect(True)
+        tk_root.geometry(f"{cell_w}x{cell_h}+80+80")
+        tk_root.attributes("-topmost", True)
+        canvas = tk.Canvas(tk_root, width=cell_w, height=cell_h, bg="#f4f4f4", highlightthickness=0, bd=0)
+        canvas.pack(fill=tk.BOTH, expand=True)
+        tk_root.update_idletasks()
+        tk_root.update()
+        time.sleep(0.12)
+        tk_root.update_idletasks()
+        tk_root.update()
+
+        try:
+            for p_key, eye_mode, fname, lbl, st, fac, wall, eff, prog, reason, mode in tiles:
+                cfg.DOWN_EYE_PREVIEW_MODE = eye_mode
+                painters[p_key].draw(
+                    canvas,
+                    st,
+                    phase=0,
+                    facing=fac,
+                    blink=False,
+                    tilt_offset=0.0,
+                    is_moving=False,
+                    climb_mode=mode,
+                    wall_side=wall,
+                    climb_effect=eff,
+                    climb_progress=prog,
+                    fall_reason=reason,
+                )
+                tk_root.update_idletasks()
+                tk_root.update()
+                rows = capture_hwnd_rgb(canvas.winfo_id(), cell_w, cell_h)
+                tile_path = detail_dir / f"{fname}.png"
+                write_png(tile_path, cell_w, cell_h, rows)
+                slots.append((lbl, tile_path, False))
+                print(f"saved {tile_path}")
+        finally:
+            cfg.DOWN_EYE_PREVIEW_MODE = orig_eye_mode
+            painters["spr_l"].cleanup()
+            painters["spr_r"].cleanup()
+            tk_root.destroy()
+
+    return _compose_grid_png(
+        slots,
+        grid_cols=6,
+        grid_rows=8,
+        cell_w=cell_w,
+        cell_h=cell_h,
+        label_h=label_h,
+        ref_path=None,
+        out_path=slice_dir / "SEND_ME.png",
+    )
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Render my_pet expression previews into design/preview/<slice>/")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -1062,6 +1202,8 @@ def main() -> None:
     pc11.add_argument("--slice", default="4c.1.1", help="Target slice subfolder name under design/preview/")
     pd13 = sub.add_parser("drop4c13", help="Render 5x4 drop/down/get_up/react preview sheet + 5 APNGs")
     pd13.add_argument("--slice", default="4c.1.3", help="Target slice subfolder name under design/preview/")
+    pd131 = sub.add_parser("drop4c131", help="Render 6x8 drop-fall mirror & eye PA-A/PA-B preview sheet")
+    pd131.add_argument("--slice", default="4c.1.3.1", help="Target slice subfolder name under design/preview/")
     args = parser.parse_args()
     if args.cmd == "sheet16":
         generate_sheet16(args.slice, snout_zoom=args.snout_zoom)
@@ -1075,6 +1217,8 @@ def main() -> None:
         generate_climb4c11(args.slice)
     elif args.cmd == "drop4c13":
         generate_drop4c13(args.slice)
+    elif args.cmd == "drop4c131":
+        generate_drop4c131(args.slice)
 
 
 if __name__ == "__main__":

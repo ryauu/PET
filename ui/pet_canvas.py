@@ -344,6 +344,7 @@ def _draw_secondary_eye(
     outline_w: int,
     blink: bool,
     phase: int,
+    down_eye_mode: str = "",
 ) -> None:
     """Render left peeking eye BEFORE body so BODY_POLY naturally covers its inner side."""
     se = geo.SECONDARY_EYE
@@ -354,6 +355,22 @@ def _draw_secondary_eye(
     tilt_deg = se["tilt_deg"]
     jitter_u = (0.006 if (phase % 2 == 0) else -0.006) if state.eyes == "wide_shaky" else 0.0
     jitter_v = (-0.006 if ((phase // 2) % 2 == 0) else 0.006) if state.eyes == "wide_shaky" else 0.0
+
+    if down_eye_mode == "A":
+        _draw_line(
+            canvas,
+            [
+                (cu - rx * 0.55, cv - ry * 0.08),
+                (cu, cv + ry * 0.16),
+                (cu + rx * 0.45, cv - ry * 0.06),
+            ],
+            canvas_size=canvas_size,
+            facing=facing,
+            tf=tf,
+            fill=cfg.COLOR_OUTLINE,
+            width=outline_w,
+        )
+        return
 
     if blink:
         # Slim cheek-hugging silhouette peeking gently past cheek during blink
@@ -412,6 +429,8 @@ def _draw_secondary_eye(
     p_ratio = 0.36 if state.eyes == "wide_shaky" else se["pupil_ratio"]
     if state.posture == "tense" and state.eyes != "wide_shaky":
         p_ratio *= 0.90
+    if down_eye_mode == "B":
+        p_ratio *= 0.62
     pdu = se["pupil_du"]
     pdv = se["pupil_dv"]
     if state.eyes == "glare_side":
@@ -537,6 +556,7 @@ def _draw_main_eye(
     outline_w: int,
     blink: bool,
     phase: int,
+    down_eye_mode: str = "",
 ) -> None:
     """Render Pebble's huge main eye across all 10 eyes tokens + blink."""
     me = geo.MAIN_EYE
@@ -544,6 +564,24 @@ def _draw_main_eye(
     cv = me["cv"]
     rx = me["rx"]
     ry = me["ry"]
+
+    if down_eye_mode == "A":
+        _draw_line(
+            canvas,
+            [
+                (cu - rx * 0.62, cv - ry * 0.12),
+                (cu - rx * 0.34, cv + ry * 0.16),
+                (cu, cv + ry * 0.26),
+                (cu + rx * 0.34, cv + ry * 0.16),
+                (cu + rx * 0.62, cv - ry * 0.12),
+            ],
+            canvas_size=canvas_size,
+            facing=facing,
+            tf=tf,
+            fill=cfg.COLOR_OUTLINE,
+            width=outline_w,
+        )
+        return
 
     if blink:
         _draw_line(
@@ -599,6 +637,8 @@ def _draw_main_eye(
 
     if state.posture == "tense" and state.eyes != "wide_shaky":
         p_ratio *= 0.90
+    if down_eye_mode == "B":
+        p_ratio *= 0.62
 
     pupil = geo.make_oval_poly(
         cu + pdu + jitter_u,
@@ -1299,6 +1339,7 @@ def render_pet_frame(
     wall_side: str = "left",
     climb_effect: str = "",
     climb_progress: float = 0.0,
+    fall_reason: str = "",
 ) -> None:
     """Render BodyState onto a Tkinter Canvas with strolling, wall-climb, slip/land/recover effects."""
     canvas.delete("all")
@@ -1318,6 +1359,9 @@ def render_pet_frame(
     eff_tilt = tilt_offset
     eff_moving = is_moving
     eff_blink = blink
+    down_eye_mode = ""
+    overlay_wall_side = wall_side
+    use_facing = fall_reason in ("drop", "floor_drop")
     if climb_mode in ("climb_up", "climb_down"):
         climb_rot, eff_facing = climb_motion.compute_climb_pose(climb_mode, wall_side)
         eff_tilt = climb_rot
@@ -1333,19 +1377,31 @@ def render_pet_frame(
         eff_moving = False
         eff_blink = False
     elif climb_effect.startswith("recover_") and recover_subphase == "down":
-        eff_tilt = float(profile["down_angle"]) * (1.0 if wall_side == "left" else -1.0)  # type: ignore[arg-type]
-        eff_blink = bool(profile["down_blink"]) or blink
+        dir_sign = (1.0 if eff_facing >= 0 else -1.0) if use_facing else (1.0 if wall_side == "left" else -1.0)
+        eff_tilt = float(profile["down_angle"]) * dir_sign  # type: ignore[arg-type]
+        if bool(profile["down_blink"]):
+            mode_raw = str(getattr(cfg, "DOWN_EYE_PREVIEW_MODE", "A")).strip().upper()
+            down_eye_mode = "B" if mode_raw == "B" else "A"
+            eff_blink = False
+        else:
+            eff_blink = blink
         eff_moving = False
     elif climb_effect.startswith("recover_") and recover_subphase == "get_up":
+        dir_sign = (1.0 if eff_facing >= 0 else -1.0) if use_facing else (1.0 if wall_side == "left" else -1.0)
         steps: tuple[float, ...] = profile["getup_steps"]  # type: ignore[assignment]
-        eff_tilt = _step_angle_from_progress(steps, recover_sub_p) * (1.0 if wall_side == "left" else -1.0)
+        eff_tilt = _step_angle_from_progress(steps, recover_sub_p) * dir_sign
         eff_moving = False
     elif climb_effect == "recover_look_up":
-        eff_facing = -1 if wall_side == "left" else 1
-        eff_tilt = (-12.0 if wall_side == "left" else 12.0) * (1.0 if (phase // 4) % 2 == 0 else 0.75)
+        if use_facing:
+            eff_facing = 1 if facing >= 0 else -1
+            eff_tilt = (12.0 if eff_facing > 0 else -12.0) * (1.0 if (phase // 4) % 2 == 0 else 0.75)
+            overlay_wall_side = "left" if eff_facing < 0 else "right"
+        else:
+            eff_facing = -1 if wall_side == "left" else 1
+            eff_tilt = (-12.0 if wall_side == "left" else 12.0) * (1.0 if (phase // 4) % 2 == 0 else 0.75)
         eff_moving = False
     elif climb_effect == "recover_sulk_recover":
-        eff_facing = 1 if wall_side == "left" else -1
+        eff_facing = (1 if facing >= 0 else -1) if use_facing else (1 if wall_side == "left" else -1)
         eff_tilt = -8.0 if eff_facing > 0 else 8.0
         eff_moving = False
     elif climb_effect in ("recover_sit_quiet", "recover_cower_recover", "recover_tired_recover"):
@@ -1437,6 +1493,7 @@ def render_pet_frame(
         outline_w=outline_w,
         blink=blink,
         phase=phase,
+        down_eye_mode=down_eye_mode,
     )
 
     # 3. Thick faceted rock tail behind body (static posture offset only; no continuous wag)
@@ -1552,6 +1609,7 @@ def render_pet_frame(
         outline_w=outline_w,
         blink=blink,
         phase=phase,
+        down_eye_mode=down_eye_mode,
     )
 
     # 9. Brow
@@ -1625,7 +1683,7 @@ def render_pet_frame(
             progress=climb_progress,
             phase=phase,
             canvas_size=canvas_size,
-            wall_side=wall_side,
+            wall_side=overlay_wall_side,
             outline_w=outline_w,
             has_curious_motif=(state.expression == "curious"),
             dust_scale=float(profile["dust_scale"]),  # type: ignore[arg-type]

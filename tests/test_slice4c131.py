@@ -1,0 +1,602 @@
+"""Unit tests for Slice 4c.1.3.1: drop-fall facing mirror fix, wall-slip preservation, eye preview A/B."""
+
+from __future__ import annotations
+
+import random
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from core.body_state import BodyState
+from mind import expressions
+from ui import character_painter as cp
+from ui import climb_motion as cm
+from ui import pet_canvas
+from ui import pet_geometry as geo
+from ui import ui_config as cfg
+from ui.debug_panel import DebugPreviewController
+from ui.pet_body import PetBodyWindow
+
+
+class _RecorderCanvas:
+    def __init__(self, width: int = 200) -> None:
+        self.width = int(width)
+        self.items: list[dict[str, object]] = []
+
+    def cget(self, key: str) -> str:
+        return str(self.width) if key in ("width", "height") else ""
+
+    def delete(self, _tag: str) -> None:
+        self.items.clear()
+
+    def create_polygon(self, *args: object, **kwargs: object) -> int:
+        self.items.append({"kind": "polygon", "args": args, **kwargs})
+        return len(self.items)
+
+    def create_line(self, *args: object, **kwargs: object) -> int:
+        self.items.append({"kind": "line", "args": args, **kwargs})
+        return len(self.items)
+
+    def create_oval(self, *args: object, **kwargs: object) -> int:
+        self.items.append({"kind": "oval", "args": args, **kwargs})
+        return len(self.items)
+
+    def create_image(self, *args: object, **kwargs: object) -> int:
+        self.items.append({"kind": "image", "args": args, **kwargs})
+        return len(self.items)
+
+
+class _DummyPhoto:
+    def __init__(self, img: object) -> None:
+        self.size = getattr(img, "size", (200, 200))
+
+
+def _bs(primary: str, tags: tuple[str, ...] = ()) -> BodyState:
+    return BodyState.from_expression_dict(expressions.get_expression(primary, tags))
+
+
+def _extract_polygons(canvas: _RecorderCanvas) -> list[list[tuple[float, float]]]:
+    polys: list[list[tuple[float, float]]] = []
+    for item in canvas.items:
+        if item["kind"] == "polygon":
+            flat = item["args"][0]  # type: ignore[index]
+            pts = [(float(flat[i]), float(flat[i + 1])) for i in range(0, len(flat), 2)]
+            polys.append(pts)
+    return polys
+
+
+def _extract_items_snapshot(canvas: _RecorderCanvas) -> list[tuple[str, tuple[float, ...]]]:
+    snap: list[tuple[str, tuple[float, ...]]] = []
+    for item in canvas.items:
+        kind = str(item["kind"])
+        if kind in ("polygon", "line", "oval"):
+            coords: list[float] = []
+            for v in item["args"]:  # type: ignore[union-attr]
+                if isinstance(v, (list, tuple)):
+                    coords.extend(float(x) for x in v)
+                else:
+                    coords.append(float(v))
+            snap.append((kind, tuple(round(c, 4) for c in coords)))
+    return snap
+
+
+def _make_stub_window(
+    *,
+    real_state: BodyState,
+    preview_primary: str | None = None,
+    preview_tags: tuple[str, ...] = (),
+) -> PetBodyWindow:
+    wa = (4, 4, 1362, 724)
+    win = object.__new__(PetBodyWindow)
+    win._closed = False
+    win._hidden = False
+    win._is_moving = False
+    win._tilt_offset = 0.0
+    win._canvas_size = 200
+    win._pet_x = 200
+    win._pet_y = wa[3] - 200
+    win._facing = 1
+    win._phase = 1
+    win._last_tick_mono = 100.0
+    win._last_floor_poll_mono = 100.0
+    win._allow_window_climb = False
+    win._playful_climb = False
+    win._drop_fall = True
+    win._debug_floor_override = False
+    win._deferred_floor_change = False
+    win._drag_origin = None
+    win._drag_moved = False
+    win._walk_ticks_left = 10
+    win._rng = random.Random(7)
+    win._current_state = real_state
+    win.preview = DebugPreviewController()
+    if preview_primary is not None:
+        win.preview.set_preview(preview_primary, preview_tags)
+    win.climb = cm.ClimbController(rng=random.Random(7))
+    win.floor_tracker = cm.FloorTracker(wa)
+    win.engine = mock.MagicMock()
+    win.engine.get_body_state.return_value = real_state
+    win.root = mock.MagicMock()
+    win.root.winfo_screenwidth.return_value = 1366
+    win.root.winfo_screenheight.return_value = 768
+    win.canvas = mock.MagicMock()
+    win.bubble_win = mock.MagicMock()
+    win.bubble_win.winfo_ismapped.return_value = False
+    win.bubble_actions = mock.MagicMock()
+    win.bubble_actions.winfo_children.return_value = []
+    win.input_win = mock.MagicMock()
+    win.input_win.winfo_ismapped.return_value = False
+    win.teach_frame = mock.MagicMock()
+    win.restore_win = mock.MagicMock()
+    win.painter = mock.MagicMock()
+    win.debug_panel = None
+    win.character_dialog = None
+    win.on_close = None
+    win._anim_timer_id = None
+    win._bubble_timer_id = None
+    win._reschedule_tick = mock.MagicMock()  # type: ignore[method-assign]
+    win._schedule_tick = mock.MagicMock()  # type: ignore[method-assign]
+    win._raw_work_area = mock.MagicMock(return_value=wa)  # type: ignore[method-assign]
+    win._work_area = mock.MagicMock(return_value=wa)  # type: ignore[method-assign]
+    win._reposition_popups = mock.MagicMock()  # type: ignore[method-assign]
+    return win
+
+
+class TestSlice4c131(unittest.TestCase):
+    def test_1_pebble_drop_mirror_symmetry_down_and_get_up(self) -> None:
+        """Drop/floor_drop mirror across x=100 (<=1.5 px) for facing=-1/+1 in down & get_up, independent of wall_side."""
+        c_left = _RecorderCanvas(200)
+        c_right = _RecorderCanvas(200)
+        emotions = (
+            ("binh_thuong", ()),
+            ("vui", ()),
+            ("buon", ()),
+            ("binh_thuong", ("met",)),
+            ("to_mo", ()),
+            ("hanh_dien", ()),
+            ("phan_khich", ()),
+            ("tui", ()),
+            ("doi", ()),
+            ("so_set", ()),
+        )
+        for eye_mode in ("A", "B"):
+            with mock.patch.object(cfg, "DOWN_EYE_PREVIEW_MODE", eye_mode):
+                for reason in ("drop", "floor_drop"):
+                    for primary, tags in emotions:
+                        st = _bs(primary, tags)
+                        rec = f"recover_{cm.choose_recover_style(st, reason=reason)}"
+                        for prog in (0.12, 0.36):
+                            phase_l = 0
+                            phase_r = (
+                                1
+                                if (primary == "so_set" or (primary == "doi" and prog == 0.12))
+                                else 0
+                            )
+                            for wall in ("left", "right"):
+                                pet_canvas.render_pet_frame(
+                                    c_left, st, phase=phase_l, facing=-1,
+                                    climb_mode="recover", wall_side=wall,
+                                    climb_effect=rec, climb_progress=prog,
+                                    fall_reason=reason,
+                                )
+                                pet_canvas.render_pet_frame(
+                                    c_right, st, phase=phase_r, facing=1,
+                                    climb_mode="recover", wall_side=wall,
+                                    climb_effect=rec, climb_progress=prog,
+                                    fall_reason=reason,
+                                )
+                                polys_l = _extract_polygons(c_left)
+                                polys_r = _extract_polygons(c_right)
+                                self.assertEqual(
+                                    len(polys_l), len(polys_r),
+                                    f"poly count mismatch {eye_mode}/{reason}/{primary}/{tags}/p={prog}/w={wall}",
+                                )
+                                for p_idx, (pl, pr) in enumerate(zip(polys_l, polys_r)):
+                                    self.assertEqual(len(pl), len(pr))
+                                    # so_set compares phase=0 vs phase=1 (opposite cower shiver);
+                                    # wide_shaky eye jitter_u adds +-0.006/0.008 in unit space before mirror.
+                                    is_shaky_eye = (
+                                        primary == "so_set"
+                                        and p_idx in (0, 1, 9, 10)
+                                    )
+                                    tol = 2.5 if is_shaky_eye else 1.5
+                                    for (xl, yl), (xr, yr) in zip(pl, pr):
+                                        self.assertLessEqual(
+                                            abs((200.0 - xl) - xr), tol,
+                                            f"x mirror err {eye_mode}/{reason}/{primary}/p={prog}/w={wall}/poly={p_idx}",
+                                        )
+                                        self.assertLessEqual(
+                                            abs(yl - yr), tol,
+                                            f"y mirror err {eye_mode}/{reason}/{primary}/p={prog}/w={wall}/poly={p_idx}",
+                                        )
+
+                            # Independence of wall_side on drop/floor_drop
+                            for fac in (-1, 1):
+                                pet_canvas.render_pet_frame(
+                                    c_left, st, phase=0, facing=fac,
+                                    climb_mode="recover", wall_side="left",
+                                    climb_effect=rec, climb_progress=prog,
+                                    fall_reason=reason,
+                                )
+                                pet_canvas.render_pet_frame(
+                                    c_right, st, phase=0, facing=fac,
+                                    climb_mode="recover", wall_side="right",
+                                    climb_effect=rec, climb_progress=prog,
+                                    fall_reason=reason,
+                                )
+                                self.assertEqual(
+                                    _extract_items_snapshot(c_left),
+                                    _extract_items_snapshot(c_right),
+                                    f"wall_side leaked on {reason}/{primary}/fac={fac}/p={prog}",
+                                )
+
+    def test_2_pebble_wall_slip_blocked_empty_and_unknown_unchanged(self) -> None:
+        """slip, blocked, empty '', and unknown fall_reason match baseline wall_side behavior exactly."""
+        c_base = _RecorderCanvas(200)
+        c_test = _RecorderCanvas(200)
+        cases = (
+            (_bs("binh_thuong"), "recover_brush_off", 0.12),
+            (_bs("binh_thuong"), "recover_brush_off", 0.36),
+            (_bs("to_mo"), "recover_look_up", 0.80),
+            (_bs("doi"), "recover_sulk_recover", 0.80),
+            (_bs("so_set"), "recover_cower_recover", 0.12),
+        )
+        for st, rec, prog in cases:
+            for wall in ("left", "right"):
+                for fac in (-1, 1):
+                    pet_canvas.render_pet_frame(
+                        c_base, st, phase=0, facing=fac,
+                        climb_mode="recover", wall_side=wall,
+                        climb_effect=rec, climb_progress=prog,
+                    )
+                    base_snap = _extract_items_snapshot(c_base)
+                    for reason in ("slip", "blocked", "", "unknown_value"):
+                        pet_canvas.render_pet_frame(
+                            c_test, st, phase=0, facing=fac,
+                            climb_mode="recover", wall_side=wall,
+                            climb_effect=rec, climb_progress=prog,
+                            fall_reason=reason,
+                        )
+                        self.assertEqual(
+                            _extract_items_snapshot(c_test),
+                            base_snap,
+                            f"mismatch for {reason!r}/{rec}/w={wall}/fac={fac}/p={prog}",
+                        )
+
+        # Confirm wall_side="left" vs "right" genuinely flips tilt direction on slip.
+        pet_canvas.render_pet_frame(
+            c_base, _bs("binh_thuong"), phase=0, facing=-1,
+            climb_mode="recover", wall_side="left",
+            climb_effect="recover_brush_off", climb_progress=0.12,
+            fall_reason="slip",
+        )
+        pet_canvas.render_pet_frame(
+            c_test, _bs("binh_thuong"), phase=0, facing=-1,
+            climb_mode="recover", wall_side="right",
+            climb_effect="recover_brush_off", climb_progress=0.12,
+            fall_reason="slip",
+        )
+        self.assertNotEqual(_extract_items_snapshot(c_base), _extract_items_snapshot(c_test))
+
+    def test_3_pebble_react_look_up_and_sulk_follow_facing_on_drop(self) -> None:
+        """recover_look_up & recover_sulk_recover mirror across x=100 on drop and move '?' overlay to facing side."""
+        c_l = _RecorderCanvas(200)
+        c_r = _RecorderCanvas(200)
+        for reason in ("drop", "floor_drop"):
+            for primary, rec in (("to_mo", "recover_look_up"), ("doi", "recover_sulk_recover")):
+                st = _bs(primary)
+                for wall in ("left", "right"):
+                    pet_canvas.render_pet_frame(
+                        c_l, st, phase=0, facing=-1,
+                        climb_mode="recover", wall_side=wall,
+                        climb_effect=rec, climb_progress=0.80,
+                        fall_reason=reason,
+                    )
+                    pet_canvas.render_pet_frame(
+                        c_r, st, phase=0, facing=1,
+                        climb_mode="recover", wall_side=wall,
+                        climb_effect=rec, climb_progress=0.80,
+                        fall_reason=reason,
+                    )
+                    polys_l = _extract_polygons(c_l)
+                    polys_r = _extract_polygons(c_r)
+                    self.assertEqual(len(polys_l), len(polys_r))
+                    for pl, pr in zip(polys_l, polys_r):
+                        for (xl, yl), (xr, yr) in zip(pl, pr):
+                            self.assertLessEqual(abs((200.0 - xl) - xr), 1.5)
+                            self.assertLessEqual(abs(yl - yr), 1.5)
+
+        # Verify '?' overlay uses facing side when curious motif is absent (binh_thuong + recover_look_up).
+        st_plain = _bs("binh_thuong")
+        pet_canvas.render_pet_frame(
+            c_l, st_plain, phase=0, facing=-1,
+            climb_mode="recover", wall_side="right",
+            climb_effect="recover_look_up", climb_progress=0.80,
+            fall_reason="drop",
+        )
+        pet_canvas.render_pet_frame(
+            c_r, st_plain, phase=0, facing=1,
+            climb_mode="recover", wall_side="left",
+            climb_effect="recover_look_up", climb_progress=0.80,
+            fall_reason="drop",
+        )
+        # Last oval is the dot under '?'
+        dot_l = [it for it in c_l.items if it["kind"] == "oval"][-1]["args"]
+        dot_r = [it for it in c_r.items if it["kind"] == "oval"][-1]["args"]
+        cx_l = (float(dot_l[0]) + float(dot_l[2])) * 0.5  # type: ignore[index]
+        cx_r = (float(dot_r[0]) + float(dot_r[2])) * 0.5  # type: ignore[index]
+        self.assertLess(cx_l, 100.0)
+        self.assertGreater(cx_r, 100.0)
+        self.assertAlmostEqual(cx_l, 0.22 * 200.0, delta=2.0)
+        self.assertAlmostEqual(cx_r, 0.78 * 200.0, delta=2.0)
+
+    @unittest.skipUnless(cp.is_pillow_available(), "Pillow required for SpritePainter test")
+    def test_4_sprite_angle_sign_both_default_facings(self) -> None:
+        """Sprite angles flip strictly with on-screen facing on drop/floor_drop for both default_facing=-1/+1."""
+        from PIL import Image
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            src = tmp_path / "spr.png"
+            Image.new("RGBA", (120, 120), (140, 150, 160, 255)).save(src, format="PNG")
+            canvas = _RecorderCanvas(200)
+            st_bt = _bs("binh_thuong")
+            st_tm = _bs("to_mo")
+            st_doi = _bs("doi")
+
+            for def_fac in (-1, 1):
+                pack = cp.import_single_sprite(
+                    src, name=f"Miu{def_fac}", default_facing=def_fac,
+                    characters_dir=tmp_path / f"chars_{def_fac}",
+                )
+                painter = cp.SpritePainter(pack)
+                captured: list[tuple[bool, float]] = []
+
+                def _spy(
+                    *,
+                    image_key: str,
+                    canvas_size: int,
+                    mirror: bool,
+                    squish_y: float,
+                    angle_deg: float,
+                ) -> _DummyPhoto:
+                    captured.append((mirror, angle_deg))
+                    return _DummyPhoto(None)
+
+                try:
+                    with mock.patch.object(painter, "_get_transformed_photo", side_effect=_spy):
+                        # Drop & floor_drop: angle follows facing regardless of wall_side and default_facing
+                        for reason in ("drop", "floor_drop"):
+                            for prog in (0.12, 0.36):
+                                for wall in ("left", "right"):
+                                    captured.clear()
+                                    painter.draw(
+                                        canvas, st_bt, phase=0, facing=-1,
+                                        climb_mode="recover", wall_side=wall,
+                                        climb_effect="recover_brush_off", climb_progress=prog,
+                                        fall_reason=reason,
+                                    )
+                                    mir_l, ang_l = captured[-1]
+                                    captured.clear()
+                                    painter.draw(
+                                        canvas, st_bt, phase=0, facing=1,
+                                        climb_mode="recover", wall_side=wall,
+                                        climb_effect="recover_brush_off", climb_progress=prog,
+                                        fall_reason=reason,
+                                    )
+                                    mir_r, ang_r = captured[-1]
+                                    self.assertEqual(mir_l, (-1 != def_fac))
+                                    self.assertEqual(mir_r, (1 != def_fac))
+                                    self.assertLess(ang_l, 0.0, f"def={def_fac}/{reason}/p={prog}/w={wall}")
+                                    self.assertGreater(ang_r, 0.0, f"def={def_fac}/{reason}/p={prog}/w={wall}")
+                                    self.assertAlmostEqual(ang_l, -ang_r, places=4)
+
+                        # Wall slip / empty fallback: angle follows wall_side
+                        for reason in ("slip", ""):
+                            for fac in (-1, 1):
+                                captured.clear()
+                                painter.draw(
+                                    canvas, st_bt, phase=0, facing=fac,
+                                    climb_mode="recover", wall_side="left",
+                                    climb_effect="recover_brush_off", climb_progress=0.12,
+                                    fall_reason=reason,
+                                )
+                                _, ang_wl = captured[-1]
+                                captured.clear()
+                                painter.draw(
+                                    canvas, st_bt, phase=0, facing=fac,
+                                    climb_mode="recover", wall_side="right",
+                                    climb_effect="recover_brush_off", climb_progress=0.12,
+                                    fall_reason=reason,
+                                )
+                                _, ang_wr = captured[-1]
+                                self.assertGreater(ang_wl, 0.0)
+                                self.assertLess(ang_wr, 0.0)
+                                self.assertAlmostEqual(ang_wl, -ang_wr, places=4)
+
+                        # react: recover_look_up and recover_sulk_recover follow facing on drop, wall_side on slip
+                        for st_r, rec, drop_left_sign, slip_wl_sign in (
+                            (st_tm, "recover_look_up", -1, -1),
+                            (st_doi, "recover_sulk_recover", 1, -1),
+                        ):
+                            captured.clear()
+                            painter.draw(
+                                canvas, st_r, phase=0, facing=-1,
+                                climb_mode="recover", wall_side="right",
+                                climb_effect=rec, climb_progress=0.80,
+                                fall_reason="drop",
+                            )
+                            _, ang_drop_l = captured[-1]
+                            captured.clear()
+                            painter.draw(
+                                canvas, st_r, phase=0, facing=1,
+                                climb_mode="recover", wall_side="left",
+                                climb_effect=rec, climb_progress=0.80,
+                                fall_reason="drop",
+                            )
+                            _, ang_drop_r = captured[-1]
+                            self.assertAlmostEqual(ang_drop_l, -ang_drop_r, places=4)
+                            self.assertGreater(ang_drop_l * drop_left_sign, 0.0)
+
+                            captured.clear()
+                            painter.draw(
+                                canvas, st_r, phase=0, facing=1,
+                                climb_mode="recover", wall_side="left",
+                                climb_effect=rec, climb_progress=0.80,
+                                fall_reason="slip",
+                            )
+                            _, ang_slip_l = captured[-1]
+                            self.assertGreater(ang_slip_l * slip_wl_sign, 0.0)
+                finally:
+                    painter.cleanup()
+
+    def test_5_pet_body_window_forwards_fall_reason_all_three_paths(self) -> None:
+        """All 3 active painter.draw call sites in PetBodyWindow pass climb.state.fall_reason."""
+        st = _bs("binh_thuong")
+
+        # Path 1: render()
+        win1 = _make_stub_window(real_state=st)
+        win1.climb.state.mode = "recover"
+        win1.climb.state.fall_reason = "drop"
+        win1.climb.state.recover_style = "brush_off"
+        win1.climb.state.sub_elapsed_sec = 0.2
+        win1.climb.state.sub_duration_sec = 2.0
+        win1.render(st)
+        self.assertEqual(win1.painter.draw.call_args.kwargs["fall_reason"], "drop")
+
+        # Path 2: _step_animation() with preview active (override branch)
+        win2 = _make_stub_window(real_state=st, preview_primary="vui")
+        win2.climb.state.mode = "recover"
+        win2.climb.state.fall_reason = "drop"
+        win2.climb.state.recover_style = "laugh_bounce"
+        win2.climb.state.sub_elapsed_sec = 0.2
+        win2.climb.state.sub_duration_sec = 2.0
+        with mock.patch("ui.pet_body.time.monotonic", return_value=100.05):
+            win2._step_animation()
+        self.assertEqual(win2.painter.draw.call_args.kwargs["fall_reason"], "drop")
+
+        # Path 3: _step_animation() normal branch
+        win3 = _make_stub_window(real_state=st)
+        win3.climb.state.mode = "recover"
+        win3.climb.state.fall_reason = "floor_drop"
+        win3.climb.state.recover_style = "brush_off"
+        win3.climb.state.sub_elapsed_sec = 0.2
+        win3.climb.state.sub_duration_sec = 2.0
+        with mock.patch("ui.pet_body.time.monotonic", return_value=100.05):
+            win3._step_animation()
+        self.assertEqual(win3.painter.draw.call_args.kwargs["fall_reason"], "floor_drop")
+
+    def test_6_down_eye_options_a_and_b_and_buon_met_visibility(self) -> None:
+        """PA-A draws concave-up (∪) arc at outline width; PA-B keeps open eye with shrunk pupil; non-blink identical."""
+        c = _RecorderCanvas(200)
+        outline_w = geo.compute_outline_width(200)
+
+        # Direct unrotated PA-A geometry check: concave-up ∪ means middle vertex y > both endpoints y
+        with mock.patch.object(cfg, "DOWN_EYE_PREVIEW_MODE", "A"):
+            pet_canvas._draw_main_eye(
+                c, _bs("binh_thuong"), canvas_size=200, facing=-1,
+                tf={"dx": 0.0, "dy": 0.0, "tilt_rad": 0.0, "squish_y": 1.0},
+                outline_w=outline_w, blink=False, phase=0, down_eye_mode="A",
+            )
+            self.assertEqual(len(c.items), 1)
+            self.assertEqual(c.items[0]["kind"], "line")
+            self.assertEqual(c.items[0]["width"], outline_w)
+            pts = c.items[0]["args"][0]  # type: ignore[index]
+            ys = [float(pts[i + 1]) for i in range(0, len(pts), 2)]
+            self.assertGreater(ys[len(ys) // 2], ys[0])
+            self.assertGreater(ys[len(ys) // 2], ys[-1])
+
+        # Full render bounds + PA-A/PA-B behavior on all 4 down_blink=True emotions
+        blink_emos = (
+            ("vui", (), "recover_laugh_bounce"),
+            ("binh_thuong", (), "recover_brush_off"),
+            ("buon", (), "recover_sit_quiet"),
+            ("binh_thuong", ("met",), "recover_tired_recover"),
+        )
+        for primary, tags, rec in blink_emos:
+            st = _bs(primary, tags)
+            with mock.patch.object(cfg, "DOWN_EYE_PREVIEW_MODE", "A"):
+                pet_canvas.render_pet_frame(
+                    c, st, phase=0, facing=-1,
+                    climb_mode="recover", wall_side="left",
+                    climb_effect=rec, climb_progress=0.12,
+                    fall_reason="drop",
+                )
+                polys_a = _extract_polygons(c)
+                for item in c.items:
+                    if item["kind"] in ("polygon", "line", "oval"):
+                        coords = item["args"][0] if isinstance(item["args"][0], (list, tuple)) else item["args"]  # type: ignore[index]
+                        for val in coords:
+                            self.assertGreaterEqual(float(val), -0.5)
+                            self.assertLessEqual(float(val), 200.5)
+
+            with mock.patch.object(cfg, "DOWN_EYE_PREVIEW_MODE", "B"):
+                pet_canvas.render_pet_frame(
+                    c, st, phase=0, facing=-1,
+                    climb_mode="recover", wall_side="left",
+                    climb_effect=rec, climb_progress=0.12,
+                    fall_reason="drop",
+                )
+                polys_b = _extract_polygons(c)
+                self.assertGreater(len(polys_b), len(polys_a))
+                for item in c.items:
+                    if item["kind"] in ("polygon", "line", "oval"):
+                        coords = item["args"][0] if isinstance(item["args"][0], (list, tuple)) else item["args"]  # type: ignore[index]
+                        for val in coords:
+                            self.assertGreaterEqual(float(val), -0.5)
+                            self.assertLessEqual(float(val), 200.5)
+
+        # Verify PA-B shrunk pupil stays visibly exposed below droopy lid (met) & downcast (buon)
+        tf_zero = {"dx": 0.0, "dy": 0.0, "tilt_rad": 0.0, "squish_y": 1.0}
+        for label, st in (("buon", _bs("buon")), ("met", _bs("binh_thuong", ("met",)))):
+            c.delete("all")
+            pet_canvas._draw_main_eye(
+                c, st, canvas_size=200, facing=-1, tf=tf_zero,
+                outline_w=outline_w, blink=False, phase=0, down_eye_mode="",
+            )
+            norm_polys = _extract_polygons(c)
+            norm_h = max(y for _, y in norm_polys[1]) - min(y for _, y in norm_polys[1])
+
+            c.delete("all")
+            pet_canvas._draw_main_eye(
+                c, st, canvas_size=200, facing=-1, tf=tf_zero,
+                outline_w=outline_w, blink=False, phase=0, down_eye_mode="B",
+            )
+            b_polys = _extract_polygons(c)
+            # b_polys[0]=sclera, b_polys[1]=pupil, b_polys[2]=lid (only for droopy/met)
+            pupil_ys = [y for _, y in b_polys[1]]
+            b_h = max(pupil_ys) - min(pupil_ys)
+            self.assertLess(b_h, norm_h, f"{label} PA-B pupil should be smaller than normal")
+            self.assertGreater(b_h, 15.0, f"{label} PA-B pupil too small")
+            if len(b_polys) >= 3:
+                lid_bottom_y = max(y for _, y in b_polys[2])
+                self.assertGreater(
+                    max(pupil_ys), lid_bottom_y + 10.0,
+                    f"{label} PA-B pupil hidden under eyelid",
+                )
+
+        # down_blink=False emotions produce identical output in PA-A and PA-B
+        for primary, rec in (("so_set", "recover_cower_recover"), ("doi", "recover_sulk_recover")):
+            st = _bs(primary)
+            with mock.patch.object(cfg, "DOWN_EYE_PREVIEW_MODE", "A"):
+                pet_canvas.render_pet_frame(
+                    c, st, phase=0, facing=-1,
+                    climb_mode="recover", wall_side="left",
+                    climb_effect=rec, climb_progress=0.12,
+                    fall_reason="drop",
+                )
+                snap_a = _extract_items_snapshot(c)
+            with mock.patch.object(cfg, "DOWN_EYE_PREVIEW_MODE", "B"):
+                pet_canvas.render_pet_frame(
+                    c, st, phase=0, facing=-1,
+                    climb_mode="recover", wall_side="left",
+                    climb_effect=rec, climb_progress=0.12,
+                    fall_reason="drop",
+                )
+                snap_b = _extract_items_snapshot(c)
+            self.assertEqual(snap_a, snap_b)
+
+
+if __name__ == "__main__":
+    unittest.main()

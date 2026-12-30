@@ -68,6 +68,7 @@ class CharacterPainter(Protocol):
         wall_side: str = "left",
         climb_effect: str = "",
         climb_progress: float = 0.0,
+        fall_reason: str = "",
     ) -> None: ...
 
     def cleanup(self) -> None: ...
@@ -90,6 +91,7 @@ class PebblePainter:
         wall_side: str = "left",
         climb_effect: str = "",
         climb_progress: float = 0.0,
+        fall_reason: str = "",
     ) -> None:
         pet_canvas.render_pet_frame(
             canvas,
@@ -103,6 +105,7 @@ class PebblePainter:
             wall_side=wall_side,
             climb_effect=climb_effect,
             climb_progress=climb_progress,
+            fall_reason=fall_reason,
         )
 
     def cleanup(self) -> None:
@@ -779,6 +782,7 @@ class SpritePainter:
         wall_side: str = "left",
         climb_effect: str = "",
         climb_progress: float = 0.0,
+        fall_reason: str = "",
     ) -> None:
         _ = blink
         canvas.delete("all")
@@ -789,6 +793,8 @@ class SpritePainter:
         recover_sub_p = 0.0
         if climb_effect.startswith("recover_"):
             recover_subphase, recover_sub_p = climb_motion.get_recover_subphase(climb_progress)
+        use_facing = fall_reason in ("drop", "floor_drop")
+        overlay_wall_side = wall_side
 
         if climb_mode in ("climb_up", "climb_down"):
             climb_rot, eff_facing = climb_motion.compute_climb_pose(climb_mode, wall_side)
@@ -829,8 +835,9 @@ class SpritePainter:
                 else 0.0
             )
             dy = 0.0
+            dir_sign = (1.0 if facing >= 0 else -1.0) if use_facing else (1.0 if wall_side == "left" else -1.0)
             angle_deg = _quantize(
-                float(profile["down_angle"]) * (1.0 if wall_side == "left" else -1.0),  # type: ignore[arg-type]
+                float(profile["down_angle"]) * dir_sign,  # type: ignore[arg-type]
                 cfg.CLIMB_ANGLE_STEP_DEG,
             )
             squish_y = _quantize(0.84 if state.primary == "so_set" else 0.94, cfg.CHARACTER_SQUISH_STEP)
@@ -840,8 +847,9 @@ class SpritePainter:
             steps: tuple[float, ...] = profile["getup_steps"]  # type: ignore[assignment]
             dx = 0.0
             dy = 0.0
+            dir_sign = (1.0 if facing >= 0 else -1.0) if use_facing else (1.0 if wall_side == "left" else -1.0)
             angle_deg = _quantize(
-                pet_canvas._step_angle_from_progress(steps, recover_sub_p) * (1.0 if wall_side == "left" else -1.0),
+                pet_canvas._step_angle_from_progress(steps, recover_sub_p) * dir_sign,
                 cfg.CLIMB_ANGLE_STEP_DEG,
             )
             squish_y = _quantize(0.94 if recover_sub_p < 0.5 else 1.02, cfg.CHARACTER_SQUISH_STEP)
@@ -857,16 +865,21 @@ class SpritePainter:
             mirror = (1 if facing >= 0 else -1) != (1 if self.pack.default_facing >= 0 else -1)
             shadow_scale = 0.78 if beat in (0, 2) else 1.05
         elif climb_effect == "recover_look_up":
-            eff_facing = -1 if wall_side == "left" else 1
+            if use_facing:
+                eff_facing = 1 if facing >= 0 else -1
+                tilt_raw = (12.0 if eff_facing > 0 else -12.0) * (1.0 if (phase // 4) % 2 == 0 else 0.75)
+                overlay_wall_side = "left" if eff_facing < 0 else "right"
+            else:
+                eff_facing = -1 if wall_side == "left" else 1
+                tilt_raw = (-12.0 if wall_side == "left" else 12.0) * (1.0 if (phase // 4) % 2 == 0 else 0.75)
             dx = 0.0
             dy = 0.0
-            tilt_raw = (-12.0 if wall_side == "left" else 12.0) * (1.0 if (phase // 4) % 2 == 0 else 0.75)
             angle_deg = _quantize(tilt_raw, cfg.CLIMB_ANGLE_STEP_DEG)
             squish_y = 1.0
             mirror = (1 if eff_facing >= 0 else -1) != (1 if self.pack.default_facing >= 0 else -1)
             shadow_scale = 0.0
         elif climb_effect == "recover_sulk_recover":
-            eff_facing = 1 if wall_side == "left" else -1
+            eff_facing = (1 if facing >= 0 else -1) if use_facing else (1 if wall_side == "left" else -1)
             dx = 0.0
             dy = 0.0
             angle_deg = -8.0 if eff_facing > 0 else 8.0
@@ -976,7 +989,7 @@ class SpritePainter:
                     phase=phase,
                     pack=self.pack,
                     canvas_size=canvas_size,
-                    wall_side=wall_side,
+                    wall_side=overlay_wall_side,
                     has_curious_motif=(state.expression == "curious"),
                     dust_scale=float(profile["dust_scale"]),  # type: ignore[arg-type]
                     fall_mark=str(profile["fall_mark"]),

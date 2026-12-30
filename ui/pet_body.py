@@ -443,6 +443,7 @@ class PetBodyWindow:
             wall_side=self.climb.state.wall_side,
             climb_effect=self.climb.current_effect(),
             climb_progress=self.climb.current_progress(),
+            fall_reason=self.climb.state.fall_reason,
         )
         if shown.bubble_text:
             self._show_bubble(shown.bubble_text, shown.bubble_kind, shown.bubble_data)
@@ -1115,6 +1116,7 @@ class PetBodyWindow:
                         wall_side=self.climb.state.wall_side,
                         climb_effect=self.climb.current_effect(),
                         climb_progress=self.climb.current_progress(),
+                        fall_reason=self.climb.state.fall_reason,
                     )
                 else:
                     if self.climb.state.mode != "idle":
@@ -1218,6 +1220,7 @@ class PetBodyWindow:
                     wall_side=self.climb.state.wall_side,
                     climb_effect=self.climb.current_effect(),
                     climb_progress=self.climb.current_progress(),
+                    fall_reason=self.climb.state.fall_reason,
                 )
                 if self.debug_panel is not None and (self._phase % 5 == 0):
                     self.debug_panel.refresh()
