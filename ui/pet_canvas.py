@@ -1058,6 +1058,39 @@ def compute_drop_land_pose(profile: Mapping[str, object], progress: float) -> tu
     return (ang, squish_y)
 
 
+def compute_slip_land_pose(profile: Mapping[str, object], progress: float) -> tuple[float, float]:
+    """Return (abs_angle_deg, squish_y) easing monotonically from 90 deg -> down_angle during 0.30s slip land."""
+    p = min(1.0, max(0.0, float(progress)))
+    down_ang = float(profile["down_angle"])  # type: ignore[arg-type]
+    ang = 90.0 + (down_ang - 90.0) * p
+    squish_y = 0.80 + 0.10 * p
+    return (ang, squish_y)
+
+
+def _slip_profile_key(state: BodyState) -> str:
+    return "met" if "met" in state.tags else state.primary
+
+
+# Pebble-only stroke-safe anti-overflow tuples (fit_scale, fit_dx_wall_sign, fit_dy)
+# for wall-slip/blocked fall -> land -> down -> get_up -> react (separate from drop/floor_drop).
+SLIP_FIT_PROFILES: dict[tuple[str, str], tuple[float, float, float]] = {
+    ("climb_up", "vui"): (0.96, -3.6, -6.8),
+    ("climb_up", "phan_khich"): (0.90, -3.7, -0.4),
+    ("climb_up", "hanh_dien"): (0.97, -5.7, -2.4),
+    ("climb_up", "to_mo"): (0.99, 3.6, -8.8),
+    ("climb_up", "binh_thuong"): (0.96, -3.8, -6.4),
+    ("climb_up", "buon"): (0.94, 0.3, -13.3),
+    ("climb_up", "tui"): (0.94, 0.2, -12.2),
+    ("climb_down", "vui"): (0.98, -0.4, -0.4),
+    ("climb_down", "phan_khich"): (0.94, -0.5, 5.4),
+    ("climb_down", "hanh_dien"): (0.99, -1.3, 0.1),
+    ("climb_down", "to_mo"): (0.95, -1.3, -6.5),
+    ("climb_down", "binh_thuong"): (0.98, 0.0, -5.7),
+    ("climb_down", "buon"): (0.97, 1.5, -12.4),
+    ("climb_down", "tui"): (0.97, 1.3, -12.2),
+}
+
+
 FALL_VISUAL_PROFILES: dict[str, dict[str, object]] = {
     "vui": {
         "eyes": "happy_arc",
@@ -1342,6 +1375,7 @@ def render_pet_frame(
     climb_effect: str = "",
     climb_progress: float = 0.0,
     fall_reason: str = "",
+    slip_from_mode: str = "",
 ) -> None:
     """Render BodyState onto a Tkinter Canvas with strolling, wall-climb, slip/land/recover effects."""
     canvas.delete("all")
@@ -1364,6 +1398,9 @@ def render_pet_frame(
     down_shrink_pupil = False
     overlay_wall_side = wall_side
     use_facing = fall_reason in ("drop", "floor_drop")
+    is_wall_slip = fall_reason in ("slip", "blocked")
+    has_slip_src = is_wall_slip and slip_from_mode in ("climb_up", "climb_down")
+    wall_sign = 1.0 if wall_side == "left" else -1.0
     if climb_mode in ("climb_up", "climb_down"):
         climb_rot, eff_facing = climb_motion.compute_climb_pose(climb_mode, wall_side)
         eff_tilt = climb_rot
@@ -1378,13 +1415,20 @@ def render_pet_frame(
             dir_sign = 1.0 if eff_facing >= 0 else -1.0
             wobble = 1.0 if ((phase // 2) % 2 == 0) else 0.75
             eff_tilt = dir_sign * float(profile["fall_tilt"]) * wobble  # type: ignore[arg-type]
+        elif is_wall_slip:
+            src_mode = slip_from_mode if has_slip_src else "climb_up"
+            climb_rot, eff_facing = climb_motion.compute_climb_pose(src_mode, wall_side)
+            wobble = (2.0 if ((phase // 2) % 2 == 0) else -2.0) * wall_sign
+            eff_tilt = climb_rot + wobble
         else:
             sign = 1.0 if ((phase // 2) % 2 == 0) else -1.0
             eff_tilt = sign * float(profile["fall_tilt"])  # type: ignore[arg-type]
         eff_moving = False
         eff_blink = False
     elif climb_effect.startswith("recover_") and recover_subphase == "down":
-        dir_sign = (1.0 if eff_facing >= 0 else -1.0) if use_facing else (1.0 if wall_side == "left" else -1.0)
+        if has_slip_src:
+            _, eff_facing = climb_motion.compute_climb_pose(slip_from_mode, wall_side)
+        dir_sign = (1.0 if eff_facing >= 0 else -1.0) if use_facing else wall_sign
         eff_tilt = float(profile["down_angle"]) * dir_sign  # type: ignore[arg-type]
         if bool(profile["down_blink"]):
             down_shrink_pupil = True
@@ -1393,7 +1437,9 @@ def render_pet_frame(
             eff_blink = blink
         eff_moving = False
     elif climb_effect.startswith("recover_") and recover_subphase == "get_up":
-        dir_sign = (1.0 if eff_facing >= 0 else -1.0) if use_facing else (1.0 if wall_side == "left" else -1.0)
+        if has_slip_src:
+            _, eff_facing = climb_motion.compute_climb_pose(slip_from_mode, wall_side)
+        dir_sign = (1.0 if eff_facing >= 0 else -1.0) if use_facing else wall_sign
         steps: tuple[float, ...] = profile["getup_steps"]  # type: ignore[assignment]
         eff_tilt = _step_angle_from_progress(steps, recover_sub_p) * dir_sign
         eff_moving = False
@@ -1402,15 +1448,23 @@ def render_pet_frame(
             eff_facing = 1 if facing >= 0 else -1
             eff_tilt = (12.0 if eff_facing > 0 else -12.0) * (1.0 if (phase // 4) % 2 == 0 else 0.75)
             overlay_wall_side = "left" if eff_facing < 0 else "right"
+        elif has_slip_src:
+            _, eff_facing = climb_motion.compute_climb_pose(slip_from_mode, wall_side)
+            eff_tilt = (-12.0 if wall_side == "left" else 12.0) * (1.0 if (phase // 4) % 2 == 0 else 0.75)
         else:
             eff_facing = -1 if wall_side == "left" else 1
             eff_tilt = (-12.0 if wall_side == "left" else 12.0) * (1.0 if (phase // 4) % 2 == 0 else 0.75)
         eff_moving = False
     elif climb_effect == "recover_sulk_recover":
-        eff_facing = (1 if facing >= 0 else -1) if use_facing else (1 if wall_side == "left" else -1)
+        if has_slip_src:
+            _, eff_facing = climb_motion.compute_climb_pose(slip_from_mode, wall_side)
+        else:
+            eff_facing = (1 if facing >= 0 else -1) if use_facing else (1 if wall_side == "left" else -1)
         eff_tilt = -8.0 if eff_facing > 0 else 8.0
         eff_moving = False
     elif climb_effect in ("recover_sit_quiet", "recover_cower_recover", "recover_tired_recover"):
+        if has_slip_src:
+            _, eff_facing = climb_motion.compute_climb_pose(slip_from_mode, wall_side)
         eff_tilt = 0.0
         eff_moving = False
     elif climb_effect == "land":
@@ -1418,10 +1472,17 @@ def render_pet_frame(
             dir_sign = 1.0 if eff_facing >= 0 else -1.0
             land_ang, _ = compute_drop_land_pose(profile, climb_progress)
             eff_tilt = land_ang * dir_sign
+        elif is_wall_slip:
+            src_mode = slip_from_mode if has_slip_src else "climb_up"
+            _, eff_facing = climb_motion.compute_climb_pose(src_mode, wall_side)
+            land_ang, _ = compute_slip_land_pose(profile, climb_progress)
+            eff_tilt = land_ang * wall_sign
         else:
             eff_tilt = 0.0
         eff_moving = False
     elif climb_effect in ("recover_laugh_bounce", "recover_brush_off"):
+        if has_slip_src:
+            _, eff_facing = climb_motion.compute_climb_pose(slip_from_mode, wall_side)
         eff_tilt = 0.0
         eff_moving = False
 
@@ -1444,6 +1505,10 @@ def render_pet_frame(
             dir_sign = 1.0 if eff_facing >= 0 else -1.0
             tf["fit_scale"] = fit_scale
             tf["dx"] = float(tf["dx"]) + fit_dx * dir_sign
+        elif is_wall_slip:
+            _, sq = compute_slip_land_pose(profile, climb_progress)
+            tf["squish_y"] = sq
+            tf["dy"] = float(tf["dy"]) + (1.0 - sq) * 14.0 * scale
         else:
             sq = _land_squish_for_progress(climb_progress)
             tf["squish_y"] = sq
@@ -1478,7 +1543,7 @@ def render_pet_frame(
         tf["dy"] = float(tf["dy"]) + 4.0 * scale
     elif climb_effect == "recover_brush_off":
         shake = 4.0 if (int(round(recover_sub_p * 10.0)) % 2 == 0) else -4.0
-        tf["dx"] = float(tf["dx"]) + shake * scale
+        tf["dx"] = float(tf["dx"]) + shake * scale * (wall_sign if has_slip_src else 1.0)
 
     if use_facing and climb_effect.startswith("recover_") and recover_subphase in ("down", "get_up"):
         fit_scale = float(profile.get("fit_scale", 1.0))  # type: ignore[arg-type]
@@ -1486,6 +1551,17 @@ def render_pet_frame(
         dir_sign = 1.0 if eff_facing >= 0 else -1.0
         tf["fit_scale"] = fit_scale
         tf["dx"] = float(tf["dx"]) + fit_dx * dir_sign
+    elif is_wall_slip and (
+        climb_effect in ("slip", "land")
+        or (has_slip_src and climb_effect.startswith("recover_"))
+    ):
+        src_mode = slip_from_mode if has_slip_src else "climb_up"
+        s_fs, s_dx, s_dy = SLIP_FIT_PROFILES.get(
+            (src_mode, _slip_profile_key(state)), (1.0, 0.0, 0.0)
+        )
+        tf["fit_scale"] = s_fs
+        tf["dx"] = float(tf["dx"]) + s_dx * wall_sign
+        tf["dy"] = float(tf["dy"]) + s_dy
 
     walk = compute_walk_offsets(phase, is_moving=eff_moving, posture=draw_state.posture)
     leg_du: dict[str, float] = walk["leg_du"]  # type: ignore[assignment]

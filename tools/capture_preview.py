@@ -1198,6 +1198,132 @@ def generate_drop4c131(slice_name: str, out_root: Path | None = None) -> Path:
     )
 
 
+def generate_slip4c132(slice_name: str, out_root: Path | None = None) -> Path:
+    """Render 9-frame wall-slip strip (climb -> 3 fall -> 3 land -> down -> get_up) x 4 emotions x 2 walls x 2 modes."""
+    from ui import character_painter as cp
+    from ui import pet_geometry as geo
+
+    root_dir = out_root if out_root is not None else (PROJECT_DIR / "design" / "preview")
+    slice_dir = root_dir / slice_name
+    detail_dir = slice_dir / "detail"
+    detail_dir.mkdir(parents=True, exist_ok=True)
+    for old_png in detail_dir.glob("*.png"):
+        old_png.unlink()
+
+    cell_w = cfg.PET_CANVAS_WIDTH
+    cell_h = cfg.PET_CANVAS_HEIGHT
+    half_w = geo.compute_outline_width(cell_w) / 2.0
+    label_h = 24
+    pebble = cp.PebblePainter()
+
+    def _bs(primary: str) -> BodyState:
+        return BodyState.from_expression_dict(expressions.get_expression(primary))
+
+    tiles: list[tuple[str, str, BodyState, str, str, str, str, float, int]] = []
+    # (fname, lbl, state, wall, from_mode, climb_mode, eff, prog, ph)
+    for emo_lbl, pr, rec in (
+        ("bt", "binh_thuong", "recover_brush_off"),
+        ("vui", "vui", "recover_laugh_bounce"),
+        ("tm", "to_mo", "recover_look_up"),
+        ("pk", "phan_khich", "recover_laugh_bounce"),
+    ):
+        st = _bs(pr)
+        for wall, wl in (("left", "L"), ("right", "R")):
+            for from_mode, flbl in (("climb_up", "up"), ("climb_down", "dn")):
+                base = f"{pr}_{wl}_{flbl}"
+                tag = f"{emo_lbl} {wl}/{flbl}"
+                tiles.extend([
+                    (f"{base}_0_cl", f"{tag} climb", st, wall, from_mode, from_mode, "", 0.0, 0),
+                    (f"{base}_1_f1", f"{tag} fall1", st, wall, from_mode, "fall", "slip", 0.0, 0),
+                    (f"{base}_2_f2", f"{tag} fall2", st, wall, from_mode, "fall", "slip", 0.0, 2),
+                    (f"{base}_3_f3", f"{tag} fall3", st, wall, from_mode, "fall", "slip", 0.0, 4),
+                    (f"{base}_4_l1", f"{tag} land1", st, wall, from_mode, "land", "land", 0.0, 0),
+                    (f"{base}_5_l2", f"{tag} land2", st, wall, from_mode, "land", "land", 0.50, 0),
+                    (f"{base}_6_l3", f"{tag} land3", st, wall, from_mode, "land", "land", 0.85, 0),
+                    (f"{base}_7_dn", f"{tag} down", st, wall, from_mode, "recover", rec, 0.12, 0),
+                    (f"{base}_8_up", f"{tag} get_up", st, wall, from_mode, "recover", rec, 0.36, 0),
+                ])
+
+    slots: list[tuple[str, Path | None, bool]] = []
+    tk_root = tk.Tk()
+    tk_root.overrideredirect(True)
+    tk_root.geometry(f"{cell_w}x{cell_h}+80+80")
+    tk_root.attributes("-topmost", True)
+    canvas = tk.Canvas(tk_root, width=cell_w, height=cell_h, bg="#f4f4f4", highlightthickness=0, bd=0)
+    canvas.pack(fill=tk.BOTH, expand=True)
+    tk_root.update_idletasks()
+    tk_root.update()
+    time.sleep(0.12)
+    tk_root.update_idletasks()
+    tk_root.update()
+
+    try:
+        for fname, lbl, st, wall, from_mode, mode, eff, prog, ph in tiles:
+            is_climb = mode in ("climb_up", "climb_down")
+            pebble.draw(
+                canvas,
+                st,
+                phase=ph,
+                facing=-1,
+                blink=False,
+                tilt_offset=0.0,
+                is_moving=False,
+                climb_mode=mode,
+                wall_side=wall,
+                climb_effect=eff,
+                climb_progress=prog,
+                fall_reason=("" if is_climb else "slip"),
+                slip_from_mode=("" if is_climb else from_mode),
+            )
+            xs: list[float] = []
+            ys: list[float] = []
+            for item_id in canvas.find_all():
+                if canvas.type(item_id) in ("polygon", "line"):
+                    coords = canvas.coords(item_id)
+                    for i in range(0, len(coords), 2):
+                        xs.append(float(coords[i]))
+                        ys.append(float(coords[i + 1]))
+            if xs and ys:
+                sx0 = max(0.0, min(xs) - half_w)
+                sy0 = max(0.0, min(ys) - half_w)
+                sx1 = min(float(cell_w - 1), max(xs) + half_w)
+                sy1 = min(float(cell_h - 1), max(ys) + half_w)
+                canvas.create_rectangle(sx0, sy0, sx1, sy1, outline="#e02020", width=1)
+                lbl = f"{lbl} [{round(min(xs)-half_w)}..{round(max(xs)+half_w)}]"
+            tk_root.update_idletasks()
+            tk_root.update()
+            rows = capture_hwnd_rgb(canvas.winfo_id(), cell_w, cell_h)
+            tile_path = detail_dir / f"{fname}.png"
+            write_png(tile_path, cell_w, cell_h, rows)
+            slots.append((lbl, tile_path, False))
+    finally:
+        tk_root.destroy()
+
+    print(f"saved {len(slots)} tiles into {detail_dir}")
+    # Stitch in-memory via Pillow so 9 columns (1800 px) never clip at the 1366 px Windows screen edge.
+    from PIL import Image, ImageDraw
+
+    cols, rows_n = 9, 16
+    sheet_w = cols * cell_w
+    sheet_h = rows_n * (cell_h + label_h)
+    sheet = Image.new("RGB", (sheet_w, sheet_h), (244, 244, 244))
+    draw = ImageDraw.Draw(sheet)
+    for idx, (lbl, tile_path, _is_ref) in enumerate(slots):
+        r, col_i = divmod(idx, cols)
+        x0 = col_i * cell_w
+        y0 = r * (cell_h + label_h)
+        draw.rectangle((x0, y0, x0 + cell_w - 1, y0 + label_h - 1), fill=(236, 236, 236), outline=(208, 208, 208))
+        draw.text((x0 + 6, y0 + 6), lbl, fill=(17, 17, 17))
+        if tile_path is not None:
+            tile_im = Image.open(tile_path).convert("RGB")
+            sheet.paste(tile_im, (x0, y0 + label_h))
+        draw.rectangle((x0, y0 + label_h, x0 + cell_w - 1, y0 + label_h + cell_h - 1), outline=(208, 208, 208))
+    out_path = slice_dir / "SEND_ME.png"
+    sheet.save(out_path, format="PNG")
+    print(f"saved {out_path} ({sheet_w}x{sheet_h})")
+    return out_path
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Render my_pet expression previews into design/preview/<slice>/")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -1220,6 +1346,8 @@ def main() -> None:
     pd13.add_argument("--slice", default="4c.1.3", help="Target slice subfolder name under design/preview/")
     pd131 = sub.add_parser("drop4c131", help="Render 6x8 drop-fall mirror & eye PA-A/PA-B preview sheet")
     pd131.add_argument("--slice", default="4c.1.3.1", help="Target slice subfolder name under design/preview/")
+    ps132 = sub.add_parser("slip4c132", help="Render 9x16 wall-slip continuity strip preview sheet")
+    ps132.add_argument("--slice", default="4c.1.3.2", help="Target slice subfolder name under design/preview/")
     args = parser.parse_args()
     if args.cmd == "sheet16":
         generate_sheet16(args.slice, snout_zoom=args.snout_zoom)
@@ -1235,6 +1363,8 @@ def main() -> None:
         generate_drop4c13(args.slice)
     elif args.cmd == "drop4c131":
         generate_drop4c131(args.slice)
+    elif args.cmd == "slip4c132":
+        generate_slip4c132(args.slice)
 
 
 if __name__ == "__main__":

@@ -198,6 +198,7 @@ class ClimbState:
     wall_side: str = "left"
     fall_speed: float = 0.0
     fall_reason: str = ""
+    slip_from_mode: str = ""
     recover_style: str = ""
     sub_elapsed_sec: float = 0.0
     sub_duration_sec: float = 0.0
@@ -266,6 +267,7 @@ class ClimbController:
         self.state.wall_side = side
         self.state.fall_speed = 0.0
         self.state.fall_reason = ""
+        self.state.slip_from_mode = ""
         self.state.recover_style = ""
         self.state.sub_elapsed_sec = 0.0
         self.state.sub_duration_sec = 0.0
@@ -313,6 +315,7 @@ class ClimbController:
 
     def start_fall(self, reason: str = "blocked") -> None:
         if self.state.mode in ("climb_up", "climb_down"):
+            self.state.slip_from_mode = self.state.mode
             self.state.mode = "fall"
             self.state.fall_reason = reason
             self.state.fall_speed = 0.0
@@ -340,6 +343,7 @@ class ClimbController:
         self.state.mode = "fall"
         self.state.wall_side = side
         self.state.fall_reason = "slip"
+        self.state.slip_from_mode = "climb_up"
         self.state.fall_speed = 0.0
         self.state.recover_style = ""
         self.state.sub_elapsed_sec = 0.0
@@ -362,6 +366,7 @@ class ClimbController:
         ny = min(max(pet_y, wa_t), floor_y)
         self.state.mode = "fall"
         self.state.fall_reason = "floor_drop"
+        self.state.slip_from_mode = ""
         self.state.fall_speed = 0.0
         self.state.recover_style = ""
         self.state.sub_elapsed_sec = 0.0
@@ -388,6 +393,7 @@ class ClimbController:
         ny = min(max(pet_y, wa_t), floor_y)
         self.state.mode = "fall"
         self.state.fall_reason = "drop"
+        self.state.slip_from_mode = ""
         self.state.fall_speed = 0.0
         self.state.recover_style = ""
         self.state.sub_elapsed_sec = 0.0
@@ -427,6 +433,7 @@ class ClimbController:
         ny = min(max(pet_y, wa_t), floor_y)
         self.state.mode = "glide"
         self.state.fall_reason = "gentle"
+        self.state.slip_from_mode = ""
         self.state.fall_speed = 0.0
         self.state.recover_style = ""
         self.state.sub_elapsed_sec = 0.0
@@ -441,6 +448,7 @@ class ClimbController:
         self.state.mode = "idle"
         self.state.fall_speed = 0.0
         self.state.fall_reason = ""
+        self.state.slip_from_mode = ""
         self.state.recover_style = ""
         self.state.sub_elapsed_sec = 0.0
         self.state.sub_duration_sec = 0.0

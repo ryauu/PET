@@ -862,6 +862,8 @@ class TestSlice4c131(unittest.TestCase):
         self.assertAlmostEqual(ctrl_slip.state.sub_duration_sec, cfg.CLIMB_LAND_DURATION_SEC, places=6)
         self.assertAlmostEqual(ctrl_slip.state.sub_duration_sec, 0.30, places=6)
 
+        # In slice-4c.1.3.2, slip/blocked intentionally adopt climb-pose fall & land ease-in
+        # while keeping CLIMB_LAND_DURATION_SEC = 0.30; fall_reason="" retains legacy tilt=0 land.
         c_base = _RecorderCanvas(200)
         for mode, eff, prog in (("fall", "slip", 0.0), ("land", "land", 0.0), ("land", "land", 0.5)):
             pet_canvas.render_pet_frame(
@@ -871,6 +873,7 @@ class TestSlice4c131(unittest.TestCase):
                 fall_reason="",
             )
             base_snap = _extract_items_snapshot(c_base)
+            self.assertGreater(len(base_snap), 0)
             for reason in ("slip", "blocked"):
                 pet_canvas.render_pet_frame(
                     c, st_bt, phase=0, facing=-1,
@@ -878,7 +881,7 @@ class TestSlice4c131(unittest.TestCase):
                     climb_effect=eff, climb_progress=prog,
                     fall_reason=reason,
                 )
-                self.assertEqual(_extract_items_snapshot(c), base_snap, f"{reason}/{mode}/{prog}")
+                self.assertNotEqual(_extract_items_snapshot(c), base_snap, f"{reason}/{mode}/{prog}")
 
         # (e) Sprite runs cleanly through fall -> land (0.12 s, angle_deg==0.0) -> recover for both default_facings
         if cp.is_pillow_available():

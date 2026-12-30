@@ -69,6 +69,7 @@ class CharacterPainter(Protocol):
         climb_effect: str = "",
         climb_progress: float = 0.0,
         fall_reason: str = "",
+        slip_from_mode: str = "",
     ) -> None: ...
 
     def cleanup(self) -> None: ...
@@ -92,6 +93,7 @@ class PebblePainter:
         climb_effect: str = "",
         climb_progress: float = 0.0,
         fall_reason: str = "",
+        slip_from_mode: str = "",
     ) -> None:
         pet_canvas.render_pet_frame(
             canvas,
@@ -106,6 +108,7 @@ class PebblePainter:
             climb_effect=climb_effect,
             climb_progress=climb_progress,
             fall_reason=fall_reason,
+            slip_from_mode=slip_from_mode,
         )
 
     def cleanup(self) -> None:
@@ -783,8 +786,10 @@ class SpritePainter:
         climb_effect: str = "",
         climb_progress: float = 0.0,
         fall_reason: str = "",
+        slip_from_mode: str = "",
     ) -> None:
         _ = blink
+        _ = slip_from_mode
         canvas.delete("all")
         canvas_size = pet_canvas._read_canvas_size(canvas)
         scale = float(canvas_size) / float(cfg.PET_BASE_SIZE)

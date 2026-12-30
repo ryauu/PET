@@ -444,6 +444,7 @@ class PetBodyWindow:
             climb_effect=self.climb.current_effect(),
             climb_progress=self.climb.current_progress(),
             fall_reason=self.climb.state.fall_reason,
+            slip_from_mode=self.climb.state.slip_from_mode,
         )
         if shown.bubble_text:
             self._show_bubble(shown.bubble_text, shown.bubble_kind, shown.bubble_data)
@@ -1059,6 +1060,22 @@ class PetBodyWindow:
         else:
             self._dispatch(f"/sai {content}")
 
+    def _sync_facing_after_slip_recover(
+        self,
+        prev_mode: str,
+        prev_reason: str,
+        prev_from: str,
+        prev_wall: str,
+    ) -> None:
+        if (
+            prev_mode == "recover"
+            and self.climb.state.mode == "idle"
+            and prev_reason in ("slip", "blocked")
+            and prev_from in ("climb_up", "climb_down")
+        ):
+            _, end_fac = climb_motion.compute_climb_pose(prev_from, prev_wall)
+            self._facing = end_fac
+
     def _step_animation(self) -> None:
         self._anim_timer_id = None
         if self._closed:
@@ -1085,6 +1102,10 @@ class PetBodyWindow:
                 )
                 if is_active_override and self.climb.state.mode != "idle":
                     wa = self._work_area()
+                    prev_m = self.climb.state.mode
+                    prev_r = self.climb.state.fall_reason
+                    prev_f = self.climb.state.slip_from_mode
+                    prev_w = self.climb.state.wall_side
                     nx, ny = self.climb.step(
                         dt_sec,
                         pet_x=self._pet_x,
@@ -1100,6 +1121,7 @@ class PetBodyWindow:
                         hidden=self._hidden,
                         dragging=False,
                     )
+                    self._sync_facing_after_slip_recover(prev_m, prev_r, prev_f, prev_w)
                     if (nx, ny) != (self._pet_x, self._pet_y):
                         self._pet_x, self._pet_y = nx, ny
                         self.root.geometry(f"+{nx}+{ny}")
@@ -1117,6 +1139,7 @@ class PetBodyWindow:
                         climb_effect=self.climb.current_effect(),
                         climb_progress=self.climb.current_progress(),
                         fall_reason=self.climb.state.fall_reason,
+                        slip_from_mode=self.climb.state.slip_from_mode,
                     )
                 else:
                     if self.climb.state.mode != "idle":
@@ -1136,6 +1159,10 @@ class PetBodyWindow:
                     self.debug_panel.refresh()
             else:
                 wa = self._work_area()
+                prev_m = self.climb.state.mode
+                prev_r = self.climb.state.fall_reason
+                prev_f = self.climb.state.slip_from_mode
+                prev_w = self.climb.state.wall_side
                 nx, ny = self.climb.step(
                     dt_sec,
                     pet_x=self._pet_x,
@@ -1151,6 +1178,7 @@ class PetBodyWindow:
                     hidden=self._hidden,
                     dragging=(self._drag_origin is not None),
                 )
+                self._sync_facing_after_slip_recover(prev_m, prev_r, prev_f, prev_w)
                 if self.climb.state.mode != "idle":
                     self._is_moving = False
                     self._tilt_offset = 0.0
@@ -1221,6 +1249,7 @@ class PetBodyWindow:
                     climb_effect=self.climb.current_effect(),
                     climb_progress=self.climb.current_progress(),
                     fall_reason=self.climb.state.fall_reason,
+                    slip_from_mode=self.climb.state.slip_from_mode,
                 )
                 if self.debug_panel is not None and (self._phase % 5 == 0):
                     self.debug_panel.refresh()
