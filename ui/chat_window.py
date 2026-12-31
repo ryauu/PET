@@ -207,7 +207,7 @@ class ChatWindow:
     def _show_context_actions(self, reply: Reply) -> None:
         self._clear_context_actions()
 
-        if reply.kind == "chat_reply":
+        if reply.kind == "chat_reply" and reply.data != "confirmed":
             tk.Button(
                 self.context_frame,
                 text="Đúng",

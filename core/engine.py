@@ -645,9 +645,14 @@ class Engine:
             )
 
             reply_text, used_pairs, input_key = language.reply_for_input(self.conn, str(payload))
+
+            def _make_chat_reply(text: str) -> Reply:
+                confirmed = language.is_reply_confirmed(self.conn, input_key, text)
+                return Reply(text, kind="chat_reply", data=("confirmed" if confirmed else None))
+
             if reply_text is not None:
                 self.last_turn_context = (used_pairs, self.clock(), reply_text, input_key)
-                return Reply(reply_text, kind="chat_reply")
+                return _make_chat_reply(reply_text)
 
             if primary == "so_set":
                 fear_reply = emotion.pick_stress_reply(
@@ -657,7 +662,7 @@ class Engine:
                 )
                 self._emotion_turn_idx += 1
                 self.last_turn_context = ([], self.clock(), fear_reply, input_key)
-                return Reply(fear_reply, kind="chat_reply")
+                return _make_chat_reply(fear_reply)
 
             if neg_strength > 0.0:
                 emo_reply = emotion.pick_stress_reply(
@@ -667,7 +672,7 @@ class Engine:
                 )
                 self._emotion_turn_idx += 1
                 self.last_turn_context = ([], self.clock(), emo_reply, input_key)
-                return Reply(emo_reply, kind="chat_reply")
+                return _make_chat_reply(emo_reply)
 
             if pos_strength > 0.0:
                 ratio = float(praise_res["ratio"]) if praise_res is not None else 1.0
@@ -677,14 +682,14 @@ class Engine:
                     praise_reply = emotion.pick_low_ratio_praise_reply(self._emotion_turn_idx)
                 self._emotion_turn_idx += 1
                 self.last_turn_context = ([], self.clock(), praise_reply, input_key)
-                return Reply(praise_reply, kind="chat_reply")
+                return _make_chat_reply(praise_reply)
 
             now = self.clock()
             if primary == "doi":
                 sulk_reply = emotion.pick_sulk_idle_reply(self._emotion_turn_idx)
                 self._emotion_turn_idx += 1
                 self.last_turn_context = ([], now, sulk_reply, input_key)
-                return Reply(sulk_reply, kind="chat_reply")
+                return _make_chat_reply(sulk_reply)
 
             self.last_turn_context = ([], now, None, input_key)
             if primary != "tui" and not vitality.is_tired(self.conn, self.wall_clock()):

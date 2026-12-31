@@ -578,3 +578,26 @@ def is_new_reply_link(conn: sqlite3.Connection, input_norm: str, right_text: str
         )
         is None
     )
+
+
+def is_reply_confirmed(conn: sqlite3.Connection, input_text: str, reply_text: str) -> bool:
+    """Return True if exact accent-preserving (make_input_norm(input_text), reply_text) is confirmed."""
+    resolved_norm = make_input_norm(input_text)
+    reply_clean = text_norm.clean_display(reply_text)
+    if not resolved_norm or not reply_clean:
+        return False
+    resolved_key = text_norm.make_key(resolved_norm)
+    score = queries.get_reply_link_score(
+        conn,
+        resolved_key,
+        reply_clean,
+        input_norm=resolved_norm,
+    )
+    if score is None or score < 1:
+        return False
+    return not queries.is_reply_rejected(
+        conn,
+        resolved_key,
+        reply_clean,
+        input_norm=resolved_norm,
+    )

@@ -87,7 +87,7 @@ class TestSlice4e11(unittest.TestCase):
                 # Teach initial reply for "xin chào"
                 eng.handle("xin chào")
                 eng.handle("/sai dạ chào")
-                win._dispatch("xin chào")
+                win._dispatch("xin chao")
                 win.root.update()
                 pills = win.bubble_actions.winfo_children()
                 self.assertEqual([p.cget("text") for p in pills], ["Đúng", "Sai rồi"])
@@ -109,7 +109,7 @@ class TestSlice4e11(unittest.TestCase):
                 win.teach_entry.insert(0, "dạ con chào ạ")
                 win._on_teach_submit()
                 win.root.update()
-                self.assertEqual(eng.handle("xin chào").text, "dạ con chào ạ")
+                self.assertEqual(eng.handle("xin chao").text, "dạ con chào ạ")
             finally:
                 win.close()
                 conn.close()

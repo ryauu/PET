@@ -1204,7 +1204,7 @@ class PetBodyWindow:
         self._bubble_was_truncated = was_truncated
 
         pills: list[tk.Button] = []
-        if kind == "chat_reply":
+        if kind == "chat_reply" and data != "confirmed":
             pills = [
                 self._make_pill_button(
                     self.bubble_actions,
