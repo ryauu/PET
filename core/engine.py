@@ -692,7 +692,13 @@ class Engine:
                 return _make_chat_reply(sulk_reply)
 
             self.last_turn_context = ([], now, None, input_key)
-            if primary != "tui" and not vitality.is_tired(self.conn, self.wall_clock()):
+            if (
+                neg_strength == 0.0
+                and pos_strength == 0.0
+                and ambig_praise == 0
+                and primary != "tui"
+                and not vitality.is_tired(self.conn, self.wall_clock())
+            ):
                 pers_now = personality.peek_personality(self.conn)
                 ask_cooldown = ASK_WORD_COOLDOWN_SECONDS * (
                     vitality.PERSONALITY_ASK_COOLDOWN_MULT
@@ -741,6 +747,47 @@ class Engine:
             if kind == "correct_wrong":
                 right_text = str(payload)
                 now_wall = self.wall_clock()
+                sub_kind, sub_payload = router.classify(right_text)
+                redirect_ab: tuple[str, str] | None = None
+                if sub_kind == "teach_meaning":
+                    cand_a, cand_b = sub_payload
+                    if text_norm.make_key(str(cand_b)) in (
+                        vitality.NEGATIVE_VALENCE_KEYS | vitality.POSITIVE_VALENCE_KEYS
+                    ):
+                        redirect_ab = (str(cand_a), str(cand_b))
+                elif sub_kind == "teach_insult":
+                    redirect_ab = (str(sub_payload), "xúc phạm")
+                elif sub_kind == "teach_praise":
+                    redirect_ab = (str(sub_payload), "khen")
+                if redirect_ab is not None:
+                    if vitality.is_tired(self.conn, now_wall):
+                        self._safe_record_diary("tired_refuse", now_wall)
+                        return Reply(vitality.TIRED_REPLY_TEXT)
+                    try:
+                        result = concepts.teach(self.conn, redirect_ab[0], redirect_ab[1])
+                    except ValueError as exc:
+                        return Reply(f"Không thể nhớ: {exc}")
+                    self.last_turn_context = None
+                    self.asked_words.pop(text_norm.normalize_text(str(result["a_display"])), None)
+                    _lvl, now_tired, _cost = vitality.spend_study_energy(self.conn, now_wall)
+                    self._safe_record_diary("teach_concept", now_wall)
+                    if now_tired:
+                        self._safe_record_diary("tired_enter", now_wall)
+                    if result.get("is_new_concept") and result["b_key"] not in vitality.NEGATIVE_VALENCE_KEYS:
+                        vitality.apply_positive_delta(
+                            self.conn,
+                            now_wall,
+                            vui=vitality.POSITIVE_VUI_TEACH_GAIN,
+                            to_mo=vitality.POSITIVE_TO_MO_NEW_CONCEPT_GAIN,
+                            phan_khich=vitality.POSITIVE_PHAN_KHICH_MILESTONE_GAIN,
+                        )
+                    if result["b_key"] in vitality.NEGATIVE_VALENCE_KEYS:
+                        return Reply(
+                            f"Dạ, con hiểu đây là dạy nghĩa: '{result['a_display']}' là từ xúc phạm (không lưu thành câu trả lời)."
+                        )
+                    return Reply(
+                        f"Dạ, con hiểu đây là dạy nghĩa: '{result['a_display']}' là lời khen (không lưu thành câu trả lời)."
+                    )
                 if spoken_text is None and vitality.is_tired(self.conn, now_wall):
                     self._safe_record_diary("tired_refuse", now_wall)
                     return Reply(vitality.TIRED_REPLY_TEXT)

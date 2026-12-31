@@ -229,7 +229,7 @@ class ChatWindow:
             tk.Button(
                 self.context_frame,
                 text="Dạy nghĩa",
-                command=lambda w=word: self._show_teach_box(f"{w} là:", mode="word", word=w),
+                command=lambda w=word: self._show_teach_box(f"“{w}” nghĩa là gì:", mode="word", word=w),
             ).pack(side=tk.LEFT, padx=(0, 6))
             tk.Button(
                 self.context_frame,

@@ -1236,7 +1236,7 @@ class PetBodyWindow:
                     self.bubble_actions,
                     "Dạy nghĩa",
                     lambda word=w: self._invoke_bubble_action(
-                        lambda: self._open_teach_box(f"{word} là:", mode="word", word=word)
+                        lambda: self._open_teach_box(f"“{word}” nghĩa là gì:", mode="word", word=word)
                     ),
                 ),
                 self._make_pill_button(
@@ -2257,7 +2257,7 @@ class PetBodyWindow:
         if teach_open:
             h_teach = round(24 * s)
             y_teach = y_inp - gap_y - h_teach
-            max_lbl_w = max(round(48 * s), round(inner_w * 0.38))
+            max_lbl_w = max(round(48 * s), round(inner_w * 0.46))
             lbl_text = self._fit_canvas_label_text(getattr(self, "_teach_label_text", "Câu đúng:"), max_lbl_w)
             lbl_w = self._input_small_font.measure(lbl_text)
             bg_canvas.create_text(
