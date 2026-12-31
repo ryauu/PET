@@ -245,3 +245,19 @@ SETTINGS_SWITCH_HEIGHT_PX = 22
 SETTINGS_ROW_HEIGHT_PX = 34
 SETTINGS_ROW_SUB_HEIGHT_PX = 42
 SETTINGS_MIN_WINDOW_HEIGHT_PX = 240
+
+# Pet size selector presets (slice-4f.6)
+PET_SIZE_SCALES: dict[str, float] = {
+    "tiny": 0.5,
+    "small": 0.6,
+    "medium": 0.75,
+    "large": 1.0,
+}
+PET_SIZE_ORDER: tuple[str, ...] = ("tiny", "small", "medium", "large")
+PET_SIZE_LABELS: dict[str, str] = {
+    "tiny": "Tí hon",
+    "small": "Nhỏ",
+    "medium": "Vừa",
+    "large": "Lớn",
+}
+PET_SIZE_DEFAULT = "medium"

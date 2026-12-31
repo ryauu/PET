@@ -426,16 +426,18 @@ def compute_sprite_motion(
     tilt_offset: float,
     is_moving: bool,
     default_facing: int = -1,
+    canvas_size: int = cfg.PET_BASE_SIZE,
 ) -> dict[str, object]:
     """Compute pure sprite motion parameters (squash, quantized tilt, hop, shadow, shake, mirror)."""
+    scale = float(canvas_size) / float(cfg.PET_BASE_SIZE)
     tf = pet_canvas.compute_posture_transform(
         state.posture,
         phase=phase,
         facing=facing,
         tilt_offset=tilt_offset,
     )
-    dx = float(tf["dx"])
-    dy = float(tf["dy"])
+    dx = float(tf["dx"]) * scale
+    dy = float(tf["dy"]) * scale
     tilt_deg = math.degrees(float(tf["tilt_rad"]))
     squish_y = float(tf["squish_y"])
     mirror = (1 if facing >= 0 else -1) != (1 if default_facing >= 0 else -1)
@@ -445,7 +447,7 @@ def compute_sprite_motion(
     if walk_active:
         stride_phase = (int(phase) // max(1, cfg.WALK_FRAMES_PER_PHASE)) % 4
         if stride_phase in (0, 2):
-            dy -= cfg.CHARACTER_WALK_HOP_PX
+            dy -= cfg.CHARACTER_WALK_HOP_PX * scale
             squish_y *= cfg.CHARACTER_WALK_AIR_SQUISH
             tilt_deg += 3.0 if stride_phase == 0 else -3.0
             shadow_scale = 0.78
@@ -454,8 +456,8 @@ def compute_sprite_motion(
             shadow_scale = 1.05
 
     if state.eyes == "wide_shaky":
-        dx += 2.0 if (phase % 2 == 0) else -2.0
-        dy += -1.0 if ((phase // 2) % 2 == 0) else 1.0
+        dx += (2.0 if (phase % 2 == 0) else -2.0) * scale
+        dy += (-1.0 if ((phase // 2) % 2 == 0) else 1.0) * scale
 
     q_angle = _quantize(tilt_deg, cfg.CHARACTER_ANGLE_STEP_DEG)
     q_squish = max(0.70, min(1.30, _quantize(squish_y, cfg.CHARACTER_SQUISH_STEP)))
@@ -675,6 +677,12 @@ class SpritePainter:
             self._base_images: dict[str, Any] = {"binh_thuong": opened.convert("RGBA").copy()}
         self._fitted_cache: dict[tuple[str, int], Any] = {}
 
+    def clear_cache(self) -> None:
+        """Drop cached PhotoImage and fitted PIL surfaces (e.g., after live pet resize)."""
+        self._cache.clear()
+        self._fitted_cache.clear()
+        self._current_photo = None
+
     def _get_transformed_photo(
         self,
         *,
@@ -805,10 +813,12 @@ class SpritePainter:
             climb_rot, eff_facing = climb_motion.compute_climb_pose(climb_mode, wall_side)
             mirror = (1 if eff_facing >= 0 else -1) != (1 if self.pack.default_facing >= 0 else -1)
             stride_phase = (int(phase) // max(1, cfg.WALK_FRAMES_PER_PHASE)) % 4
-            dx = -3.0 if (wall_side == "left" and stride_phase in (0, 2)) else (
-                3.0 if (wall_side == "right" and stride_phase in (0, 2)) else 0.0
+            dx = (
+                -3.0 * scale
+                if (wall_side == "left" and stride_phase in (0, 2))
+                else (3.0 * scale if (wall_side == "right" and stride_phase in (0, 2)) else 0.0)
             )
-            dy = -2.0 if stride_phase in (0, 2) else 2.0
+            dy = (-2.0 if stride_phase in (0, 2) else 2.0) * scale
             angle_deg = climb_rot
             squish_y = _quantize(
                 cfg.CHARACTER_WALK_AIR_SQUISH if stride_phase in (0, 2) else cfg.CHARACTER_WALK_LAND_SQUISH,
@@ -928,6 +938,7 @@ class SpritePainter:
                 tilt_offset=tilt_offset,
                 is_moving=is_moving,
                 default_facing=self.pack.default_facing,
+                canvas_size=canvas_size,
             )
             dx = float(motion["dx"])  # type: ignore[arg-type]
             dy = float(motion["dy"])  # type: ignore[arg-type]

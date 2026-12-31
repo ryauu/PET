@@ -173,13 +173,18 @@ class PetBodyWindow:
         self.root.protocol("WM_DELETE_WINDOW", self.close)
 
         self._dpi_scale = screen_workarea.get_dpi_scale()
-        self._canvas_size = pet_geometry.compute_canvas_size(cfg.PET_SCALE, self._dpi_scale)
+        self._pet_size = settings_store.load_pet_size(
+            self._config_path,
+            log_path=self.error_log_path,
+        )
+        self._pet_scale = float(cfg.PET_SIZE_SCALES[self._pet_size])
+        self._canvas_size = pet_geometry.compute_canvas_size(self._pet_scale, self._dpi_scale)
 
         self.floor_tracker = climb_motion.FloorTracker(self._raw_work_area())
         work_area = self._work_area()
         wa_l, wa_t, wa_r, wa_b = work_area
         self._pet_x = wa_r - self._canvas_size - 48
-        self._pet_y = wa_b - self._canvas_size - 24
+        self._pet_y = wa_b - self._canvas_size
         self._pet_x, self._pet_y = pet_canvas.clamp_position(
             self._pet_x,
             self._pet_y,
@@ -3218,6 +3223,7 @@ class PetBodyWindow:
             try:
                 if existing.win.winfo_exists():
                     self._sync_autostart_window_state(existing)
+                    existing.set_pet_size(self._pet_size)
                     existing.bring_to_front()
                     return
             except tk.TclError:
@@ -3244,7 +3250,66 @@ class PetBodyWindow:
             disabled_keys=(frozenset({"autostart_windows"}) if locked else frozenset()),
             disabled_notes=({"autostart_windows": note} if locked else {}),
             row_notes=({"autostart_windows": note} if (not locked and note) else {}),
+            pet_size=self._pet_size,
+            on_pet_size_change=lambda sz: self.set_pet_size(sz, persist=True),
         )
+
+    def set_pet_size(self, size_key: str, *, persist: bool = True) -> str:
+        """Apply pet size preset immediately, anchoring feet/wall and repositioning popups."""
+        resolved = str(
+            settings_store.validate_setting("pet_size", size_key, log_path=self.error_log_path)
+        )
+        if persist:
+            try:
+                settings_store.save_pet_size(resolved, self._config_path, log_path=self.error_log_path)
+            except Exception:
+                pass
+
+        new_scale = float(cfg.PET_SIZE_SCALES[resolved])
+        new_size = pet_geometry.compute_canvas_size(new_scale, self._dpi_scale)
+        old_size = int(self._canvas_size)
+        wa = self._work_area()
+        wa_l, _wa_t, wa_r, _wa_b = wa
+        old_cx = self._pet_x + old_size / 2.0
+        old_cy = self._pet_y + old_size / 2.0
+        old_bottom = self._pet_y + old_size
+
+        climb_mode = self.climb.state.mode
+        if climb_mode in ("climb_up", "climb_down"):
+            nx = wa_l if self.climb.state.wall_side == "left" else max(wa_l, wa_r - new_size)
+            ny = round(old_cy - new_size / 2.0)
+        elif climb_mode == "fall":
+            nx = round(old_cx - new_size / 2.0)
+            ny = round(old_cy - new_size / 2.0)
+        else:
+            nx = round(old_cx - new_size / 2.0)
+            ny = old_bottom - new_size
+
+        nx, ny = pet_canvas.clamp_position(nx, ny, new_size, new_size, wa)
+        self._pet_size = resolved
+        self._pet_scale = new_scale
+        self._canvas_size = new_size
+        self._pet_x = nx
+        self._pet_y = ny
+
+        if not getattr(self, "_closed", False):
+            try:
+                self.canvas.configure(width=new_size, height=new_size)
+                self.root.geometry(f"{new_size}x{new_size}+{self._pet_x}+{self._pet_y}")
+            except tk.TclError:
+                pass
+            clear_fn = getattr(self.painter, "clear_cache", None)
+            if callable(clear_fn):
+                clear_fn()
+            self.render(self._current_state)
+            self._reposition_popups()
+            sw = getattr(self, "settings_window", None)
+            if sw is not None:
+                try:
+                    sw.set_pet_size(resolved)
+                except Exception:
+                    pass
+        return resolved
 
     def set_walk_taskbar(self, enabled: bool, *, persist: bool = True) -> None:
         flag = bool(enabled)

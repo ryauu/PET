@@ -1492,14 +1492,14 @@ def render_pet_frame(
         facing=eff_facing,
         tilt_offset=eff_tilt,
     )
-    scale = float(canvas_size) / float(cfg.PET_BASE_SIZE)
+    # unit_to_canvas already multiplies tf["dx"]/tf["dy"] by canvas_size / PET_BASE_SIZE.
     if climb_effect == "slip" and bool(profile.get("fall_shake", False)):
-        tf["dx"] = float(tf["dx"]) + (3.0 if (phase % 2 == 0) else -3.0) * scale
+        tf["dx"] = float(tf["dx"]) + (3.0 if (phase % 2 == 0) else -3.0)
     elif climb_effect == "land":
         if use_facing:
             _, sq = compute_drop_land_pose(profile, climb_progress)
             tf["squish_y"] = sq
-            tf["dy"] = float(tf["dy"]) + (1.0 - sq) * 14.0 * scale
+            tf["dy"] = float(tf["dy"]) + (1.0 - sq) * 14.0
             fit_scale = float(profile.get("fit_scale", 1.0))  # type: ignore[arg-type]
             fit_dx = float(profile.get("fit_dx", 0.0))  # type: ignore[arg-type]
             dir_sign = 1.0 if eff_facing >= 0 else -1.0
@@ -1508,42 +1508,42 @@ def render_pet_frame(
         elif is_wall_slip:
             _, sq = compute_slip_land_pose(profile, climb_progress)
             tf["squish_y"] = sq
-            tf["dy"] = float(tf["dy"]) + (1.0 - sq) * 14.0 * scale
+            tf["dy"] = float(tf["dy"]) + (1.0 - sq) * 14.0
         else:
             sq = _land_squish_for_progress(climb_progress)
             tf["squish_y"] = sq
-            tf["dy"] = float(tf["dy"]) + (1.0 - sq) * 18.0 * scale
+            tf["dy"] = float(tf["dy"]) + (1.0 - sq) * 18.0
     elif climb_effect.startswith("recover_") and recover_subphase == "down":
         if state.primary == "so_set":
             tf["squish_y"] = 0.84
-            tf["dx"] = float(tf["dx"]) + (2.5 if (phase % 2 == 0) else -2.5) * scale
+            tf["dx"] = float(tf["dx"]) + (2.5 if (phase % 2 == 0) else -2.5)
         elif state.primary == "doi":
-            tf["dx"] = float(tf["dx"]) + (1.8 if (phase % 2 == 0) else -1.8) * scale
+            tf["dx"] = float(tf["dx"]) + (1.8 if (phase % 2 == 0) else -1.8)
         else:
             tf["squish_y"] = 0.94
-        tf["dy"] = float(tf["dy"]) - (4.0 if abs(eff_tilt) >= 60.0 else 0.0) * scale
+        tf["dy"] = float(tf["dy"]) - (4.0 if abs(eff_tilt) >= 60.0 else 0.0)
     elif climb_effect.startswith("recover_") and recover_subphase == "get_up":
         tf["squish_y"] = 0.94 if recover_sub_p < 0.5 else 1.02
     elif climb_effect == "recover_laugh_bounce":
         hop_px = -11.0 if state.primary == "phan_khich" else -8.0
         beat = int(round(recover_sub_p * 7.0)) % 4
         if beat in (0, 2):
-            tf["dy"] = float(tf["dy"]) + hop_px * scale
+            tf["dy"] = float(tf["dy"]) + hop_px
             tf["squish_y"] = 1.04
         else:
             tf["squish_y"] = 0.94
     elif climb_effect == "recover_sit_quiet":
         tf["squish_y"] = 0.92
-        tf["dy"] = float(tf["dy"]) + 3.0 * scale
+        tf["dy"] = float(tf["dy"]) + 3.0
     elif climb_effect == "recover_cower_recover":
         tf["squish_y"] = 0.86
-        tf["dx"] = float(tf["dx"]) + (2.0 if (phase % 2 == 0) else -2.0) * scale
+        tf["dx"] = float(tf["dx"]) + (2.0 if (phase % 2 == 0) else -2.0)
     elif climb_effect == "recover_tired_recover":
         tf["squish_y"] = 0.90
-        tf["dy"] = float(tf["dy"]) + 4.0 * scale
+        tf["dy"] = float(tf["dy"]) + 4.0
     elif climb_effect == "recover_brush_off":
         shake = 4.0 if (int(round(recover_sub_p * 10.0)) % 2 == 0) else -4.0
-        tf["dx"] = float(tf["dx"]) + shake * scale * (wall_sign if has_slip_src else 1.0)
+        tf["dx"] = float(tf["dx"]) + shake * (wall_sign if has_slip_src else 1.0)
 
     if use_facing and climb_effect.startswith("recover_") and recover_subphase in ("down", "get_up"):
         fit_scale = float(profile.get("fit_scale", 1.0))  # type: ignore[arg-type]

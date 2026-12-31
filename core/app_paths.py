@@ -125,6 +125,7 @@ def default_user_config() -> dict[str, object]:
         "drop_fall": True,
         "input_borderless": True,
         "frame_theme": "light",
+        "pet_size": "medium",
         "character_pack": "pebble",
     }
 

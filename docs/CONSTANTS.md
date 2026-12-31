@@ -1,6 +1,6 @@
 # Bảng hằng số cấu hình ProjectPet (`my_pet`)
 
-Tài liệu liệt kê toàn bộ các hằng số điều chỉnh và tham số mặc định có trong code tại thời điểm `slice-4f.3` (gồm các hằng số lõi `mind/vitality.py`, hằng số `WALK_*` tại `slice-4a.5`, `CHARACTER_*` tại `slice-4d.1`, `CLIMB_*`/`FLOOR_*`/`DROP_*` tại `slice-4c.1`–`slice-4c.1.3`, `SETTINGS_*` tại `slice-4f.1` trong `ui/ui_config.py`, `367/367` test).
+Tài liệu liệt kê toàn bộ các hằng số điều chỉnh và tham số mặc định có trong code tại thời điểm `slice-4f.6` (gồm các hằng số lõi `mind/vitality.py`, hằng số `WALK_*` tại `slice-4a.5`, `CHARACTER_*` tại `slice-4d.1`, `CLIMB_*`/`FLOOR_*`/`DROP_*` tại `slice-4c.1`–`slice-4c.1.3`, `SETTINGS_*`/`PET_SIZE_*` tại `slice-4f.1`–`slice-4f.6` trong `ui/ui_config.py`, `373/373` test).
 
 ## 1. Chỉ số bẩm sinh, năng lượng học, cảm xúc và stress (`mind/vitality.py`)
 
@@ -243,6 +243,10 @@ Tài liệu liệt kê toàn bộ các hằng số điều chỉnh và tham số
 | `SETTINGS_SWITCH_WIDTH_PX` / `HEIGHT_PX` | `44` / `22` | Kích thước công tắc gạt phẳng `ON`/`OFF` ở `100% DPI` |
 | `SETTINGS_ROW_HEIGHT_PX` / `ROW_SUB_HEIGHT_PX` | `34` / `42` | Chiều cao mỗi dòng Cài đặt (không/có dòng mô tả phụ) ở `100% DPI` |
 | `SETTINGS_MIN_WINDOW_HEIGHT_PX` | `240` | Chiều cao tối thiểu cửa sổ Cài đặt khi thu ngắn theo `work_area` ở `100% DPI` |
+| `PET_SIZE_SCALES` | `{"tiny": 0.5, "small": 0.6, "medium": 0.75, "large": 1.0}` | Hệ số kích thước pet theo 4 mức (`slice-4f.6`, áp dụng live) |
+| `PET_SIZE_ORDER` | `("tiny", "small", "medium", "large")` | Thứ tự nút hiển thị trong Cài đặt (`Tí hon \| Nhỏ \| Vừa \| Lớn`) |
+| `PET_SIZE_LABELS` | `Tí hon`, `Nhỏ`, `Vừa`, `Lớn` | Nhãn tiếng Việt không kèm số cho 4 mức kích thước |
+| `PET_SIZE_DEFAULT` | `"medium"` | Mặc định `Vừa (0.75)` khi khởi tạo hoặc giá trị `config.json` không hợp lệ |
 
 ## 3. Đóng gói & vòng đời ứng dụng (`core/app_paths.py`, `slice-5a.1`)
 

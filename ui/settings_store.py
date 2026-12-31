@@ -16,6 +16,7 @@ SETTINGS_DEFAULTS: dict[str, object] = {
     "drop_fall": True,
     "frame_theme": cfg.FRAME_THEME_DEFAULT,
     "input_borderless": cfg.INPUT_BORDERLESS_DEFAULT,
+    "pet_size": cfg.PET_SIZE_DEFAULT,
 }
 
 _BOOL_KEYS = frozenset(
@@ -77,6 +78,15 @@ def validate_setting(key: str, value: object, *, log_path: Path | str | None = N
             log_path,
         )
         return cfg.FRAME_THEME_DEFAULT
+    if key == "pet_size":
+        raw = str(value).strip().lower() if isinstance(value, str) else ""
+        if raw in cfg.PET_SIZE_SCALES:
+            return raw
+        _warn_log(
+            f"config.json 'pet_size' không hợp lệ ({value!r}) -> fallback {cfg.PET_SIZE_DEFAULT!r}",
+            log_path,
+        )
+        return cfg.PET_SIZE_DEFAULT
     return value
 
 
@@ -135,3 +145,24 @@ def save_walk_taskbar(
 ) -> None:
     """Persist walk_taskbar boolean into config.json while preserving other keys."""
     save_setting("walk_taskbar", bool(enabled), config_path, log_path=log_path)
+
+
+def load_pet_size(
+    config_path: Path | str | None = None,
+    *,
+    log_path: Path | str | None = None,
+) -> str:
+    """Read validated pet_size preset key from config.json (defaults to 'medium')."""
+    return str(load_settings(config_path, log_path=log_path)["pet_size"])
+
+
+def save_pet_size(
+    size_key: str,
+    config_path: Path | str | None = None,
+    *,
+    log_path: Path | str | None = None,
+) -> str:
+    """Persist validated pet_size preset key into config.json while preserving other keys."""
+    resolved = str(validate_setting("pet_size", size_key, log_path=log_path))
+    save_setting("pet_size", resolved, config_path, log_path=log_path)
+    return resolved

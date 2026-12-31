@@ -34,6 +34,9 @@ class UpcomingFeatureSpec:
 
 
 UPCOMING_GROUP_TITLE = "SẮP CÓ"
+PET_SIZE_OPTIONS: tuple[tuple[str, str], ...] = tuple(
+    (k, cfg.PET_SIZE_LABELS[k]) for k in cfg.PET_SIZE_ORDER
+)
 UPCOMING_FEATURES: tuple[UpcomingFeatureSpec, ...] = (
     UpcomingFeatureSpec(
         label="Nhắc việc",
@@ -126,6 +129,8 @@ class SettingsWindow:
         disabled_keys: set[str] | frozenset[str] | None = None,
         disabled_notes: dict[str, str] | None = None,
         row_notes: dict[str, str] | None = None,
+        pet_size: str = cfg.PET_SIZE_DEFAULT,
+        on_pet_size_change: Callable[[str], None] | None = None,
     ) -> None:
         self.master = master
         self.skin = skin
@@ -139,15 +144,21 @@ class SettingsWindow:
         self._disabled_keys: frozenset[str] = frozenset(disabled_keys or ())
         self._disabled_notes: dict[str, str] = dict(disabled_notes or {})
         self._row_notes: dict[str, str] = dict(row_notes or {})
+        self._pet_size: str = (
+            pet_size if pet_size in cfg.PET_SIZE_SCALES else cfg.PET_SIZE_DEFAULT
+        )
+        self._on_pet_size_change = on_pet_size_change
         self._on_toggle = on_toggle
         self._on_close = on_close
         self._closed = False
 
         self._hovered_key: str | None = None
+        self._hovered_pet_size: str | None = None
         self._close_hovered = False
         self._drag_origin: tuple[int, int, int, int] | None = None
 
         self._row_rects: dict[str, tuple[int, int, int, int]] = {}
+        self._pet_size_rects: dict[str, tuple[int, int, int, int]] = {}
         self._content_h = 0
         self._viewport_h = 1
         self._viewport_w = 1
@@ -262,6 +273,26 @@ class SettingsWindow:
             self._row_notes.pop(key, None)
         if not self._closed:
             self._render_rows()
+
+    def set_pet_size(self, size_key: str) -> None:
+        """Update active pet size highlight without firing change callback."""
+        if size_key in cfg.PET_SIZE_SCALES and size_key != self._pet_size:
+            self._pet_size = size_key
+            if not self._closed:
+                self._render_rows()
+
+    def trigger_pet_size_choice(self, size_key: str) -> bool:
+        """Pick a pet size preset; returns True if value changed."""
+        if self._closed or size_key not in cfg.PET_SIZE_SCALES:
+            return False
+        if size_key == self._pet_size:
+            return False
+        self._pet_size = size_key
+        if self._on_pet_size_change is not None:
+            self._on_pet_size_change(size_key)
+        if not self._closed:
+            self._render_rows()
+        return True
 
     def is_row_locked(self, key: str) -> bool:
         if key in self._disabled_keys:
@@ -518,6 +549,7 @@ class SettingsWindow:
         cv = self.list_canvas
         cv.delete("all")
         self._row_rects.clear()
+        self._pet_size_rects.clear()
 
         if self._list_bg_photo is not None:
             self._list_bg_item = cv.create_image(
@@ -713,6 +745,95 @@ class SettingsWindow:
 
                 self._row_rects[spec.key] = (x0 - round(3 * s), y - round(1 * s), x1 + round(3 * s), y + row_h - round(3 * s))
                 y += row_h + round(2 * s)
+
+            if group_name == "GIAO DIỆN":
+                cv.create_line(
+                    x0 + round(2 * s),
+                    y - round(1 * s),
+                    x1 - round(2 * s),
+                    y - round(1 * s),
+                    fill=divider_col,
+                    width=1,
+                )
+                cv.create_text(
+                    x0 + round(4 * s),
+                    y + round(5 * s),
+                    anchor="nw",
+                    text="Kích thước pet",
+                    fill=pal.text_fg,
+                    font=(cfg.BUBBLE_FONT_FAMILY, -row_px, "bold"),
+                    tags=("settings_pet_size_title",),
+                )
+                bx0 = x0 + round(2 * s)
+                bx1 = x1 - round(2 * s)
+                by0 = y + round(25 * s)
+                bar_h = round(26 * s)
+                by1 = by0 + bar_h
+                bar_w = max(40, bx1 - bx0)
+                cv.create_polygon(
+                    skin_mod.rounded_rect_points(bx0, by0, bx1, by1, round(7 * s), steps=3),
+                    fill=pal.btn_bg,
+                    outline=pal.entry_border,
+                    width=1,
+                    tags=("settings_pet_size_bar",),
+                )
+                n_opts = len(PET_SIZE_OPTIONS)
+                opt_px = max(9, round(10.5 * s))
+                seg_hover_bg = skin_mod._blend_hex_color(
+                    pal.btn_bg,
+                    "#ffffff" if is_night else "#000000",
+                    0.12 if is_night else 0.08,
+                )
+                for oi, (opt_key, opt_label) in enumerate(PET_SIZE_OPTIONS):
+                    sx0 = bx0 + round(oi * bar_w / n_opts)
+                    sx1 = bx0 + round((oi + 1) * bar_w / n_opts)
+                    active = opt_key == self._pet_size
+                    opt_hov = (opt_key == self._hovered_pet_size) and not active
+                    if active:
+                        pad_seg = max(2, round(2 * s))
+                        cv.create_polygon(
+                            skin_mod.rounded_rect_points(
+                                sx0 + pad_seg,
+                                by0 + pad_seg,
+                                sx1 - pad_seg,
+                                by1 - pad_seg,
+                                round(5 * s),
+                                steps=3,
+                            ),
+                            fill=pal.accent,
+                            outline=pal.entry_border,
+                            width=1,
+                            tags=("settings_pet_size_active", f"pet_size_{opt_key}"),
+                        )
+                        txt_col = "#1a1c22"
+                    elif opt_hov:
+                        pad_seg = max(2, round(2 * s))
+                        cv.create_polygon(
+                            skin_mod.rounded_rect_points(
+                                sx0 + pad_seg,
+                                by0 + pad_seg,
+                                sx1 - pad_seg,
+                                by1 - pad_seg,
+                                round(5 * s),
+                                steps=3,
+                            ),
+                            fill=seg_hover_bg,
+                            outline="",
+                            tags=("settings_pet_size_hover", f"pet_size_{opt_key}"),
+                        )
+                        txt_col = pal.text_fg
+                    else:
+                        txt_col = pal.text_fg
+                    cv.create_text(
+                        (sx0 + sx1) / 2.0,
+                        (by0 + by1) / 2.0 - 0.5,
+                        text=opt_label,
+                        fill=txt_col,
+                        font=(cfg.BUBBLE_FONT_FAMILY, -opt_px, "bold" if active else "normal"),
+                        tags=("settings_pet_size_opt", f"pet_size_{opt_key}"),
+                    )
+                    self._pet_size_rects[opt_key] = (sx0, by0, sx1, by1)
+                y = by1 + round(6 * s)
 
         self._content_h = max(y + round(2 * s), 1)
         scroll_h = max(self._content_h, self._viewport_h)
@@ -977,17 +1098,46 @@ class SettingsWindow:
                 return key
         return None
 
+    def _pet_size_at_canvas_xy(self, event_x: int, event_y: int) -> str | None:
+        cx = float(self.list_canvas.canvasx(event_x))
+        cy = float(self.list_canvas.canvasy(event_y))
+        for key, (sx0, sy0, sx1, sy1) in self._pet_size_rects.items():
+            if sx0 <= cx <= sx1 and sy0 <= cy <= sy1:
+                return key
+        return None
+
     def _on_list_motion(self, event: tk.Event[tk.Misc]) -> None:
         if self._sb_expanded and not self._sb_dragging:
             self._sb_expanded = False
             self._update_scrollbar()
-        self.set_hovered_row(self._row_at_canvas_y(int(event.y)))
+        ex, ey = int(event.x), int(event.y)
+        size_hov = self._pet_size_at_canvas_xy(ex, ey)
+        if size_hov != self._hovered_pet_size:
+            self._hovered_pet_size = size_hov
+            if size_hov is not None:
+                self._hovered_key = None
+            if not self._closed:
+                self._render_rows()
+            return
+        if size_hov is None:
+            self.set_hovered_row(self._row_at_canvas_y(ey))
 
     def _on_list_leave(self, _event: tk.Event[tk.Misc] | None = None) -> None:
-        self.set_hovered_row(None)
+        need_render = self._hovered_pet_size is not None
+        self._hovered_pet_size = None
+        if need_render and not self._closed:
+            self._hovered_key = None
+            self._render_rows()
+        else:
+            self.set_hovered_row(None)
 
     def _on_list_click(self, event: tk.Event[tk.Misc]) -> None:
-        key = self._row_at_canvas_y(int(event.y))
+        ex, ey = int(event.x), int(event.y)
+        size_choice = self._pet_size_at_canvas_xy(ex, ey)
+        if size_choice is not None:
+            self.trigger_pet_size_choice(size_choice)
+            return
+        key = self._row_at_canvas_y(ey)
         if key is not None:
             self.trigger_row_click(key)
 
