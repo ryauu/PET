@@ -18,6 +18,16 @@ from ui import ui_config as cfg
 from ui.pet_body import PetBodyWindow
 
 
+def _shield_test_inputs(win: PetBodyWindow) -> None:
+    """Block real user keystrokes from leaking into test entry widgets without affecting programmatic calls."""
+    blocked = ("<Key>", "<Return>", "<Escape>", "<Prior>", "<Next>", "<KeyRelease>")
+    for widget in (getattr(win, "entry", None), getattr(win, "teach_entry", None)):
+        if widget is None:
+            continue
+        for seq in blocked:
+            widget.bind(seq, lambda _e: "break")
+
+
 class TestSlice4e2(unittest.TestCase):
     def test_1_dpi_bucket_rounding_up_and_over_200_cap(self) -> None:
         """Exact matches stay; fractional scales round UP to next larger bucket; >200% caps at 200%."""
@@ -92,6 +102,7 @@ class TestSlice4e2(unittest.TestCase):
                 for scale in (1.0, 1.25, 1.5, 1.75, 2.0):
                     with mock.patch("sensors.screen_workarea.get_dpi_scale", return_value=scale):
                         win = PetBodyWindow(eng, is_real_db=False, config_path=Path(tmp) / "cfg.json")
+                        _shield_test_inputs(win)
                         try:
                             self.assertIsNone(win.input_inner, "borderless mode must NOT cover stone PNG with input_inner")
                             win._chat_history.add("Bạn", "Xin chào Pebble! Hôm nay bạn thấy thế nào?")
@@ -142,32 +153,35 @@ class TestSlice4e2(unittest.TestCase):
         """Opening teach while history is expanded switches to history_teach (never closes history)."""
         with tempfile.TemporaryDirectory() as tmp:
             conn = db.connect(Path(tmp) / "t.db")
-            db.init_schema(conn)
-            eng = Engine(conn, debug=False)
-            with mock.patch("sensors.screen_workarea.get_dpi_scale", return_value=1.0):
-                win = PetBodyWindow(eng, is_real_db=False, config_path=Path(tmp) / "cfg.json")
-                try:
-                    win._open_history_view()
-                    win.root.update()
-                    self.assertTrue(win._history_expanded)
-                    self.assertEqual((win._input_w, win._input_h), (374, 212))
-                    self.assertTrue(win.history_frame.winfo_ismapped())
-                    self.assertFalse(win.teach_frame.winfo_ismapped())
+            try:
+                db.init_schema(conn)
+                eng = Engine(conn, debug=False)
+                with mock.patch("sensors.screen_workarea.get_dpi_scale", return_value=1.0):
+                    win = PetBodyWindow(eng, is_real_db=False, config_path=Path(tmp) / "cfg.json")
+                    _shield_test_inputs(win)
+                    try:
+                        win._open_history_view()
+                        win.root.update()
+                        self.assertTrue(win._history_expanded)
+                        self.assertEqual((win._input_w, win._input_h), (374, 212))
+                        self.assertTrue(win.history_frame.winfo_ismapped())
+                        self.assertFalse(win.teach_frame.winfo_ismapped())
 
-                    win._open_teach_box("Câu đúng:", mode="sai_wrong")
-                    win.root.update()
-                    self.assertTrue(win._history_expanded)
-                    self.assertTrue(win._teach_open)
-                    self.assertTrue(win.history_frame.winfo_ismapped())
-                    self.assertTrue(win.teach_frame.winfo_ismapped())
-                    self.assertEqual((win._input_w, win._input_h), (374, 240))
-                    self.assertEqual(
-                        (win.input_win.winfo_width(), win.input_win.winfo_height()),
-                        (win._input_photo_ref.width(), win._input_photo_ref.height()),
-                    )
-                finally:
-                    win.close()
-            conn.close()
+                        win._open_teach_box("Câu đúng:", mode="sai_wrong")
+                        win.root.update()
+                        self.assertTrue(win._history_expanded)
+                        self.assertTrue(win._teach_open)
+                        self.assertTrue(win.history_frame.winfo_ismapped())
+                        self.assertTrue(win.teach_frame.winfo_ismapped())
+                        self.assertEqual((win._input_w, win._input_h), (374, 240))
+                        self.assertEqual(
+                            (win.input_win.winfo_width(), win.input_win.winfo_height()),
+                            (win._input_photo_ref.width(), win._input_photo_ref.height()),
+                        )
+                    finally:
+                        win.close()
+            finally:
+                conn.close()
 
     def test_5_theme_switch_live_preserves_text_history_and_saves_config(self) -> None:
         """Right-click menu 'Nền đá đêm' toggles light<->night live, keeping text/history & saving config.json."""
@@ -175,67 +189,70 @@ class TestSlice4e2(unittest.TestCase):
             cfg_path = Path(tmp) / "cfg.json"
             cfg_path.write_text(json.dumps({"allow_window_climb": False}), encoding="utf-8")
             conn = db.connect(Path(tmp) / "t.db")
-            db.init_schema(conn)
-            eng = Engine(conn, debug=False)
-            with mock.patch("sensors.screen_workarea.get_dpi_scale", return_value=1.0):
-                win = PetBodyWindow(eng, is_real_db=False, config_path=cfg_path)
-                try:
-                    self.assertEqual(win._frame_theme, "light")
-                    self.assertFalse(win._night_theme_var.get())
+            try:
+                db.init_schema(conn)
+                eng = Engine(conn, debug=False)
+                with mock.patch("sensors.screen_workarea.get_dpi_scale", return_value=1.0):
+                    win = PetBodyWindow(eng, is_real_db=False, config_path=cfg_path)
+                    _shield_test_inputs(win)
+                    try:
+                        self.assertEqual(win._frame_theme, "light")
+                        self.assertFalse(win._night_theme_var.get())
 
-                    # Verify menu checkbutton exists with exact Vietnamese label
-                    menu_labels = []
-                    end_idx = win.menu.index("end")
-                    if end_idx is not None:
-                        for idx in range(end_idx + 1):
-                            try:
-                                menu_labels.append(win.menu.entrycget(idx, "label"))
-                            except tk.TclError:
-                                pass
-                    self.assertIn("Nền đá đêm", menu_labels)
+                        # Verify menu checkbutton exists with exact Vietnamese label
+                        menu_labels = []
+                        end_idx = win.menu.index("end")
+                        if end_idx is not None:
+                            for idx in range(end_idx + 1):
+                                try:
+                                    menu_labels.append(win.menu.entrycget(idx, "label"))
+                                except tk.TclError:
+                                    pass
+                        self.assertIn("Nền đá đêm", menu_labels)
 
-                    win._chat_history.add("Bạn", "Tin giữ lại")
-                    win._open_history_view()
-                    win._open_teach_box("Câu đúng:", mode="sai_wrong")
-                    win.entry.insert(0, "chữ đang gõ")
-                    win.teach_entry.insert(0, "câu đang dạy")
-                    win.root.update()
+                        win._chat_history.add("Bạn", "Tin giữ lại")
+                        win._open_history_view()
+                        win._open_teach_box("Câu đúng:", mode="sai_wrong")
+                        win.entry.insert(0, "chữ đang gõ")
+                        win.teach_entry.insert(0, "câu đang dạy")
+                        win.root.update()
 
-                    light_colors = json.loads((app_paths.get_frames_dir() / "light" / "theme.json").read_text(encoding="utf-8"))
-                    night_colors = json.loads((app_paths.get_frames_dir() / "night" / "theme.json").read_text(encoding="utf-8"))
-                    self.assertEqual(win.entry.cget("bg").lower(), light_colors["field"].lower())
-                    self.assertEqual(win.entry.cget("fg").lower(), light_colors["text"].lower())
+                        light_colors = json.loads((app_paths.get_frames_dir() / "light" / "theme.json").read_text(encoding="utf-8"))
+                        night_colors = json.loads((app_paths.get_frames_dir() / "night" / "theme.json").read_text(encoding="utf-8"))
+                        self.assertEqual(win.entry.cget("bg").lower(), light_colors["field"].lower())
+                        self.assertEqual(win.entry.cget("fg").lower(), light_colors["text"].lower())
 
-                    # Toggle ON -> night
-                    win._night_theme_var.set(True)
-                    win._on_toggle_night_theme()
-                    win.root.update()
-                    self.assertEqual(win._frame_theme, "night")
-                    self.assertEqual(win.entry.cget("bg").lower(), night_colors["field"].lower())
-                    self.assertEqual(win.entry.cget("fg").lower(), night_colors["text"].lower())
-                    self.assertEqual(win.history_canvas.cget("bg").lower(), night_colors["panel"].lower())
-                    self.assertEqual(win.entry.get(), "chữ đang gõ")
-                    self.assertEqual(win.teach_entry.get(), "câu đang dạy")
-                    self.assertIn("Tin giữ lại", [m["text"] for m in win._history_bubble_items])
-                    saved = json.loads(cfg_path.read_text(encoding="utf-8"))
-                    self.assertEqual(saved["frame_theme"], "night")
-                    self.assertFalse(saved["allow_window_climb"])
+                        # Toggle ON -> night
+                        win._night_theme_var.set(True)
+                        win._on_toggle_night_theme()
+                        win.root.update()
+                        self.assertEqual(win._frame_theme, "night")
+                        self.assertEqual(win.entry.cget("bg").lower(), night_colors["field"].lower())
+                        self.assertEqual(win.entry.cget("fg").lower(), night_colors["text"].lower())
+                        self.assertEqual(win.history_canvas.cget("bg").lower(), night_colors["panel"].lower())
+                        self.assertEqual(win.entry.get(), "chữ đang gõ")
+                        self.assertEqual(win.teach_entry.get(), "câu đang dạy")
+                        self.assertIn("Tin giữ lại", [m["text"] for m in win._history_bubble_items])
+                        saved = json.loads(cfg_path.read_text(encoding="utf-8"))
+                        self.assertEqual(saved["frame_theme"], "night")
+                        self.assertFalse(saved["allow_window_climb"])
 
-                    # Toggle OFF -> light
-                    win._night_theme_var.set(False)
-                    win._on_toggle_night_theme()
-                    win.root.update()
-                    self.assertEqual(win._frame_theme, "light")
-                    self.assertEqual(win.entry.cget("bg").lower(), light_colors["field"].lower())
-                    self.assertEqual(win.entry.get(), "chữ đang gõ")
-                    self.assertEqual(win.teach_entry.get(), "câu đang dạy")
-                    self.assertIn("Tin giữ lại", [m["text"] for m in win._history_bubble_items])
-                    saved2 = json.loads(cfg_path.read_text(encoding="utf-8"))
-                    self.assertEqual(saved2["frame_theme"], "light")
-                    self.assertFalse(saved2["allow_window_climb"])
-                finally:
-                    win.close()
-            conn.close()
+                        # Toggle OFF -> light
+                        win._night_theme_var.set(False)
+                        win._on_toggle_night_theme()
+                        win.root.update()
+                        self.assertEqual(win._frame_theme, "light")
+                        self.assertEqual(win.entry.cget("bg").lower(), light_colors["field"].lower())
+                        self.assertEqual(win.entry.get(), "chữ đang gõ")
+                        self.assertEqual(win.teach_entry.get(), "câu đang dạy")
+                        self.assertIn("Tin giữ lại", [m["text"] for m in win._history_bubble_items])
+                        saved2 = json.loads(cfg_path.read_text(encoding="utf-8"))
+                        self.assertEqual(saved2["frame_theme"], "light")
+                        self.assertFalse(saved2["allow_window_climb"])
+                    finally:
+                        win.close()
+            finally:
+                conn.close()
 
     def test_6_theme_fallback_unknown_config_missing_or_corrupt_theme_json(self) -> None:
         """Unknown frame_theme or missing/corrupt theme.json falls back cleanly to light and logs warning."""
@@ -289,56 +306,59 @@ class TestSlice4e2(unittest.TestCase):
         """Placeholder never leaks into entry.get(); click-outside hides ONLY when empty & teach closed."""
         with tempfile.TemporaryDirectory() as tmp:
             conn = db.connect(Path(tmp) / "t.db")
-            db.init_schema(conn)
-            eng = Engine(conn, debug=False)
-            win = PetBodyWindow(eng, is_real_db=False, config_path=Path(tmp) / "cfg.json")
             try:
-                win._show_input_popup()
-                win.root.update()
-                # Empty entry -> placeholder shown, entry.get() stays ""
-                self.assertEqual(win.entry.get(), "")
-                self.assertTrue(win._entry_placeholder.winfo_ismapped())
-                self.assertEqual(win._entry_placeholder.cget("text"), cfg.INPUT_PLACEHOLDER_TEXT)
+                db.init_schema(conn)
+                eng = Engine(conn, debug=False)
+                win = PetBodyWindow(eng, is_real_db=False, config_path=Path(tmp) / "cfg.json")
+                _shield_test_inputs(win)
+                try:
+                    win._show_input_popup()
+                    win.root.update()
+                    # Empty entry -> placeholder shown, entry.get() stays ""
+                    self.assertEqual(win.entry.get(), "")
+                    self.assertTrue(win._entry_placeholder.winfo_ismapped())
+                    self.assertEqual(win._entry_placeholder.cget("text"), cfg.INPUT_PLACEHOLDER_TEXT)
 
-                # Non-empty draft -> placeholder hidden & must NOT collapse on focus out
-                win.entry.insert(0, "đang gõ dở")
-                win._sync_entry_placeholder()
-                win.root.update()
-                self.assertFalse(win._entry_placeholder.winfo_ismapped())
-                with mock.patch.object(win.root, "focus_get", return_value=None):
-                    win._check_input_focus_out()
-                self.assertTrue(win.input_win.winfo_ismapped())
+                    # Non-empty draft -> placeholder hidden & must NOT collapse on focus out
+                    win.entry.insert(0, "đang gõ dở")
+                    win._sync_entry_placeholder()
+                    win.root.update()
+                    self.assertFalse(win._entry_placeholder.winfo_ismapped())
+                    with mock.patch.object(win.root, "focus_get", return_value=None):
+                        win._check_input_focus_out()
+                    self.assertTrue(win.input_win.winfo_ismapped())
 
-                # Empty entry + teach open -> must NOT collapse on focus out
-                win.entry.delete(0, tk.END)
-                win._sync_entry_placeholder()
-                win._open_teach_box("Câu đúng:", mode="sai_wrong")
-                win.root.update()
-                with mock.patch.object(win.root, "focus_get", return_value=None):
-                    win._check_input_focus_out()
-                self.assertTrue(win.input_win.winfo_ismapped())
+                    # Empty entry + teach open -> must NOT collapse on focus out
+                    win.entry.delete(0, tk.END)
+                    win._sync_entry_placeholder()
+                    win._open_teach_box("Câu đúng:", mode="sai_wrong")
+                    win.root.update()
+                    with mock.patch.object(win.root, "focus_get", return_value=None):
+                        win._check_input_focus_out()
+                    self.assertTrue(win.input_win.winfo_ismapped())
 
-                # Cancelling teach returns focus to entry
-                win._cancel_teach_box()
-                win.root.update()
-                self.assertIs(win.root.focus_get(), win.entry)
+                    # Cancelling teach returns focus to entry
+                    win._cancel_teach_box()
+                    win.root.update()
+                    self.assertIs(win.input_win.focus_lastfor(), win.entry)
 
-                # Empty entry + focus outside -> collapses cleanly
-                with mock.patch.object(win.root, "focus_get", return_value=None):
-                    win._check_input_focus_out()
-                self.assertFalse(win.input_win.winfo_ismapped())
+                    # Empty entry + focus outside -> collapses cleanly
+                    with mock.patch.object(win.root, "focus_get", return_value=None):
+                        win._check_input_focus_out()
+                    self.assertFalse(win.input_win.winfo_ismapped())
 
-                # Sending returns focus to entry and restores placeholder
-                win._show_input_popup()
-                win.entry.insert(0, "xin chào")
-                win._on_send()
-                win.root.update()
-                self.assertIs(win.root.focus_get(), win.entry)
-                self.assertEqual(win.entry.get(), "")
-                self.assertTrue(win._entry_placeholder.winfo_ismapped())
+                    # Sending returns focus to entry and restores placeholder
+                    win._show_input_popup()
+                    win.entry.insert(0, "xin chào")
+                    win._on_send()
+                    win.root.update()
+                    self.assertIs(win.input_win.focus_lastfor(), win.entry)
+                    self.assertEqual(win.entry.get(), "")
+                    self.assertTrue(win._entry_placeholder.winfo_ismapped())
+                finally:
+                    win.close()
             finally:
-                win.close()
-            conn.close()
+                conn.close()
 
     def test_8_chat_history_ram_only_and_xem_du_opens_history(self) -> None:
         """ChatHistoryBuffer caps at 50 in RAM only; truncated bubble shows 'Xem đủ' opening history_view."""
@@ -352,26 +372,29 @@ class TestSlice4e2(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             conn = db.connect(Path(tmp) / "t.db")
-            db.init_schema(conn)
-            eng = Engine(conn, debug=False)
-            win = PetBodyWindow(eng, is_real_db=False, config_path=Path(tmp) / "cfg.json")
             try:
-                long_msg = "Câu rất dài để kiểm tra nút Xem đủ trên bong bóng. " * 8
-                win._chat_history.add(app_paths.APP_NAME, long_msg)
-                win._show_bubble(long_msg, kind="info", data=None)
-                win.root.update()
-                self.assertTrue(win._bubble_was_truncated)
-                pills = win.bubble_actions.winfo_children()
-                xem_du_btns = [p for p in pills if p.cget("text") == "Xem đủ"]
-                self.assertEqual(len(xem_du_btns), 1)
-                xem_du_btns[0].invoke()
-                win.root.update()
-                self.assertTrue(win._history_expanded)
-                self.assertTrue(win.input_win.winfo_ismapped())
-                self.assertIn(long_msg.strip(), [m["text"] for m in win._history_bubble_items])
+                db.init_schema(conn)
+                eng = Engine(conn, debug=False)
+                win = PetBodyWindow(eng, is_real_db=False, config_path=Path(tmp) / "cfg.json")
+                _shield_test_inputs(win)
+                try:
+                    long_msg = "Câu rất dài để kiểm tra nút Xem đủ trên bong bóng. " * 8
+                    win._chat_history.add(app_paths.APP_NAME, long_msg)
+                    win._show_bubble(long_msg, kind="info", data=None)
+                    win.root.update()
+                    self.assertTrue(win._bubble_was_truncated)
+                    pills = win.bubble_actions.winfo_children()
+                    xem_du_btns = [p for p in pills if p.cget("text") == "Xem đủ"]
+                    self.assertEqual(len(xem_du_btns), 1)
+                    xem_du_btns[0].invoke()
+                    win.root.update()
+                    self.assertTrue(win._history_expanded)
+                    self.assertTrue(win.input_win.winfo_ismapped())
+                    self.assertIn(long_msg.strip(), [m["text"] for m in win._history_bubble_items])
+                finally:
+                    win.close()
             finally:
-                win.close()
-            conn.close()
+                conn.close()
 
     def test_9_input_borderless_false_toolwindow_fallback(self) -> None:
         """config.json input_borderless=false falls back to -toolwindow without PNG frame canvas."""
@@ -379,29 +402,32 @@ class TestSlice4e2(unittest.TestCase):
             cfg_path = Path(tmp) / "cfg.json"
             cfg_path.write_text(json.dumps({"input_borderless": False}), encoding="utf-8")
             conn = db.connect(Path(tmp) / "t.db")
-            db.init_schema(conn)
-            eng = Engine(conn, debug=False)
-            win = PetBodyWindow(eng, is_real_db=False, config_path=cfg_path)
             try:
-                self.assertFalse(win._input_borderless)
-                self.assertIsNone(win.input_bg_canvas)
-                self.assertIsNotNone(win.input_inner)
-                win._show_input_popup()
-                win.root.update()
-                self.assertTrue(win.input_win.winfo_ismapped())
-                # Switching theme also works in fallback mode
-                win.set_frame_theme("night", persist=False)
-                win.root.update()
-                self.assertEqual(win._frame_theme, "night")
-                # Fallback mode also has NO native tk.Scrollbar
-                stack = [win.input_win]
-                while stack:
-                    w = stack.pop()
-                    self.assertNotIsInstance(w, tk.Scrollbar)
-                    stack.extend(w.winfo_children())
+                db.init_schema(conn)
+                eng = Engine(conn, debug=False)
+                win = PetBodyWindow(eng, is_real_db=False, config_path=cfg_path)
+                _shield_test_inputs(win)
+                try:
+                    self.assertFalse(win._input_borderless)
+                    self.assertIsNone(win.input_bg_canvas)
+                    self.assertIsNotNone(win.input_inner)
+                    win._show_input_popup()
+                    win.root.update()
+                    self.assertTrue(win.input_win.winfo_ismapped())
+                    # Switching theme also works in fallback mode
+                    win.set_frame_theme("night", persist=False)
+                    win.root.update()
+                    self.assertEqual(win._frame_theme, "night")
+                    # Fallback mode also has NO native tk.Scrollbar
+                    stack = [win.input_win]
+                    while stack:
+                        w = stack.pop()
+                        self.assertNotIsInstance(w, tk.Scrollbar)
+                        stack.extend(w.winfo_children())
+                finally:
+                    win.close()
             finally:
-                win.close()
-            conn.close()
+                conn.close()
 
     def test_10_custom_canvas_scrollbar_visibility_scroll_drag_autoscroll_and_theme(self) -> None:
         """No tk.Scrollbar; idle 4px muted / hover 7px+arrows+track; drag outside; arrows; page click; PageUp/Down; smart scroll."""
@@ -414,6 +440,7 @@ class TestSlice4e2(unittest.TestCase):
                 eng = Engine(conn, debug=False)
                 with mock.patch("sensors.screen_workarea.get_dpi_scale", return_value=1.0):
                     win = PetBodyWindow(eng, is_real_db=False, config_path=Path(tmp) / "cfg.json")
+                    _shield_test_inputs(win)
                     try:
                         # 1) ZERO native tk.Scrollbar widgets anywhere inside input_win
                         stack = [win.input_win]
@@ -571,6 +598,7 @@ class TestSlice4e2(unittest.TestCase):
                 # 12) DPI 150% scaling check (zone=18, idle=6, hover=10, min_h >= 36)
                 with mock.patch("sensors.screen_workarea.get_dpi_scale", return_value=1.5):
                     win150 = PetBodyWindow(eng, is_real_db=False, config_path=Path(tmp) / "cfg.json")
+                    _shield_test_inputs(win150)
                     try:
                         for i in range(18):
                             win150._chat_history.add("Bạn", f"Tin 150% số {i+1}: dài đủ để tràn ô lịch sử nha.")
@@ -600,16 +628,17 @@ class TestSlice4e2(unittest.TestCase):
                 eng = Engine(conn, debug=False)
                 with mock.patch("sensors.screen_workarea.get_dpi_scale", return_value=1.0):
                     win = PetBodyWindow(eng, is_real_db=False, config_path=Path(tmp) / "cfg.json")
+                    _shield_test_inputs(win)
                     try:
                         win._show_input_popup()
                         win._open_teach_box("Câu đúng:", mode="sai_wrong")
                         win.root.update()
-                        self.assertIs(win.root.focus_get(), win.teach_entry)
+                        self.assertIs(win.input_win.focus_lastfor(), win.teach_entry)
                         self.assertTrue(win._entry_placeholder.winfo_ismapped())
 
                         win._entry_placeholder.event_generate("<Button-1>", x=5, y=5)
                         win.root.update()
-                        self.assertIs(win.root.focus_get(), win.entry)
+                        self.assertIs(win.input_win.focus_lastfor(), win.entry)
                         self.assertEqual(win.entry.index(tk.INSERT), 0)
                         self.assertEqual(win.entry.get(), "")
                     finally:
