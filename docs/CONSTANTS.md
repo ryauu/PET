@@ -1,6 +1,6 @@
 # Bảng hằng số cấu hình ProjectPet (`my_pet`)
 
-Tài liệu liệt kê toàn bộ các hằng số điều chỉnh và tham số mặc định có trong code tại thời điểm `slice-4f.2` (gồm các hằng số lõi `mind/vitality.py`, hằng số `WALK_*` tại `slice-4a.5`, `CHARACTER_*` tại `slice-4d.1`, `CLIMB_*`/`FLOOR_*`/`DROP_*` tại `slice-4c.1`–`slice-4c.1.3`, `SETTINGS_*` tại `slice-4f.1` trong `ui/ui_config.py`, `364/364` test).
+Tài liệu liệt kê toàn bộ các hằng số điều chỉnh và tham số mặc định có trong code tại thời điểm `slice-4f.3` (gồm các hằng số lõi `mind/vitality.py`, hằng số `WALK_*` tại `slice-4a.5`, `CHARACTER_*` tại `slice-4d.1`, `CLIMB_*`/`FLOOR_*`/`DROP_*` tại `slice-4c.1`–`slice-4c.1.3`, `SETTINGS_*` tại `slice-4f.1` trong `ui/ui_config.py`, `367/367` test).
 
 ## 1. Chỉ số bẩm sinh, năng lượng học, cảm xúc và stress (`mind/vitality.py`)
 

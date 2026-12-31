@@ -25,10 +25,39 @@ class SettingSpec:
     default: bool = True
 
 
+@dataclass(frozen=True)
+class UpcomingFeatureSpec:
+    """Read-only upcoming feature preview item (no toggle, no dates, no slice codes)."""
+
+    label: str
+    description: str = ""
+
+
+UPCOMING_GROUP_TITLE = "SẮP CÓ"
+UPCOMING_FEATURES: tuple[UpcomingFeatureSpec, ...] = (
+    UpcomingFeatureSpec(
+        label="Nhắc việc",
+        description="Nhắc hạn bài tập.",
+    ),
+    UpcomingFeatureSpec(
+        label="Mở ứng dụng",
+        description="Mở nhanh phần mềm hoặc game bằng câu gõ.",
+    ),
+    UpcomingFeatureSpec(
+        label="Thẻ ghi nhớ",
+        description="Tạo và ôn nhanh các khái niệm cần nhớ.",
+    ),
+    UpcomingFeatureSpec(
+        label="Cho ăn tài liệu",
+        description="Tìm và trích dẫn đoạn gốc từ tài liệu của bạn.",
+    ),
+)
+
 SETTINGS_GROUPS: tuple[str, ...] = (
     "DI CHUYỂN & HÀNH VI",
     "GIAO DIỆN",
     "HỆ THỐNG",
+    UPCOMING_GROUP_TITLE,
 )
 
 SETTINGS_REGISTRY: tuple[SettingSpec, ...] = (
@@ -518,6 +547,68 @@ class SettingsWindow:
         divider_col = skin_mod._blend_hex_color(pal.inner_bg, pal.entry_border, 0.20 if is_night else 0.24)
 
         for gi, group_name in enumerate(SETTINGS_GROUPS):
+            if group_name == UPCOMING_GROUP_TITLE:
+                if gi > 0:
+                    y += round(8 * s)
+                cv.create_text(
+                    x0 + round(2 * s),
+                    y,
+                    anchor="nw",
+                    text=UPCOMING_GROUP_TITLE,
+                    fill=pal.section_fg,
+                    font=(cfg.BUBBLE_FONT_FAMILY, -sec_px, "bold"),
+                    tags=("settings_group",),
+                )
+                y += round(17 * s)
+                text_max_w = max(80, (x1 - x0) - round(16 * s))
+                item_fg = skin_mod._blend_hex_color(pal.text_fg, pal.subtext_fg, 0.45)
+                for ri, item in enumerate(UPCOMING_FEATURES):
+                    if ri > 0:
+                        cv.create_line(
+                            x0 + round(2 * s),
+                            y - round(2 * s),
+                            x1 - round(2 * s),
+                            y - round(2 * s),
+                            fill=divider_col,
+                            width=1,
+                        )
+                    cv.create_text(
+                        x0 + round(4 * s),
+                        y + round(5 * s),
+                        anchor="nw",
+                        text="•",
+                        fill=pal.subtext_fg,
+                        font=(cfg.BUBBLE_FONT_FAMILY, -row_px, "bold"),
+                        tags=("settings_upcoming",),
+                    )
+                    lbl_id = cv.create_text(
+                        x0 + round(14 * s),
+                        y + round(5 * s),
+                        anchor="nw",
+                        text=item.label,
+                        fill=item_fg,
+                        font=(cfg.BUBBLE_FONT_FAMILY, -row_px, "bold"),
+                        width=text_max_w,
+                        tags=("settings_upcoming", "settings_upcoming_label"),
+                    )
+                    lbl_bb = cv.bbox(lbl_id)
+                    sub_y = (lbl_bb[3] + round(2 * s)) if lbl_bb else (y + round(22 * s))
+                    sub_id = cv.create_text(
+                        x0 + round(14 * s),
+                        sub_y,
+                        anchor="nw",
+                        text=item.description,
+                        fill=pal.subtext_fg,
+                        font=(cfg.BUBBLE_FONT_FAMILY, -sub_px),
+                        width=text_max_w,
+                        tags=("settings_upcoming", "settings_upcoming_sub"),
+                    )
+                    sub_bb = cv.bbox(sub_id)
+                    min_bottom = y + round(cfg.SETTINGS_ROW_SUB_HEIGHT_PX * s)
+                    row_bottom = max(min_bottom, (sub_bb[3] + round(5 * s)) if sub_bb else min_bottom)
+                    y = row_bottom + round(2 * s)
+                continue
+
             group_specs = [sp for sp in SETTINGS_REGISTRY if sp.group == group_name]
             if not group_specs:
                 continue

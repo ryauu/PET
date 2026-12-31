@@ -128,9 +128,9 @@ class TestSlice4f1(unittest.TestCase):
             finally:
                 conn.close()
 
-        # Verify Settings labels contain zero slice codes or internal keys; Group 3 enabled in 4f.2
-        self.assertEqual(sw_mod.SETTINGS_GROUPS, ("DI CHUYỂN & HÀNH VI", "GIAO DIỆN", "HỆ THỐNG"))
-        forbidden_re = re.compile(r"\b(4a|4b|4c|4d|4e|4f|5a|6a|slice|config\.json|walk_taskbar|sắp có|mockup)\b", re.I)
+        # Verify Settings labels contain zero slice codes or internal keys; Group 4 read-only 'SẮP CÓ' enabled in 4f.3
+        self.assertEqual(sw_mod.SETTINGS_GROUPS, ("DI CHUYỂN & HÀNH VI", "GIAO DIỆN", "HỆ THỐNG", "SẮP CÓ"))
+        forbidden_re = re.compile(r"\b(4a|4b|4c|4d|4e|4f|5a|6a|slice|config\.json|walk_taskbar|mockup)\b", re.I)
         for spec in sw_mod.SETTINGS_REGISTRY:
             for field in (spec.group, spec.label, spec.description, spec.badge, spec.locked_note):
                 self.assertIsNone(forbidden_re.search(field), f"Internal term in Settings UI: {field!r}")
