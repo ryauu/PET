@@ -5,13 +5,13 @@
 `my_pet` là ứng dụng desktop pet bằng Python 3 sử dụng bộ nhớ SQLite cục bộ, hướng tới mô hình pet được **nuôi và dạy như người**: học khái niệm, học cách đáp lời theo ngữ cảnh, học luật có lý do/mức độ, có ý chí phản biện theo mức độ thấm luật, có chỉ số bẩm sinh, năng lượng học (mệt) và stress cảm xúc.
 
 **Các ràng buộc cứng (kiểm chứng trong code hiện tại):**
-- Chỉ dùng thư viện chuẩn Python (`sqlite3`, `tkinter`, `unicodedata`, `re`, `json`, `pathlib`, `argparse`, `traceback`, `random`, `math`, `time`, `logging.handlers`, `hashlib`; và `ctypes` chỉ cho `sensors/`, `core/single_instance.py` (`CreateMutexW`/`CloseHandle`), và fallback `MessageBoxW` trong `main.py`). Ngoại lệ đã duyệt: **`Pillow`** (`PIL.Image`, `PIL.ImageTk`, **import mềm**, chỉ trong `ui/` cho sprite tùy biến; thiếu Pillow thì chạy Pebble thuần stdlib) và công cụ build **`PyInstaller` one-folder** (`slice-5a`, không phải thư viện runtime). Mọi slice khác muốn dùng thư viện ngoài hoặc thread đều phải xin duyệt riêng kèm lý do và đo tải (xem [docs/DECISIONS.md](file:///c:/Users/duy/OneDrive/Desktop/PET/my_pet/docs/DECISIONS.md)).
-- **Ngân sách RAM `< 500MB` toàn tiến trình** (mức mềm `~350MB`, xem [docs/DECISIONS.md](file:///c:/Users/duy/OneDrive/Desktop/PET/my_pet/docs/DECISIONS.md)).
-- **Đơn luồng (`single-threaded`):** không tạo thread; mọi lịch cập nhật/ẩn nút UI chạy qua `root.after()` trong [ui/chat_window.py](file:///c:/Users/duy/OneDrive/Desktop/PET/my_pet/ui/chat_window.py).
-- **SQL thuần chỉ nằm trong `storage/`:** chỉ [storage/db.py](file:///c:/Users/duy/OneDrive/Desktop/PET/my_pet/storage/db.py), [storage/queries.py](file:///c:/Users/duy/OneDrive/Desktop/PET/my_pet/storage/queries.py), [storage/schema.sql](file:///c:/Users/duy/OneDrive/Desktop/PET/my_pet/storage/schema.sql) và `storage/migrations/` chứa SQL.
-- **Bảo vệ dữ liệu cục bộ:** [.gitignore](file:///c:/Users/duy/OneDrive/Desktop/PET/my_pet/.gitignore) chặn `storage/mind.db`, `*.db`, `*.db-wal`, `*.db-shm`, `storage/backups/`, `*.bak*`, `storage/error.log`, `design/`, `characters/`.
+- Chỉ dùng thư viện chuẩn Python (`sqlite3`, `tkinter`, `unicodedata`, `re`, `json`, `pathlib`, `argparse`, `traceback`, `random`, `math`, `time`, `logging.handlers`, `hashlib`; và `ctypes` chỉ cho `sensors/`, `core/single_instance.py` (`CreateMutexW`/`CloseHandle`), và fallback `MessageBoxW` trong `main.py`). Ngoại lệ đã duyệt: **`Pillow`** (`PIL.Image`, `PIL.ImageTk`, **import mềm**, chỉ trong `ui/` cho sprite tùy biến; thiếu Pillow thì chạy Pebble thuần stdlib) và công cụ build **`PyInstaller` one-folder** (`slice-5a`, không phải thư viện runtime). Mọi slice khác muốn dùng thư viện ngoài hoặc thread đều phải xin duyệt riêng kèm lý do và đo tải (xem [docs/DECISIONS.md](DECISIONS.md)).
+- **Ngân sách RAM `< 500MB` toàn tiến trình** (mức mềm `~350MB`, xem [docs/DECISIONS.md](DECISIONS.md)).
+- **Đơn luồng (`single-threaded`):** không tạo thread; mọi lịch cập nhật/ẩn nút UI chạy qua `root.after()` trong [ui/chat_window.py](../ui/chat_window.py).
+- **SQL thuần chỉ nằm trong `storage/`:** chỉ [storage/db.py](../storage/db.py), [storage/queries.py](../storage/queries.py), [storage/schema.sql](../storage/schema.sql) và `storage/migrations/` chứa SQL.
+- **Bảo vệ dữ liệu cục bộ:** [.gitignore](../.gitignore) chặn `storage/mind.db`, `*.db`, `*.db-wal`, `*.db-shm`, `storage/backups/`, `*.bak*`, `storage/error.log`, `design/`, `characters/`.
 - **An toàn schema:** nâng version qua `schema_meta` + file `NNN_*.sql`; trước khi migrate DB đã tồn tại (`version >= 1`), `db.init_schema` bắt buộc backup bằng `sqlite3.Connection.backup()`.
-- **Nguyên tắc hành vi:** lệnh hệ thống (`thoát`, `sao lưu`) không bao giờ bị chặn kể cả khi pet mệt hay dỗi ([core/engine.py:Engine.handle](file:///c:/Users/duy/OneDrive/Desktop/PET/my_pet/core/engine.py)); pet luôn xưng `"con"`; không dùng LLM và không dùng framework ML trong RAM; ngoại lệ DUY NHẤT là bộ phân loại lớp 1 thuần stdlib (`< ~20MB`), đã duyệt hướng, xem [docs/DECISIONS.md](file:///c:/Users/duy/OneDrive/Desktop/PET/my_pet/docs/DECISIONS.md).
+- **Nguyên tắc hành vi:** lệnh hệ thống (`thoát`, `sao lưu`) không bao giờ bị chặn kể cả khi pet mệt hay dỗi ([core/engine.py:Engine.handle](../core/engine.py)); pet luôn xưng `"con"`; không dùng LLM và không dùng framework ML trong RAM; ngoại lệ DUY NHẤT là bộ phân loại lớp 1 thuần stdlib (`< ~20MB`), đã duyệt hướng, xem [docs/DECISIONS.md](DECISIONS.md).
 
 ## 2. Sơ đồ 4 lớp (`ui/sensors`, `core`, `mind`, `storage`)
 
@@ -144,7 +144,7 @@
 
 ## 6. Bảng hằng số & Đo RAM nền
 
-Toàn bộ hằng số tuning (tên, giá trị, file, ý nghĩa) được tách riêng tại [docs/CONSTANTS.md](file:///c:/Users/duy/OneDrive/Desktop/PET/my_pet/docs/CONSTANTS.md) để giữ tài liệu kiến trúc tổng quan ngắn gọn dưới 400 dòng.
+Toàn bộ hằng số tuning (tên, giá trị, file, ý nghĩa) được tách riêng tại [docs/CONSTANTS.md](CONSTANTS.md) để giữ tài liệu kiến trúc tổng quan ngắn gọn dưới 400 dòng.
 
 **Đo RAM nền (`slice-3b.5.2`, `sensors/mem_stats.py`):**
 - Chỉ số đo là **Windows Working Set** (`WorkingSetSize` và `PeakWorkingSetSize` từ `PROCESS_MEMORY_COUNTERS`). Working set bao gồm cả các DLL dùng chung nên hơi cao hơn bộ nhớ riêng (*private bytes*); chấp nhận vì là cách đo thận trọng.
