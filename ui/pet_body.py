@@ -128,6 +128,15 @@ class PetBodyWindow:
         self._hist_sb_arrow_timer_id: str | None = None
         self._hist_sb_leave_timer_id: str | None = None
         self._hist_prev_entries: list[tuple[str, str]] = []
+        self._hist_prev_bubble_heights: list[int] = []
+        self._history_bubble_items: list[dict[str, object]] = []
+        self._hist_bg_photo_ref: object | None = None
+        self._hist_bg_item: int | None = None
+        self._hist_area_rect: tuple[int, int, int, int] | None = None
+        self._hist_content_h: int = 0
+        self._hist_copy_menu: tk.Menu | None = None
+        self._input_btn_photo_refs: list[object] = []
+        self._input_btn_rects: dict[str, tuple[float, float, float, float]] = {}
         self._hist_yview: tuple[float, float] = (0.0, 1.0)
         self._fallback_history_sb: tk.Canvas | None = None
         self.history_scroll = None
@@ -294,6 +303,9 @@ class PetBodyWindow:
             )
             self.input_bg_canvas.pack(fill=tk.BOTH, expand=True)
             self.input_bg_canvas.bind("<MouseWheel>", self._on_history_mousewheel_canvas)
+            self.input_bg_canvas.bind("<Motion>", self._on_input_canvas_motion)
+            self.input_bg_canvas.bind("<Leave>", self._on_input_canvas_leave)
+            self.input_bg_canvas.bind("<ButtonPress-1>", self._on_input_canvas_press)
             self.input_bg_canvas.bind("<B1-Motion>", self._on_hist_sb_canvas_motion)
             self.input_bg_canvas.bind("<ButtonRelease-1>", self._on_hist_sb_canvas_release)
             # NO opaque input_inner in borderless mode so textured stone PNG shows through everywhere.
@@ -309,31 +321,23 @@ class PetBodyWindow:
 
             self.history_frame = tk.Frame(
                 self.input_bg_canvas,
-                bg=tc["field"],
+                bg=tc["panel"],
                 bd=0,
                 highlightthickness=0,
             )
             self.history_frame.pack_propagate(False)
             self.history_scroll = None
-            self.history_text = tk.Text(
+            self.history_canvas = tk.Canvas(
                 self.history_frame,
                 width=1,
                 height=1,
-                wrap=tk.WORD,
-                state=tk.DISABLED,
-                bg=tc["field"],
-                fg=tc["text"],
-                insertbackground=tc["text"],
-                font=self._input_small_font,
-                bd=0,
+                bg=tc["panel"],
                 highlightthickness=0,
-                relief=tk.FLAT,
-                padx=max(3, round(4 * s_in)),
-                pady=max(2, round(2 * s_in)),
+                bd=0,
                 yscrollcommand=self._on_history_yscroll,
             )
-            self.history_text.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-            self.history_text.bind("<MouseWheel>", self._on_history_mousewheel)
+            self.history_canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+            self.history_canvas.bind("<MouseWheel>", self._on_history_mousewheel)
             self.history_frame.bind("<MouseWheel>", self._on_history_mousewheel)
             self._refresh_history_view()
 
@@ -445,7 +449,7 @@ class PetBodyWindow:
             # Expandable RAM-only history drawer (hidden by default)
             self.history_frame = tk.Frame(
                 self.input_inner,
-                bg=tc["field"],
+                bg=tc["panel"],
                 height=round(82 * s_in),
                 bd=1,
                 relief=tk.SOLID,
@@ -455,30 +459,23 @@ class PetBodyWindow:
             self.history_scroll = None
             self._fallback_history_sb = tk.Canvas(
                 self.history_frame,
-                width=max(6, round(7 * s_in)),
-                bg=tc["field"],
+                width=max(10, round(cfg.SCROLLBAR_ZONE_WIDTH_PX * s_in)),
+                bg=tc["panel"],
                 highlightthickness=0,
                 bd=0,
             )
             self._fallback_history_sb.bind("<MouseWheel>", self._on_history_mousewheel)
-            self.history_text = tk.Text(
+            self.history_canvas = tk.Canvas(
                 self.history_frame,
                 width=1,
                 height=1,
-                wrap=tk.WORD,
-                state=tk.DISABLED,
-                bg=tc["field"],
-                fg=tc["text"],
-                insertbackground=tc["text"],
-                font=self._input_small_font,
-                bd=0,
+                bg=tc["panel"],
                 highlightthickness=0,
-                padx=max(3, round(4 * s_in)),
-                pady=max(2, round(2 * s_in)),
+                bd=0,
                 yscrollcommand=self._on_history_yscroll,
             )
-            self.history_text.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-            self.history_text.bind("<MouseWheel>", self._on_history_mousewheel)
+            self.history_canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+            self.history_canvas.bind("<MouseWheel>", self._on_history_mousewheel)
             self.history_frame.bind("<MouseWheel>", self._on_history_mousewheel)
             self._refresh_history_view()
 
@@ -1364,47 +1361,211 @@ class PetBodyWindow:
                 return sum(max(1, str(msg).count("\n") + 1) for _spk, msg in dropped)
         return 0 if max_shift >= 0 else 0
 
-    def _refresh_history_view(self, *, force_bottom: bool = False) -> None:
-        h_text = getattr(self, "history_text", None)
-        buf = getattr(self, "_chat_history", None)
-        if h_text is None or buf is None:
+    def _sync_history_bg_position(self) -> None:
+        h_canv = getattr(self, "history_canvas", None)
+        bg_item = getattr(self, "_hist_bg_item", None)
+        if h_canv is None or bg_item is None:
             return
         try:
-            prev_raw = h_text.get("1.0", "end-1c")
-            was_empty = prev_raw == ""
-            _prev_first, prev_last = h_text.yview()
+            top_y = float(h_canv.canvasy(0))
+            h_canv.coords(bg_item, 0, top_y)
+            h_canv.tag_lower(bg_item)
+        except Exception:
+            pass
+
+    def _copy_history_message(self, text: str) -> None:
+        try:
+            self.root.clipboard_clear()
+            self.root.clipboard_append(str(text))
+            self.root.update_idletasks()
+        except Exception:
+            pass
+
+    def _show_bubble_copy_menu(self, event: object, text: str) -> str:
+        self._cancel_input_focus_timer()
+        old_menu = getattr(self, "_hist_copy_menu", None)
+        if old_menu is not None:
+            try:
+                old_menu.destroy()
+            except Exception:
+                pass
+        menu = tk.Menu(self.input_win, tearoff=0)
+        menu.add_command(label="Sao chép", command=lambda t=text: self._copy_history_message(t))
+        self._hist_copy_menu = menu
+        try:
+            menu.tk_popup(int(getattr(event, "x_root", 0)), int(getattr(event, "y_root", 0)))
+        finally:
+            try:
+                menu.grab_release()
+            except Exception:
+                pass
+        return "break"
+
+    def _compute_dropped_leading_px(
+        self,
+        prev_entries: list[tuple[str, str]],
+        prev_heights: list[int],
+        cur_entries: list[tuple[str, str]],
+    ) -> float:
+        if not prev_entries or not cur_entries or len(prev_heights) != len(prev_entries):
+            return 0.0
+        if len(cur_entries) >= len(prev_entries) and cur_entries[: len(prev_entries)] == prev_entries:
+            return 0.0
+        for shift in range(1, len(prev_entries) + 1):
+            overlap = len(prev_entries) - shift
+            if overlap <= len(cur_entries) and prev_entries[shift:] == cur_entries[:overlap]:
+                return float(sum(prev_heights[:shift]))
+        return 0.0
+
+    def _render_history_bubbles(self, *, force_bottom: bool = False) -> None:
+        h_canv = getattr(self, "history_canvas", None)
+        buf = getattr(self, "_chat_history", None)
+        skin = getattr(self, "_chat_skin", None)
+        if h_canv is None or buf is None or skin is None:
+            return
+        try:
+            prev_items = list(getattr(self, "_history_bubble_items", []))
+            was_empty = len(prev_items) == 0
+            _prev_first, prev_last = h_canv.yview()
             was_at_bottom = was_empty or (float(prev_last) >= 0.995)
-            saved_top_idx = h_text.index("@0,0")
+            saved_top_y = float(h_canv.canvasy(0))
             prev_entries = list(getattr(self, "_hist_prev_entries", []))
+            prev_heights = list(getattr(self, "_hist_prev_bubble_heights", []))
             cur_entries = buf.entries()
-            dropped_lines = (
-                self._compute_dropped_leading_lines(prev_entries, cur_entries)
+            dropped_px = (
+                self._compute_dropped_leading_px(prev_entries, prev_heights, cur_entries)
                 if (not was_empty and not was_at_bottom and not force_bottom)
-                else 0
+                else 0.0
             )
 
-            h_text.configure(state=tk.NORMAL)
-            h_text.delete("1.0", tk.END)
-            content = buf.format_text()
-            if content:
-                h_text.insert(tk.END, content)
-            if force_bottom or was_at_bottom:
-                if content:
-                    h_text.see(tk.END)
-                    h_text.yview_moveto(1.0)
+            h_canv.delete("all")
+            self._hist_bg_item = None
+            tc = skin.theme_colors
+            pal = skin.palette
+            h_canv.configure(bg=tc["panel"])
+            bg_photo = getattr(self, "_hist_bg_photo_ref", None)
+            if getattr(self, "_input_borderless", False) and bg_photo is not None:
+                self._hist_bg_item = h_canv.create_image(0, 0, image=bg_photo, anchor="nw", tags=("hist_bg",))
+
+            slots = getattr(self, "_input_layout_slots", {})
+            if "history_widget" in slots:
+                _, _, hw, hh = slots["history_widget"]
             else:
-                try:
-                    line_s, col_s = str(saved_top_idx).split(".")
-                    target_line = max(1, int(line_s) - dropped_lines)
-                    h_text.yview(f"{target_line}.{col_s}")
-                except Exception:
-                    h_text.yview(saved_top_idx)
-            h_text.configure(state=tk.DISABLED)
-            h_text.update_idletasks()
+                hw = max(120, int(h_canv.winfo_width() or self.history_frame.winfo_width() or 260))
+                hh = max(40, int(h_canv.winfo_height() or self.history_frame.winfo_height() or 80))
+
+            s = float(getattr(self, "_input_scale", 1.0))
+            side_pad = max(2, round(2 * s))
+            top_pad = max(2, round(2 * s))
+            bot_pad = max(2, round(2 * s))
+            gap_y = max(3, round(cfg.CHAT_BUBBLE_GAP_Y_PX * s))
+            b_pad_x = max(7, round(9 * s))
+            b_pad_y = max(3, round(3 * s))
+            sh = max(1, round(1.5 * s))
+            lw = max(1, round(1.1 * s))
+            max_bub_w = max(round(80 * s), round(hw * cfg.CHAT_BUBBLE_MAX_WIDTH_RATIO))
+            max_text_w = max(round(40 * s), max_bub_w - 2 * b_pad_x)
+            line_h = max(12, int(self._input_small_font.metrics("linespace")))
+
+            y = float(top_pad)
+            rendered_items: list[dict[str, object]] = []
+            heights: list[int] = []
+
+            for idx, (speaker, msg) in enumerate(cur_entries):
+                is_user = speaker == "Bạn"
+                wrapped_lines: list[str] = []
+                for para in str(msg).splitlines() or [""]:
+                    wrapped_lines.extend(
+                        bubble_view._wrap_paragraph_measure(para, max_text_w, self._input_small_font.measure)
+                    )
+                if not wrapped_lines:
+                    wrapped_lines = [""]
+                text_w = max((self._input_small_font.measure(ln) for ln in wrapped_lines), default=12)
+                bub_w = min(max_bub_w, text_w + 2 * b_pad_x)
+                bub_h = len(wrapped_lines) * line_h + 2 * b_pad_y
+                if is_user:
+                    x1 = float(hw - side_pad)
+                    x0 = x1 - bub_w
+                    bg = pal.accent
+                    fg = pal.accent_text
+                else:
+                    x0 = float(side_pad)
+                    x1 = x0 + bub_w
+                    bg = pal.bubble_pet_bg
+                    fg = pal.bubble_pet_fg
+
+                y0 = y
+                y1 = y0 + bub_h
+                rad = min(bub_h * 0.45, max(8.0, float(round(10 * s))))
+                tag_id = f"hist_msg_{idx}"
+                tags = ("hist_msg", tag_id)
+
+                # Solid 1-2 px drop shadow (per user approval #5)
+                h_canv.create_polygon(
+                    skin_mod.rounded_rect_points(x0, y0 + sh, x1, y1 + sh, rad, steps=4),
+                    fill=pal.bubble_shadow,
+                    outline="",
+                    tags=tags,
+                )
+                # Rounded bubble body
+                h_canv.create_polygon(
+                    skin_mod.rounded_rect_points(x0, y0, x1, y1, rad, steps=4),
+                    fill=bg,
+                    outline=pal.bubble_border,
+                    width=lw,
+                    tags=tags,
+                )
+                h_canv.create_text(
+                    x0 + b_pad_x,
+                    y0 + b_pad_y,
+                    text="\n".join(wrapped_lines),
+                    fill=fg,
+                    font=self._input_small_font,
+                    anchor="nw",
+                    justify=tk.LEFT,
+                    tags=tags,
+                )
+                h_canv.tag_bind(tag_id, "<Button-3>", lambda e, t=msg: self._show_bubble_copy_menu(e, t))
+                rendered_items.append(
+                    {
+                        "index": idx,
+                        "speaker": speaker,
+                        "text": msg,
+                        "is_user": is_user,
+                        "x0": x0,
+                        "y0": y0,
+                        "x1": x1,
+                        "y1": y1,
+                        "bg": bg,
+                        "fg": fg,
+                        "height": bub_h + gap_y,
+                    }
+                )
+                heights.append(int(round(bub_h + gap_y)))
+                y = y1 + gap_y
+
+            total_h = int(round(max(float(hh), (y - gap_y + bot_pad + sh) if rendered_items else float(hh))))
+            self._hist_content_h = total_h
+            self._history_bubble_items = rendered_items
             self._hist_prev_entries = cur_entries
+            self._hist_prev_bubble_heights = heights
+            h_canv.configure(scrollregion=(0, 0, hw, total_h))
+
+            if force_bottom or was_at_bottom:
+                h_canv.yview_moveto(1.0)
+            else:
+                new_top_y = max(0.0, saved_top_y - dropped_px)
+                max_top = max(0.0, float(total_h - hh))
+                new_top_y = min(new_top_y, max_top)
+                h_canv.yview_moveto((new_top_y / float(total_h)) if total_h > 0 else 0.0)
+            self._sync_history_bg_position()
+            h_canv.update_idletasks()
         except Exception:
             pass
         self._update_history_scrollbar()
+
+    def _refresh_history_view(self, *, force_bottom: bool = False) -> None:
+        self._render_history_bubbles(force_bottom=force_bottom)
 
     def _on_history_yscroll(self, first_s: str, last_s: str) -> None:
         try:
@@ -1413,20 +1574,22 @@ class PetBodyWindow:
         except (TypeError, ValueError):
             first, last = 0.0, 1.0
         self._hist_yview = (first, last)
+        self._sync_history_bg_position()
         self._render_history_scrollbar(first, last)
 
     def _update_history_scrollbar(self) -> None:
-        h_text = getattr(self, "history_text", None)
-        if h_text is None:
+        h_canv = getattr(self, "history_canvas", None)
+        if h_canv is None:
             self._render_history_scrollbar(0.0, 1.0)
             return
         try:
-            first, last = h_text.yview()
+            first, last = h_canv.yview()
             first = max(0.0, min(1.0, float(first)))
             last = max(first, min(1.0, float(last)))
         except Exception:
             first, last = 0.0, 1.0
         self._hist_yview = (first, last)
+        self._sync_history_bg_position()
         self._render_history_scrollbar(first, last)
 
     def _cancel_hist_sb_timers(self) -> None:
@@ -1493,7 +1656,7 @@ class PetBodyWindow:
         if skin is None:
             return
         pal = skin.palette
-        field_col = skin.theme_colors["field"]
+        panel_col = skin.theme_colors["panel"]
         overflows = bool(getattr(self, "_history_expanded", False)) and ((last - first) < 0.999)
         expanded = bool(
             getattr(self, "_hist_sb_hover", False)
@@ -1518,17 +1681,8 @@ class PetBodyWindow:
             cx = (zx0 + zx1) * 0.5
             self._history_scrollbar_visible = True
 
-            # Full-zone hit rect so hover triggers cleanly across the entire 12*s px strip
-            bg_canvas.create_rectangle(
-                zx0,
-                zy0,
-                zx1,
-                zy1,
-                fill=field_col,
-                outline="",
-                tags=("input_ui", "inp_hist_sb", "inp_hist_sb_zone"),
-            )
-
+            # NOTE: NO opaque rect covering the stone PNG behind the scrollbar!
+            # Hover & clicks across the 12*s px zone are handled by canvas <Motion> and <ButtonPress-1>.
             if not expanded:
                 # Idle state: ONLY slim 4*s px muted rounded thumb (no track, no arrows)
                 thumb_w = max(3.0, float(round(cfg.SCROLLBAR_THUMB_IDLE_PX * s)))
@@ -1549,7 +1703,7 @@ class PetBodyWindow:
                     tags=("input_ui", "inp_hist_sb", "inp_hist_sb_thumb"),
                 )
             else:
-                # Hover / drag / arrow-hold: 7*s px bolder thumb + track + ▲/▼ arrows
+                # Hover / drag / arrow-hold: 7*s px bolder thumb + track + ▲/▼ arrows (transparent over stone)
                 thumb_w = max(5.0, float(round(cfg.SCROLLBAR_THUMB_HOVER_PX * s)))
                 tx0 = cx - thumb_w * 0.5
                 tx1 = cx + thumb_w * 0.5
@@ -1576,35 +1730,15 @@ class PetBodyWindow:
                     outline="",
                     tags=("input_ui", "inp_hist_sb", "inp_hist_sb_thumb"),
                 )
-                # Up arrow ▲
                 tri_hw = max(3.0, min(4.0 * s, (zx1 - zx0) * 0.34))
                 tri_h = max(4.0, min(5.0 * s, arrow_h * 0.45))
                 up_cy = zy0 + arrow_h * 0.5
-                bg_canvas.create_rectangle(
-                    zx0,
-                    zy0,
-                    zx1,
-                    zy0 + arrow_h,
-                    fill=field_col,
-                    outline="",
-                    tags=("input_ui", "inp_hist_sb", "inp_hist_sb_up"),
-                )
+                dn_cy = zy1 - arrow_h * 0.5
                 bg_canvas.create_polygon(
                     [cx, up_cy - tri_h * 0.5, cx - tri_hw, up_cy + tri_h * 0.5, cx + tri_hw, up_cy + tri_h * 0.5],
                     fill=pal.scrollbar_arrow,
                     outline="",
                     tags=("input_ui", "inp_hist_sb", "inp_hist_sb_up"),
-                )
-                # Down arrow ▼
-                dn_cy = zy1 - arrow_h * 0.5
-                bg_canvas.create_rectangle(
-                    zx0,
-                    zy1 - arrow_h,
-                    zx1,
-                    zy1,
-                    fill=field_col,
-                    outline="",
-                    tags=("input_ui", "inp_hist_sb", "inp_hist_sb_down"),
                 )
                 bg_canvas.create_polygon(
                     [cx, dn_cy + tri_h * 0.5, cx - tri_hw, dn_cy - tri_h * 0.5, cx + tri_hw, dn_cy - tri_h * 0.5],
@@ -1618,8 +1752,6 @@ class PetBodyWindow:
                 bg_canvas.tag_bind("inp_hist_sb_down", "<ButtonRelease-1>", self._on_hist_sb_arrow_release)
 
             bg_canvas.tag_bind("inp_hist_sb", "<Enter>", self._on_hist_sb_enter)
-            bg_canvas.tag_bind("inp_hist_sb", "<Leave>", self._on_hist_sb_leave)
-            bg_canvas.tag_bind("inp_hist_sb_zone", "<ButtonPress-1>", self._on_hist_sb_track_click)
             bg_canvas.tag_bind("inp_hist_sb_track", "<ButtonPress-1>", self._on_hist_sb_track_click)
             bg_canvas.tag_bind("inp_hist_sb_thumb", "<ButtonPress-1>", self._on_hist_sb_press)
             bg_canvas.tag_bind("inp_hist_sb_thumb", "<B1-Motion>", self._on_hist_sb_drag)
@@ -1635,7 +1767,7 @@ class PetBodyWindow:
             self._hist_sb_expanded = False
             return
         fb_sb.delete("all")
-        fb_sb.configure(bg=field_col, width=max(10, round(cfg.SCROLLBAR_ZONE_WIDTH_PX * s)))
+        fb_sb.configure(bg=panel_col, width=max(10, round(cfg.SCROLLBAR_ZONE_WIDTH_PX * s)))
         if not overflows:
             self._history_scrollbar_visible = False
             self._hist_sb_track_rect = None
@@ -1650,7 +1782,7 @@ class PetBodyWindow:
             return
         try:
             if fb_sb.winfo_manager() != "pack":
-                fb_sb.pack(side=tk.RIGHT, fill=tk.Y, before=self.history_text)
+                fb_sb.pack(side=tk.RIGHT, fill=tk.Y, before=self.history_canvas)
                 fb_sb.update_idletasks()
             w = max(10, int(fb_sb.winfo_width() or fb_sb.winfo_reqwidth()))
             h = max(24, int(fb_sb.winfo_height() or self.history_frame.winfo_height() or 80))
@@ -1725,35 +1857,79 @@ class PetBodyWindow:
         fb_sb.bind("<B1-Motion>", self._on_hist_sb_canvas_motion)
         fb_sb.bind("<ButtonRelease-1>", self._on_hist_sb_canvas_release)
 
+    def _on_input_canvas_motion(self, event: object) -> None:
+        if not getattr(self, "_history_scrollbar_visible", False):
+            return
+        zone = getattr(self, "_hist_sb_zone_rect", None)
+        if zone is None:
+            return
+        ex = float(getattr(event, "x", -1))
+        ey = float(getattr(event, "y", -1))
+        zx0, zy0, zx1, zy1 = zone
+        inside = (zx0 - 1) <= ex <= (zx1 + 1) and (zy0 - 1) <= ey <= (zy1 + 1)
+        if inside:
+            self._on_hist_sb_enter(event)
+        elif getattr(self, "_hist_sb_hover", False):
+            self._on_hist_sb_leave(event)
+
+    def _on_input_canvas_leave(self, event: object = None) -> None:
+        if getattr(self, "_hist_sb_hover", False):
+            self._on_hist_sb_leave(event)
+
+    def _on_input_canvas_press(self, event: object) -> None:
+        if not getattr(self, "_history_scrollbar_visible", False):
+            return
+        zone = getattr(self, "_hist_sb_zone_rect", None)
+        if zone is None:
+            return
+        ex = float(getattr(event, "x", -1))
+        ey = float(getattr(event, "y", -1))
+        zx0, zy0, zx1, zy1 = zone
+        if not (zx0 <= ex <= zx1 and zy0 <= ey <= zy1):
+            return
+        s = float(getattr(self, "_input_scale", 1.0))
+        arrow_h = max(9.0, float(round(cfg.SCROLLBAR_ARROW_HEIGHT_PX * s)))
+        if getattr(self, "_hist_sb_expanded", False):
+            if ey <= zy0 + arrow_h:
+                self._on_hist_sb_arrow_press(-1, event)
+                return
+            if ey >= zy1 - arrow_h:
+                self._on_hist_sb_arrow_press(1, event)
+                return
+        thumb = getattr(self, "_hist_sb_thumb_rect", None)
+        if thumb is not None and thumb[1] <= ey <= thumb[3]:
+            self._on_hist_sb_press(event)
+            return
+        self._on_hist_sb_track_click(event)
+
     def _on_history_mousewheel_canvas(self, event: object) -> str | None:
         if not getattr(self, "_history_expanded", False):
             return None
-        bg_canvas = getattr(self, "input_bg_canvas", None)
-        if bg_canvas is None:
+        area = getattr(self, "_hist_area_rect", None)
+        if area is None:
             return None
         try:
-            bbox = bg_canvas.bbox("inp_history_box")
             ex = float(getattr(event, "x", -1))
             ey = float(getattr(event, "y", -1))
-            if bbox is not None and bbox[0] <= ex <= bbox[2] and bbox[1] <= ey <= bbox[3]:
+            if area[0] <= ex <= area[2] and area[1] <= ey <= area[3]:
                 return self._on_history_mousewheel(event)
         except Exception:
             pass
         return None
 
     def _on_history_mousewheel(self, event: object) -> str:
-        h_text = getattr(self, "history_text", None)
-        if h_text is None:
+        h_canv = getattr(self, "history_canvas", None)
+        if h_canv is None:
             return "break"
         try:
-            first, last = h_text.yview()
+            first, last = h_canv.yview()
             if (float(last) - float(first)) >= 0.999:
                 return "break"
             delta = int(getattr(event, "delta", 0))
             if delta == 0:
                 return "break"
             steps = -int(delta / 120) if abs(delta) >= 120 else (-1 if delta > 0 else 1)
-            h_text.yview_scroll(steps, "units")
+            h_canv.yview_scroll(steps, "units")
         except Exception:
             pass
         self._update_history_scrollbar()
@@ -1762,13 +1938,13 @@ class PetBodyWindow:
     def _on_history_page_key(self, direction: int) -> str:
         if not getattr(self, "_history_expanded", False):
             return "break"
-        h_text = getattr(self, "history_text", None)
-        if h_text is None:
+        h_canv = getattr(self, "history_canvas", None)
+        if h_canv is None:
             return "break"
         try:
-            first, last = h_text.yview()
+            first, last = h_canv.yview()
             if (float(last) - float(first)) < 0.999:
-                h_text.yview_scroll(int(direction), "pages")
+                h_canv.yview_scroll(int(direction), "pages")
                 self._update_history_scrollbar()
         except Exception:
             pass
@@ -1818,11 +1994,11 @@ class PetBodyWindow:
 
     def _on_hist_sb_press(self, event: object) -> str:
         self._cancel_input_focus_timer()
-        h_text = getattr(self, "history_text", None)
-        if h_text is None:
+        h_canv = getattr(self, "history_canvas", None)
+        if h_canv is None:
             return "break"
         try:
-            first, last = h_text.yview()
+            first, last = h_canv.yview()
             span = max(0.01, min(1.0, float(last) - float(first)))
             self._hist_sb_hover = True
             self._hist_sb_drag = (float(getattr(event, "y", 0.0)), float(first), span)
@@ -1844,8 +2020,8 @@ class PetBodyWindow:
     def _on_hist_sb_drag(self, event: object) -> str:
         drag = getattr(self, "_hist_sb_drag", None)
         track_rect = getattr(self, "_hist_sb_track_rect", None) or getattr(self, "_hist_sb_rect", None)
-        h_text = getattr(self, "history_text", None)
-        if drag is None or track_rect is None or h_text is None:
+        h_canv = getattr(self, "history_canvas", None)
+        if drag is None or track_rect is None or h_canv is None:
             return "break"
         start_y, start_first, span = drag
         _x0, y0, _x1, y1 = track_rect
@@ -1854,7 +2030,7 @@ class PetBodyWindow:
             dy = float(getattr(event, "y", start_y)) - start_y
             new_first = max(0.0, min(max_first, start_first + (dy / avail_h) * max_first))
             try:
-                h_text.yview_moveto(new_first)
+                h_canv.yview_moveto(new_first)
             except Exception:
                 pass
         self._update_history_scrollbar()
@@ -1870,13 +2046,13 @@ class PetBodyWindow:
     def _on_hist_sb_arrow_press(self, direction: int, _event: object = None) -> str:
         self._cancel_input_focus_timer()
         self._cancel_hist_sb_timers()
-        h_text = getattr(self, "history_text", None)
-        if h_text is None:
+        h_canv = getattr(self, "history_canvas", None)
+        if h_canv is None:
             return "break"
         self._hist_sb_hover = True
         self._hist_sb_arrow_hold = int(direction)
         try:
-            h_text.yview_scroll(int(direction), "units")
+            h_canv.yview_scroll(int(direction), "units")
         except Exception:
             pass
         self._update_history_scrollbar()
@@ -1894,10 +2070,10 @@ class PetBodyWindow:
         direction = getattr(self, "_hist_sb_arrow_hold", None)
         if getattr(self, "_closed", False) or direction is None:
             return
-        h_text = getattr(self, "history_text", None)
-        if h_text is not None:
+        h_canv = getattr(self, "history_canvas", None)
+        if h_canv is not None:
             try:
-                h_text.yview_scroll(int(direction), "units")
+                h_canv.yview_scroll(int(direction), "units")
             except Exception:
                 pass
         self._update_history_scrollbar()
@@ -1919,19 +2095,19 @@ class PetBodyWindow:
     def _on_hist_sb_track_click(self, event: object) -> str:
         self._cancel_input_focus_timer()
         thumb_rect = getattr(self, "_hist_sb_thumb_rect", None)
-        h_text = getattr(self, "history_text", None)
-        if thumb_rect is None or h_text is None:
+        h_canv = getattr(self, "history_canvas", None)
+        if thumb_rect is None or h_canv is None:
             return "break"
         try:
-            first, last = h_text.yview()
+            first, last = h_canv.yview()
             if (float(last) - float(first)) >= 0.999:
                 return "break"
             _tx0, ty0, _tx1, ty1 = thumb_rect
             click_y = float(getattr(event, "y", 0.0))
             if click_y < ty0:
-                h_text.yview_scroll(-1, "pages")
+                h_canv.yview_scroll(-1, "pages")
             elif click_y > ty1:
-                h_text.yview_scroll(1, "pages")
+                h_canv.yview_scroll(1, "pages")
         except Exception:
             pass
         self._update_history_scrollbar()
@@ -2017,8 +2193,8 @@ class PetBodyWindow:
             (getattr(self, "_entry_placeholder", None), {"bg": tc["field"], "fg": tc["placeholder"]}),
             (getattr(self, "teach_frame", None), {"bg": tc["field"] if getattr(self, "_input_borderless", False) else tc["panel"]}),
             (getattr(self, "teach_entry", None), {"bg": tc["field"], "fg": tc["text"], "insertbackground": tc["text"]}),
-            (getattr(self, "history_frame", None), {"bg": tc["field"]}),
-            (getattr(self, "history_text", None), {"bg": tc["field"], "fg": tc["text"], "insertbackground": tc["text"]}),
+            (getattr(self, "history_frame", None), {"bg": tc["panel"]}),
+            (getattr(self, "history_canvas", None), {"bg": tc["panel"]}),
         )
         for widget, kwargs in widget_specs:
             if widget is None:
@@ -2036,9 +2212,9 @@ class PetBodyWindow:
                 (getattr(self, "teach_label", None), {"bg": tc["panel"], "fg": tc["label"]}),
                 (getattr(self, "history_toggle_btn", None), {"bg": tc["button"], "activebackground": pal.btn_hover_bg, "fg": tc["text"], "activeforeground": tc["text"]}),
                 (getattr(self, "input_close_btn", None), {"bg": tc["button"], "activebackground": pal.close_hover_bg, "fg": tc["text"], "activeforeground": tc["text"]}),
-                (getattr(self, "teach_save_btn", None), {"bg": tc["button"], "activebackground": pal.btn_hover_bg, "fg": tc["text"], "activeforeground": tc["text"]}),
+                (getattr(self, "teach_save_btn", None), {"bg": pal.accent, "activebackground": pal.accent, "fg": pal.accent_text, "activeforeground": pal.accent_text}),
                 (getattr(self, "teach_cancel_btn", None), {"bg": tc["button"], "activebackground": pal.btn_hover_bg, "fg": tc["text"], "activeforeground": tc["text"]}),
-                (getattr(self, "input_send_btn", None), {"bg": tc["button"], "activebackground": pal.btn_hover_bg, "fg": tc["text"], "activeforeground": tc["text"]}),
+                (getattr(self, "input_send_btn", None), {"bg": pal.accent, "activebackground": pal.accent, "fg": pal.accent_text, "activeforeground": pal.accent_text}),
             )
             for widget, kwargs in fb_specs:
                 if widget is None:
@@ -2047,6 +2223,8 @@ class PetBodyWindow:
                     widget.configure(**kwargs)
                 except Exception:
                     pass
+            if getattr(self, "_history_expanded", False):
+                self._render_history_bubbles(force_bottom=False)
         self._sync_entry_placeholder()
         self._update_history_scrollbar()
 
@@ -2120,6 +2298,96 @@ class PetBodyWindow:
             trimmed = trimmed[:-1].rstrip()
         return (trimmed + "…") if trimmed else "…"
 
+    def _draw_canvas_png_button(
+        self,
+        canvas: tk.Canvas,
+        tag: str,
+        btn_name: str,
+        x0: float,
+        y0: float,
+        text: str,
+        *,
+        text_fill: str,
+        font: tkfont.Font,
+        eff_scale: float,
+        fallback_w: int,
+        fallback_h: int,
+        fallback_fill: str,
+        fallback_hover: str,
+        outline: str,
+        outline_w: int,
+        command: Callable[[], None],
+    ) -> tuple[int, int]:
+        """Draw a pre-rendered pebble PNG button with optional centered body label; returns (w, body_h)."""
+        img_norm, img_hover = self._chat_skin.load_button_pair(btn_name, eff_scale, master=self.input_win)
+        if img_norm is None:
+            self._draw_canvas_button(
+                canvas,
+                tag,
+                x0,
+                y0,
+                x0 + fallback_w,
+                y0 + fallback_h,
+                max(4.0, fallback_h * 0.45),
+                text,
+                fill=fallback_fill,
+                hover_fill=fallback_hover,
+                outline=outline,
+                text_fill=text_fill,
+                font=font,
+                outline_w=outline_w,
+                command=command,
+            )
+            self._input_btn_rects[btn_name] = (x0, y0, x0 + fallback_w, y0 + fallback_h)
+            return fallback_w, fallback_h
+
+        self._input_btn_photo_refs.append(img_norm)
+        if img_hover is not None and img_hover is not img_norm:
+            self._input_btn_photo_refs.append(img_hover)
+
+        w = int(img_norm.width())
+        h = int(img_norm.height())
+        shadow_px = max(1, round(cfg.INPUT_BUTTON_SHADOW_BASE_PX * eff_scale))
+        body_h = max(10, h - shadow_px)
+        img_tag = f"{tag}_img"
+        canvas.create_image(x0, y0, image=img_norm, anchor="nw", tags=("input_ui", tag, img_tag))
+        if text:
+            canvas.create_text(
+                x0 + w * 0.5,
+                y0 + body_h * 0.5,
+                text=text,
+                fill=text_fill,
+                font=font,
+                anchor="center",
+                tags=("input_ui", tag, f"{tag}_txt"),
+            )
+        self._input_btn_rects[btn_name] = (x0, y0, x0 + w, y0 + body_h)
+
+        def _enter(_e: object = None) -> None:
+            try:
+                if img_hover is not None:
+                    canvas.itemconfigure(img_tag, image=img_hover)
+                canvas.configure(cursor="hand2")
+            except Exception:
+                pass
+
+        def _leave(_e: object = None) -> None:
+            try:
+                canvas.itemconfigure(img_tag, image=img_norm)
+                canvas.configure(cursor="")
+            except Exception:
+                pass
+
+        def _click(_e: object = None) -> str:
+            self._cancel_input_focus_timer()
+            command()
+            return "break"
+
+        canvas.tag_bind(tag, "<Enter>", _enter)
+        canvas.tag_bind(tag, "<Leave>", _leave)
+        canvas.tag_bind(tag, "<Button-1>", _click)
+        return w, body_h
+
     def _render_input_canvas_interior(
         self,
         insets: skin_mod.SkinInsets,
@@ -2127,21 +2395,23 @@ class PetBodyWindow:
         inner_h: int,
         eff_scale: float,
     ) -> None:
-        """Draw rounded buttons, rounded fields, and transparent labels directly over the stone PNG."""
+        """Draw pebble PNG buttons, pill fields, chat bubbles on stone & slim scrollbar."""
         bg_canvas = getattr(self, "input_bg_canvas", None)
         if bg_canvas is None:
             return
 
         bg_canvas.delete("input_ui")
+        self._input_btn_photo_refs = []
+        self._input_btn_rects = {}
         tc = self._chat_skin.theme_colors
         pal = self._chat_skin.palette
         field_bg = tc["field"]
-        line_col = tc["line"]
         btn_bg = tc["button"]
         btn_hover = pal.btn_hover_bg
-        close_hover = pal.close_hover_bg
         text_col = tc["text"]
         label_col = tc["label"]
+        border_col = pal.bubble_border
+        shadow_col = pal.bubble_shadow
 
         s = float(eff_scale)
         ix0 = insets.left
@@ -2150,89 +2420,98 @@ class PetBodyWindow:
         iy1 = iy0 + inner_h
 
         pad_x = max(5, round(6 * s))
-        pad_y = max(4, round(5 * s))
+        pad_y = max(3, round(4 * s))
         gap_x = max(4, round(5 * s))
-        gap_y = max(4, round(5 * s))
-        r_btn = max(4, round(5 * s))
-        r_fld = max(4, round(5 * s))
-        lw = max(1, round(1.1 * s))
+        lw = max(1, round(1.3 * s))
+        sh = max(1, round(1.5 * s))
 
-        # 1) Header row (top of inner area)
+        # 1) Header row (same position & body size as 4e.2: history 74x21, close 21x21)
         y_hdr = iy0 + pad_y
-        h_hdr = round(22 * s)
         hist_label = "Lịch sử ▴" if getattr(self, "_history_expanded", False) else "Lịch sử ▾"
-        w_hist_btn = max(round(76 * s), self._input_small_font.measure(hist_label) + round(16 * s))
-        self._draw_canvas_button(
+        _hw_btn, h_hdr_body = self._draw_canvas_png_button(
             bg_canvas,
             "inp_btn_hist",
+            "history",
             ix0 + pad_x,
             y_hdr,
-            ix0 + pad_x + w_hist_btn,
-            y_hdr + h_hdr,
-            r_btn,
             hist_label,
-            fill=btn_bg,
-            hover_fill=btn_hover,
-            outline=line_col,
             text_fill=text_col,
             font=self._input_small_font,
+            eff_scale=s,
+            fallback_w=round(74 * s),
+            fallback_h=round(21 * s),
+            fallback_fill=btn_bg,
+            fallback_hover=btn_hover,
+            outline=border_col,
             outline_w=lw,
             command=self._toggle_history_view,
         )
-        w_close = round(22 * s)
-        self._draw_canvas_button(
+        close_norm, _close_hov = self._chat_skin.load_button_pair("close", s, master=self.input_win)
+        w_close = int(close_norm.width()) if close_norm is not None else round(21 * s)
+        self._draw_canvas_png_button(
             bg_canvas,
             "inp_btn_close",
+            "close",
             ix1 - pad_x - w_close,
             y_hdr,
-            ix1 - pad_x,
-            y_hdr + h_hdr,
-            r_btn,
             "×",
-            fill=btn_bg,
-            hover_fill=close_hover,
-            outline=line_col,
             text_fill=text_col,
             font=self._input_close_font,
+            eff_scale=s,
+            fallback_w=round(21 * s),
+            fallback_h=round(21 * s),
+            fallback_fill=btn_bg,
+            fallback_hover=pal.close_hover_bg,
+            outline=border_col,
             outline_w=lw,
             command=self._hide_input_popup,
         )
 
-        # 2) Input row (pinned cleanly to bottom of inner area)
-        h_inp = round(26 * s)
+        # 2) Input row (pinned cleanly to bottom; square rounded amber Send PNG 29x29 + pill entry)
+        send_norm, _send_hov = self._chat_skin.load_button_pair("send", s, master=self.input_win)
+        shadow_px = max(1, round(cfg.INPUT_BUTTON_SHADOW_BASE_PX * s))
+        w_send = int(send_norm.width()) if send_norm is not None else round(29 * s)
+        h_send_body = max(20, int(send_norm.height()) - shadow_px) if send_norm is not None else round(29 * s)
+        h_inp = h_send_body
         y_inp = iy1 - pad_y - h_inp
-        w_send = max(round(48 * s), self._input_small_font.measure("Gửi") + round(18 * s))
         send_x0 = ix1 - pad_x - w_send
-        self._draw_canvas_button(
+        self._draw_canvas_png_button(
             bg_canvas,
             "inp_btn_send",
+            "send",
             send_x0,
             y_inp,
-            ix1 - pad_x,
-            y_inp + h_inp,
-            r_btn,
-            "Gửi",
-            fill=btn_bg,
-            hover_fill=btn_hover,
-            outline=line_col,
-            text_fill=text_col,
+            "",
+            text_fill=pal.accent_text,
             font=self._input_small_font,
+            eff_scale=s,
+            fallback_w=round(29 * s),
+            fallback_h=round(29 * s),
+            fallback_fill=pal.accent,
+            fallback_hover=pal.accent,
+            outline=border_col,
             outline_w=lw,
             command=self._on_send,
         )
         e_bx0 = ix0 + pad_x
         e_bx1 = send_x0 - gap_x
-        entry_box_pts = skin_mod.rounded_rect_points(e_bx0, y_inp, e_bx1, y_inp + h_inp, r_fld, steps=3)
+        r_pill = h_inp * 0.5
         bg_canvas.create_polygon(
-            entry_box_pts,
+            skin_mod.rounded_rect_points(e_bx0, y_inp + sh, e_bx1, y_inp + h_inp + sh, r_pill, steps=6),
+            fill=shadow_col,
+            outline="",
+            tags=("input_ui", "inp_entry_shadow"),
+        )
+        bg_canvas.create_polygon(
+            skin_mod.rounded_rect_points(e_bx0, y_inp, e_bx1, y_inp + h_inp, r_pill, steps=6),
             fill=field_bg,
-            outline=line_col,
+            outline=border_col,
             width=lw,
             tags=("input_ui", "inp_entry_box"),
         )
         bg_canvas.tag_bind("inp_entry_box", "<Button-1>", self._focus_entry_from_box)
-        ex_pad = max(5, round(6 * s))
-        ey_pad = max(3, round(3 * s))
+        ex_pad = max(10, round(12 * s))
+        ey_pad = max(4, round(5 * s))
         ew = max(20, (e_bx1 - e_bx0) - 2 * ex_pad)
         eh = max(14, h_inp - 2 * ey_pad)
         ex = e_bx0 + ex_pad
@@ -2251,12 +2530,16 @@ class PetBodyWindow:
             "entry_widget": (ex, ey, ew, eh),
         }
 
-        # 3) Teach row (immediately above input row when open)
+        # 3) Teach row (immediately above input row when open; pebble Lưu + Hủy PNGs + pill teach field)
         teach_open = bool(getattr(self, "_teach_open", False))
         y_teach = y_inp
         if teach_open:
-            h_teach = round(24 * s)
-            y_teach = y_inp - gap_y - h_teach
+            save_norm, _save_hov = self._chat_skin.load_button_pair("save", s, master=self.input_win)
+            cancel_norm, _cancel_hov = self._chat_skin.load_button_pair("cancel", s, master=self.input_win)
+            w_save = int(save_norm.width()) if save_norm is not None else round(40 * s)
+            w_cancel = int(cancel_norm.width()) if cancel_norm is not None else round(39 * s)
+            h_teach = max(18, int(save_norm.height()) - shadow_px) if save_norm is not None else round(23 * s)
+            y_teach = y_inp - max(5, round(6 * s)) - h_teach
             max_lbl_w = max(round(48 * s), round(inner_w * 0.46))
             lbl_text = self._fit_canvas_label_text(getattr(self, "_teach_label_text", "Câu đúng:"), max_lbl_w)
             lbl_w = self._input_small_font.measure(lbl_text)
@@ -2269,56 +2552,62 @@ class PetBodyWindow:
                 anchor="w",
                 tags=("input_ui", "inp_teach_label"),
             )
-            w_cancel = max(round(36 * s), self._input_small_font.measure("Hủy") + round(12 * s))
-            w_save = max(round(36 * s), self._input_small_font.measure("Lưu") + round(12 * s))
             cx0 = ix1 - pad_x - w_cancel
             sx0 = cx0 - gap_x - w_save
-            self._draw_canvas_button(
+            self._draw_canvas_png_button(
                 bg_canvas,
                 "inp_btn_save",
+                "save",
                 sx0,
                 y_teach,
-                sx0 + w_save,
-                y_teach + h_teach,
-                r_btn,
                 "Lưu",
-                fill=btn_bg,
-                hover_fill=btn_hover,
-                outline=line_col,
-                text_fill=text_col,
+                text_fill=pal.accent_text,
                 font=self._input_small_font,
+                eff_scale=s,
+                fallback_w=round(40 * s),
+                fallback_h=round(23 * s),
+                fallback_fill=pal.accent,
+                fallback_hover=pal.accent,
+                outline=border_col,
                 outline_w=lw,
                 command=self._on_teach_submit,
             )
-            self._draw_canvas_button(
+            self._draw_canvas_png_button(
                 bg_canvas,
                 "inp_btn_cancel",
+                "cancel",
                 cx0,
                 y_teach,
-                ix1 - pad_x,
-                y_teach + h_teach,
-                r_btn,
                 "Hủy",
-                fill=btn_bg,
-                hover_fill=btn_hover,
-                outline=line_col,
                 text_fill=text_col,
                 font=self._input_small_font,
+                eff_scale=s,
+                fallback_w=round(39 * s),
+                fallback_h=round(23 * s),
+                fallback_fill=btn_bg,
+                fallback_hover=btn_hover,
+                outline=border_col,
                 outline_w=lw,
                 command=self._cancel_teach_box,
             )
             t_bx0 = ix0 + pad_x + lbl_w + gap_x
             t_bx1 = sx0 - gap_x
-            teach_pts = skin_mod.rounded_rect_points(t_bx0, y_teach, t_bx1, y_teach + h_teach, r_fld, steps=3)
+            r_teach = h_teach * 0.5
             bg_canvas.create_polygon(
-                teach_pts,
+                skin_mod.rounded_rect_points(t_bx0, y_teach + sh, t_bx1, y_teach + h_teach + sh, r_teach, steps=5),
+                fill=shadow_col,
+                outline="",
+                tags=("input_ui", "inp_teach_shadow"),
+            )
+            bg_canvas.create_polygon(
+                skin_mod.rounded_rect_points(t_bx0, y_teach, t_bx1, y_teach + h_teach, r_teach, steps=5),
                 fill=field_bg,
-                outline=line_col,
+                outline=border_col,
                 width=lw,
                 tags=("input_ui", "inp_teach_box"),
             )
             bg_canvas.tag_bind("inp_teach_box", "<Button-1>", self._focus_teach_from_box)
-            tx_pad = max(4, round(5 * s))
+            tx_pad = max(8, round(9 * s))
             ty_pad = max(3, round(3 * s))
             tw = max(20, (t_bx1 - t_bx0) - 2 * tx_pad)
             th = max(14, h_teach - 2 * ty_pad)
@@ -2336,37 +2625,30 @@ class PetBodyWindow:
             bg_canvas.delete(self._input_teach_item)
             self._input_teach_item = None
 
-        # 4) History box (fills ALL remaining height between header and teach/input)
+        # 4) History area (NO outer box — chat bubbles float directly over the stone PNG!)
         hist_open = bool(getattr(self, "_history_expanded", False))
         if hist_open:
-            y_hist = y_hdr + h_hdr + gap_y
-            y_hist_bottom = (y_teach if teach_open else y_inp) - gap_y
+            y_hist = y_hdr + h_hdr_body + max(4, round(5 * s))
+            y_hist_bottom = (y_teach if teach_open else y_inp) - max(4, round(5 * s))
             h_hist = max(round(40 * s), y_hist_bottom - y_hist)
-            h_bx0 = ix0 + pad_x
-            h_bx1 = ix1 - pad_x
-            hist_pts = skin_mod.rounded_rect_points(h_bx0, y_hist, h_bx1, y_hist + h_hist, r_fld, steps=3)
-            bg_canvas.create_polygon(
-                hist_pts,
-                fill=field_bg,
-                outline=line_col,
-                width=lw,
-                tags=("input_ui", "inp_history_box"),
-            )
-            hx_pad = max(4, round(5 * s))
-            hy_pad = max(3, round(4 * s))
             zone_w = max(10, round(cfg.SCROLLBAR_ZONE_WIDTH_PX * s))
-            sb_margin_r = max(2, round(2 * s))
-            sb_gap_l = max(2, round(2 * s))
-            zone_x1 = h_bx1 - sb_margin_r
+            zone_x1 = ix1 - pad_x
             zone_x0 = zone_x1 - zone_w
-            zone_y0 = y_hist + max(3, round(3 * s))
-            zone_y1 = y_hist + h_hist - max(3, round(3 * s))
-            self._hist_sb_zone_rect = (int(zone_x0), int(zone_y0), int(zone_x1), int(zone_y1))
+            self._hist_sb_zone_rect = (int(zone_x0), int(y_hist), int(zone_x1), int(y_hist + h_hist))
             self._hist_sb_rect = self._hist_sb_zone_rect
-            hx = h_bx0 + hx_pad
-            hy = y_hist + hy_pad
-            hw = max(40, int(zone_x0 - sb_gap_l - hx))
-            hh = max(24, h_hist - 2 * hy_pad)
+            hx = ix0 + pad_x
+            hy = y_hist
+            hw = max(40, int(zone_x0 - max(2, round(2 * s)) - hx))
+            hh = int(h_hist)
+            self._hist_area_rect = (int(hx), int(hy), int(zone_x1), int(y_hist + h_hist))
+            self._hist_bg_photo_ref = skin_mod.extract_wall_subphoto(
+                self._input_photo_ref,
+                hx,
+                hy,
+                hw,
+                hh,
+                master=self.history_canvas,
+            )
             if self._input_history_item is None:
                 self._input_history_item = bg_canvas.create_window(
                     hx, hy, window=self.history_frame, width=hw, height=hh, anchor="nw"
@@ -2385,6 +2667,8 @@ class PetBodyWindow:
             self._hist_sb_rect = None
             self._hist_sb_track_rect = None
             self._hist_sb_thumb_rect = None
+            self._hist_area_rect = None
+            self._hist_bg_photo_ref = None
             self._history_scrollbar_visible = False
             self._hist_sb_expanded = False
             self._hist_sb_drag = None
@@ -2394,6 +2678,8 @@ class PetBodyWindow:
             self._input_ui_bounds = bg_canvas.bbox("input_ui")
         except Exception:
             self._input_ui_bounds = None
+        if hist_open:
+            self._render_history_bubbles(force_bottom=False)
         self._apply_input_theme_colors()
         try:
             self.root.after_idle(self._update_history_scrollbar)

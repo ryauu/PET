@@ -17,6 +17,7 @@ if TYPE_CHECKING:
     import tkinter as tk
 
 WALL_FRAME_MODES = ("compact", "teach", "history", "history_teach")
+BUTTON_NAMES = ("send", "save", "cancel", "history", "close")
 REQUIRED_THEME_KEYS = ("panel", "line", "field", "button", "text", "label", "placeholder")
 _HEX_COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
 
@@ -28,6 +29,7 @@ LIGHT_THEME_DEFAULTS: dict[str, str] = {
     "text": "#1a1c22",
     "label": "#1e1a16",
     "placeholder": "#818386",
+    "accent": cfg.FRAME_ACCENT_DEFAULT,
 }
 
 _FALLBACK_INNER_SIZES_100: dict[str, tuple[int, int]] = {
@@ -78,7 +80,12 @@ class SkinPalette:
     badge_new_bg: str = "#e8c66b"
     badge_new_fg: str = "#111111"
     title_fg: str = "#1a1c22"
-    accent: str = "#3e424a"
+    accent: str = "#f2b03c"
+    accent_text: str = "#1a1c22"
+    bubble_pet_bg: str = "#f4f5f6"
+    bubble_pet_fg: str = "#1a1c22"
+    bubble_border: str = "#1a1c22"
+    bubble_shadow: str = "#8a8d90"
 
 
 def _shift_hex_color(hex_color: str, delta: int) -> str:
@@ -121,6 +128,12 @@ def palette_from_theme_colors(colors: dict[str, str], *, is_night: bool = False)
     sb_thumb = _blend_hex_color(field, line, 0.36 if is_night else 0.35)
     sb_thumb_hover = _blend_hex_color(field, line, 0.88 if is_night else 0.72)
     sb_arrow = line if is_night else _blend_hex_color(field, line, 0.80)
+    raw_accent = colors.get("accent", cfg.FRAME_ACCENT_DEFAULT)
+    accent = raw_accent if isinstance(raw_accent, str) and _HEX_COLOR_RE.match(raw_accent) else cfg.FRAME_ACCENT_DEFAULT
+    accent_text = "#1a1c22"
+    bubble_pet_bg = "#4e5566" if is_night else "#f4f5f6"
+    bubble_border = "#14161c" if is_night else "#1a1c22"
+    bubble_shadow = _blend_hex_color(panel, "#000000", 0.50 if is_night else 0.34)
     return SkinPalette(
         inner_bg=panel,
         text_fg=text,
@@ -141,7 +154,12 @@ def palette_from_theme_colors(colors: dict[str, str], *, is_night: bool = False)
         scrollbar_thumb_hover=sb_thumb_hover,
         scrollbar_arrow=sb_arrow,
         title_fg=label,
-        accent=line,
+        accent=accent,
+        accent_text=accent_text,
+        bubble_pet_bg=bubble_pet_bg,
+        bubble_pet_fg=text,
+        bubble_border=bubble_border,
+        bubble_shadow=bubble_shadow,
         row_divider=line,
     )
 
@@ -194,6 +212,11 @@ def _read_and_validate_theme_json(path: Path) -> tuple[dict[str, str] | None, st
         if not isinstance(val, str) or not _HEX_COLOR_RE.match(val.strip()):
             return None, f"invalid or missing key '{key}' in {path}: {val!r}"
         validated[key] = val.strip().lower()
+    raw_accent = data.get("accent")
+    if isinstance(raw_accent, str) and _HEX_COLOR_RE.match(raw_accent.strip()):
+        validated["accent"] = raw_accent.strip().lower()
+    else:
+        validated["accent"] = cfg.FRAME_ACCENT_DEFAULT.lower()
     return validated, None
 
 
@@ -286,6 +309,34 @@ def select_dpi_bucket(
     return max_bucket, max_bucket / 100.0
 
 
+def extract_wall_subphoto(
+    wall_photo: object,
+    x0: int,
+    y0: int,
+    w: int,
+    h: int,
+    *,
+    master: tk.Misc | None = None,
+) -> tk.PhotoImage | None:
+    """Crop a region from a Tk PhotoImage using native Tk copy -from (zero Pillow)."""
+    import tkinter as tk_mod
+
+    if wall_photo is None or w <= 0 or h <= 0:
+        return None
+    try:
+        src_w = int(wall_photo.width())  # type: ignore[attr-defined]
+        src_h = int(wall_photo.height())  # type: ignore[attr-defined]
+        sx0 = max(0, min(src_w - 1, int(x0)))
+        sy0 = max(0, min(src_h - 1, int(y0)))
+        sx1 = max(sx0 + 1, min(src_w, int(x0 + w)))
+        sy1 = max(sy0 + 1, min(src_h, int(y0 + h)))
+        sub = tk_mod.PhotoImage(master=master)
+        sub.tk.call(sub.name, "copy", wall_photo.name, "-from", sx0, sy0, sx1, sy1)  # type: ignore[attr-defined]
+        return sub
+    except Exception:
+        return None
+
+
 def compute_wall_insets(bucket_pct: int, base_inset_px: int = cfg.INPUT_FRAME_BASE_INSET_PX) -> SkinInsets:
     """Compute symmetric wall frame insets: round(28 * bucket_scale)."""
     margin = round(int(base_inset_px) * (float(bucket_pct) / 100.0))
@@ -308,6 +359,7 @@ class PngWallSkin:
         self.frames_dir = Path(frames_dir) if frames_dir is not None else app_paths.get_frames_dir()
         self.log_path = Path(log_path) if log_path is not None else None
         self._photo_cache: dict[tuple[str, int, str], tk.PhotoImage] = {}
+        self._button_cache: dict[tuple[str, int, str, bool], tk.PhotoImage] = {}
         self.theme_name: str = cfg.FRAME_THEME_DEFAULT
         self.theme_colors: dict[str, str] = dict(LIGHT_THEME_DEFAULTS)
         self.palette: SkinPalette = palette if palette is not None else DEFAULT_WALL_PALETTE
@@ -331,6 +383,53 @@ class PngWallSkin:
 
     def clear_cache(self) -> None:
         self._photo_cache.clear()
+        self._button_cache.clear()
+
+    def _load_button_photo(
+        self,
+        name: str,
+        bucket_pct: int,
+        hover: bool,
+        *,
+        master: tk.Misc | None = None,
+    ) -> tk.PhotoImage | None:
+        import tkinter as tk_mod
+
+        if name not in BUTTON_NAMES:
+            return None
+        key = (self.theme_name, bucket_pct, name, hover)
+        cached = self._button_cache.get(key)
+        if cached is not None:
+            return cached
+        suffix = "_hover" if hover else ""
+        fname = f"btn_{name}{suffix}.png"
+        candidates = (
+            self.frames_dir / self.theme_name / str(bucket_pct) / fname,
+            self.frames_dir / cfg.FRAME_THEME_DEFAULT / str(bucket_pct) / fname,
+            self.frames_dir / cfg.FRAME_THEME_DEFAULT / "100" / fname,
+        )
+        for path in candidates:
+            if path.is_file():
+                try:
+                    photo = tk_mod.PhotoImage(file=str(path), master=master)
+                    self._button_cache[key] = photo
+                    return photo
+                except tk_mod.TclError:
+                    continue
+        return None
+
+    def load_button_pair(
+        self,
+        name: str,
+        dpi_scale: float,
+        *,
+        master: tk.Misc | None = None,
+    ) -> tuple[tk.PhotoImage | None, tk.PhotoImage | None]:
+        """Load (normal, hover) pre-rendered button PhotoImages for active theme & DPI bucket."""
+        bucket_pct, _eff = select_dpi_bucket(dpi_scale)
+        normal = self._load_button_photo(name, bucket_pct, False, master=master)
+        hover = self._load_button_photo(name, bucket_pct, True, master=master)
+        return normal, (hover if hover is not None else normal)
 
     def resolve_frame_path(self, mode: str, dpi_scale: float) -> tuple[Path, int, float, bool]:
         """Return (png_path, chosen_bucket_pct, eff_scale, capped_over_200)."""

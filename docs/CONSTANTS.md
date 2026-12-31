@@ -200,6 +200,8 @@ Tài liệu liệt kê toàn bộ các hằng số điều chỉnh và tham số
 | `INPUT_FONT_BASE_PX` / `INPUT_SMALL_FONT_BASE_PX` | `12` / `11` | Cỡ chữ ô nhập / lịch sử theo pixel gốc (nhân `eff_scale`, trần `2.0`) |
 | `CHAT_HISTORY_MAX_ITEMS` | `50` | Số dòng lịch sử chat tối đa giữ **chỉ trên RAM** (không ghi DB/đĩa) |
 | `FRAME_THEME_DEFAULT` / `FRAME_THEMES` | `"light"` / `("light", "night")` | Theme khung tường đá mặc định và danh sách theme hợp lệ (`assets/frames/wall/<theme>/`) |
+| `FRAME_ACCENT_DEFAULT` / `INPUT_BUTTON_SHADOW_BASE_PX` | `"#f2b03c"` / `2` | Màu nhấn hổ phách mặc định (`Gửi`, `Lưu`, bong bóng người dùng) và độ cao phần bóng dưới của nút PNG ở `100% DPI` |
+| `CHAT_BUBBLE_MAX_WIDTH_RATIO` / `CHAT_BUBBLE_GAP_Y_PX` | `0.78` / `4` | Bề rộng tối đa mỗi bong bóng chat lịch sử và khoảng cách dọc giữa 2 tin (nhân DPI) |
 | `INPUT_PLACEHOLDER_TEXT` | `"Nhắn cho Pebble..."` | Chữ mờ gợi ý trong ô nhập `entry` (không đi vào `entry.get()`) |
 | `SCROLLBAR_ZONE_WIDTH_PX` / `THUMB_IDLE_PX` / `THUMB_HOVER_PX` / `MIN_THUMB_PX` | `12` / `4` / `7` / `24` | Thanh cuộn mảnh trên Canvas (nhân theo DPI): vùng rê chuột, bề rộng thumb nghỉ/rê, chiều cao tối thiểu |
 | `SCROLLBAR_ARROW_HEIGHT_PX` / `ARROW_INITIAL_DELAY_MS` / `ARROW_REPEAT_MS` | `12` / `280` / `60` | Chiều cao mũi tên ▲/▼ khi rê chuột (nhân DPI) và nhịp giữ cuộn liên tục |

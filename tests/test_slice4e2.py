@@ -62,7 +62,7 @@ class TestSlice4e2(unittest.TestCase):
                 sk = skin_mod.PngWallSkin(theme=theme_name)
                 self.assertEqual(sk.theme_name, theme_name)
                 self.assertFalse(sk.used_theme_fallback)
-                self.assertEqual(set(sk.theme_colors.keys()), set(skin_mod.REQUIRED_THEME_KEYS))
+                self.assertEqual(set(sk.theme_colors.keys()), set(skin_mod.REQUIRED_THEME_KEYS) | {"accent"})
                 for bucket, modes_map in expected_sizes.items():
                     exp_inset = round(28 * (bucket / 100.0))
                     for mode, (ew, eh) in modes_map.items():
@@ -213,10 +213,10 @@ class TestSlice4e2(unittest.TestCase):
                     self.assertEqual(win._frame_theme, "night")
                     self.assertEqual(win.entry.cget("bg").lower(), night_colors["field"].lower())
                     self.assertEqual(win.entry.cget("fg").lower(), night_colors["text"].lower())
-                    self.assertEqual(win.history_text.cget("bg").lower(), night_colors["field"].lower())
+                    self.assertEqual(win.history_canvas.cget("bg").lower(), night_colors["panel"].lower())
                     self.assertEqual(win.entry.get(), "chữ đang gõ")
                     self.assertEqual(win.teach_entry.get(), "câu đang dạy")
-                    self.assertIn("Tin giữ lại", win.history_text.get("1.0", tk.END))
+                    self.assertIn("Tin giữ lại", [m["text"] for m in win._history_bubble_items])
                     saved = json.loads(cfg_path.read_text(encoding="utf-8"))
                     self.assertEqual(saved["frame_theme"], "night")
                     self.assertFalse(saved["allow_window_climb"])
@@ -229,7 +229,7 @@ class TestSlice4e2(unittest.TestCase):
                     self.assertEqual(win.entry.cget("bg").lower(), light_colors["field"].lower())
                     self.assertEqual(win.entry.get(), "chữ đang gõ")
                     self.assertEqual(win.teach_entry.get(), "câu đang dạy")
-                    self.assertIn("Tin giữ lại", win.history_text.get("1.0", tk.END))
+                    self.assertIn("Tin giữ lại", [m["text"] for m in win._history_bubble_items])
                     saved2 = json.loads(cfg_path.read_text(encoding="utf-8"))
                     self.assertEqual(saved2["frame_theme"], "light")
                     self.assertFalse(saved2["allow_window_climb"])
@@ -368,7 +368,7 @@ class TestSlice4e2(unittest.TestCase):
                 win.root.update()
                 self.assertTrue(win._history_expanded)
                 self.assertTrue(win.input_win.winfo_ismapped())
-                self.assertIn(long_msg.strip(), win.history_text.get("1.0", tk.END))
+                self.assertIn(long_msg.strip(), [m["text"] for m in win._history_bubble_items])
             finally:
                 win.close()
             conn.close()
@@ -443,7 +443,7 @@ class TestSlice4e2(unittest.TestCase):
                         tx0, ty0, tx1, ty1 = win._hist_sb_thumb_rect
                         self.assertAlmostEqual(tx1 - tx0, 4.0, delta=0.5)
                         self.assertGreaterEqual(ty1 - ty0, 24.0)
-                        self.assertGreaterEqual(win.history_text.yview()[1], 0.99)
+                        self.assertGreaterEqual(win.history_canvas.yview()[1], 0.99)
                         light_idle = win._chat_skin.palette.scrollbar_thumb
                         self.assertEqual(win._hist_sb_thumb_color.lower(), light_idle.lower())
 
@@ -462,11 +462,11 @@ class TestSlice4e2(unittest.TestCase):
                         self.assertNotEqual(light_idle.lower(), light_hover.lower())
 
                         # 5) Mousewheel scroll up moves yview upward
-                        init_first = win.history_text.yview()[0]
+                        init_first = win.history_canvas.yview()[0]
                         self.assertGreater(init_first, 0.0)
                         win._on_history_mousewheel(SimpleNamespace(delta=360))
                         win.root.update()
-                        after_wheel = win.history_text.yview()[0]
+                        after_wheel = win.history_canvas.yview()[0]
                         self.assertLess(after_wheel, init_first)
 
                         # 6) Dragging thumb keeps expanded state even if mouse leaves zone
@@ -479,80 +479,80 @@ class TestSlice4e2(unittest.TestCase):
                             win._on_hist_sb_drag(SimpleNamespace(y=tr_y1 - 2))
                             win.root.update()
                             self.assertTrue(win._hist_sb_expanded)
-                            after_drag = win.history_text.yview()[0]
+                            after_drag = win.history_canvas.yview()[0]
                             self.assertGreater(after_drag, after_wheel)
                             win._on_hist_sb_release()
                         win.root.update()
                         self.assertFalse(win._hist_sb_expanded)
 
                         # 7) Track click jumps ONE PAGE up (above thumb) and down (below thumb)
-                        win.history_text.yview_moveto(1.0)
+                        win.history_canvas.yview_moveto(1.0)
                         win._update_history_scrollbar()
                         win._on_hist_sb_enter()
                         _tx0, ty0, _tx1, ty1 = win._hist_sb_thumb_rect
-                        f_before_pgup = win.history_text.yview()[0]
+                        f_before_pgup = win.history_canvas.yview()[0]
                         win._on_hist_sb_track_click(SimpleNamespace(y=max(0.0, ty0 - 6.0)))
                         win.root.update()
-                        f_after_pgup = win.history_text.yview()[0]
+                        f_after_pgup = win.history_canvas.yview()[0]
                         self.assertLess(f_after_pgup, f_before_pgup)
                         _tx0, ty0, _tx1, ty1 = win._hist_sb_thumb_rect
                         win._on_hist_sb_track_click(SimpleNamespace(y=ty1 + 6.0))
                         win.root.update()
-                        self.assertGreater(win.history_text.yview()[0], f_after_pgup)
+                        self.assertGreater(win.history_canvas.yview()[0], f_after_pgup)
 
                         # 8) Arrow press + hold repeats scrolling continuously and stops on release
-                        win.history_text.yview_moveto(0.5)
+                        win.history_canvas.yview_moveto(0.5)
                         win._update_history_scrollbar()
-                        f_arrow_start = win.history_text.yview()[0]
+                        f_arrow_start = win.history_canvas.yview()[0]
                         win._on_hist_sb_arrow_press(-1)
-                        f_arrow_1 = win.history_text.yview()[0]
+                        f_arrow_1 = win.history_canvas.yview()[0]
                         self.assertLess(f_arrow_1, f_arrow_start)
                         win._step_hist_arrow_hold()
-                        f_arrow_2 = win.history_text.yview()[0]
+                        f_arrow_2 = win.history_canvas.yview()[0]
                         self.assertLess(f_arrow_2, f_arrow_1)
                         with mock.patch.object(win, "_is_pointer_in_hist_sb_zone", return_value=True):
                             win._on_hist_sb_arrow_release()
                         self.assertIsNone(win._hist_sb_arrow_hold)
                         win._step_hist_arrow_hold()
-                        self.assertAlmostEqual(win.history_text.yview()[0], f_arrow_2, places=4)
+                        self.assertAlmostEqual(win.history_canvas.yview()[0], f_arrow_2, places=4)
 
                         # 9) PageUp / PageDown when focus is in self.entry
                         win.entry.focus_set()
-                        win.history_text.yview_moveto(1.0)
+                        win.history_canvas.yview_moveto(1.0)
                         win._update_history_scrollbar()
-                        f_end = win.history_text.yview()[0]
+                        f_end = win.history_canvas.yview()[0]
                         win._on_history_page_key(-1)
                         win.root.update()
-                        f_up = win.history_text.yview()[0]
+                        f_up = win.history_canvas.yview()[0]
                         self.assertLess(f_up, f_end)
                         win._on_history_page_key(1)
                         win.root.update()
-                        self.assertGreater(win.history_text.yview()[0], f_up)
+                        self.assertGreater(win.history_canvas.yview()[0], f_up)
 
                         # 10) Smart auto-scroll:
                         # (a) Reading old messages -> incoming message does NOT jump to bottom
-                        win.history_text.yview_moveto(0.0)
+                        win.history_canvas.yview_moveto(0.0)
                         win._update_history_scrollbar()
                         win.root.update()
-                        saved_top = win.history_text.index("@0,0")
+                        saved_top = float(win.history_canvas.canvasy(0))
                         win._chat_history.add(app_paths.APP_NAME, "Tin đến lúc bạn đang đọc tin cũ!")
                         win._refresh_history_view(force_bottom=False)
                         win.root.update()
-                        self.assertLess(win.history_text.yview()[1], 0.99)
-                        self.assertEqual(win.history_text.index("@0,0"), saved_top)
+                        self.assertLess(win.history_canvas.yview()[1], 0.99)
+                        self.assertAlmostEqual(float(win.history_canvas.canvasy(0)), saved_top, delta=1.0)
 
                         # (b) User sends a message via _on_send() -> ALWAYS jumps to bottom
                         win.entry.delete(0, tk.END)
                         win.entry.insert(0, "tin do người dùng vừa gửi")
                         win._on_send()
                         win.root.update()
-                        self.assertGreaterEqual(win.history_text.yview()[1], 0.99)
+                        self.assertGreaterEqual(win.history_canvas.yview()[1], 0.99)
 
                         # (c) Already at bottom -> incoming message stays at bottom
                         win._chat_history.add(app_paths.APP_NAME, "Tin mới khi đang ở đáy!")
                         win._refresh_history_view(force_bottom=False)
                         win.root.update()
-                        self.assertGreaterEqual(win.history_text.yview()[1], 0.99)
+                        self.assertGreaterEqual(win.history_canvas.yview()[1], 0.99)
 
                         # 11) Theme switch recolors both idle & hover scrollbar thumb immediately
                         win._set_hist_sb_hover(False)

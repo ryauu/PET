@@ -5,5 +5,6 @@
  "button": "#5c6476",
  "text": "#eceef2",
  "label": "#eceef2",
- "placeholder": "#999da6"
+ "placeholder": "#999da6",
+ "accent": "#f2b03c"
 }

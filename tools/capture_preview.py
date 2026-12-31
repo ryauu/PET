@@ -1528,6 +1528,8 @@ def main() -> None:
     pf4e2.add_argument("--slice", default="4e.2-frames", help="Target slice subfolder name under design/preview/")
     pi4e2 = sub.add_parser("input4e2", help="Capture real PetBodyWindow input_win 4 modes on light & dark bg")
     pi4e2.add_argument("--slice", default="4e.2", help="Target slice subfolder name under design/preview/")
+    pi4e21 = sub.add_parser("input4e21", help="Capture slice-4e.2.1 chat bubbles & pebble PNG buttons")
+    pi4e21.add_argument("--slice", default="4e.2.1", help="Target slice subfolder name under design/preview/")
     args = parser.parse_args()
     if args.cmd == "sheet16":
         generate_sheet16(args.slice, snout_zoom=args.snout_zoom)
@@ -1557,6 +1559,8 @@ def main() -> None:
         generate_frames4e2(args.slice)
     elif args.cmd == "input4e2":
         generate_input4e2(args.slice)
+    elif args.cmd == "input4e21":
+        generate_input4e21(args.slice)
 
 
 def _rgb_rows_to_pil(rows: list[bytes], width: int, height: int):
@@ -3654,6 +3658,175 @@ def generate_input4e2(slice_name: str = "4e.2") -> Path:
                         )
             finally:
                 win.close()
+        conn.close()
+
+    out_path = slice_dir / "SEND_ME.png"
+    write_png(out_path, sheet_w, sheet_h, [bytes(r) for r in sheet_rows])
+    print(f"saved {out_path} ({sheet_w}x{sheet_h})")
+    return out_path
+
+
+def generate_input4e21(slice_name: str = "4e.2.1") -> Path:
+    """Capture slice-4e.2.1 real PetBodyWindow.input_win: 6 rows x 2 themes @100% + DPI detail PNGs."""
+    import tempfile
+    from unittest import mock
+
+    from core import app_paths
+    from core.engine import Engine
+    from storage import db
+    from ui.pet_body import PetBodyWindow
+
+    slice_dir = PROJECT_DIR / "design" / "preview" / slice_name
+    detail_dir = slice_dir / "detail"
+    slice_dir.mkdir(parents=True, exist_ok=True)
+    detail_dir.mkdir(parents=True, exist_ok=True)
+    for old_png in detail_dir.glob("*.png"):
+        old_png.unlink()
+
+    light_rgb = (224, 228, 234)
+    dark_rgb = (36, 40, 48)
+    cw, ch, lh = 430, 270, 28
+    modes = ("compact", "teach", "history", "history_long_idle", "history_long_hover", "history_teach")
+    themes = (("light", "light"), ("night", "night"))
+    labels = {
+        "compact": "compact",
+        "teach": "teach",
+        "history": "history (ngắn)",
+        "history_long_idle": "history dài (nghỉ 4px)",
+        "history_long_hover": "history dài (rê 7px + ▲▼)",
+        "history_teach": "history_teach",
+    }
+    sample_msgs = (
+        ("Bạn", "Hôm nay Pebble vui không?"),
+        (app_paths.APP_NAME, "Dạ vui lắm! Con học thêm được nhiều từ mới nha."),
+        ("Bạn", "Giỏi quá!"),
+    )
+    long_msgs = sample_msgs + (
+        (app_paths.APP_NAME, "Con thấy ấm áp lắm khi bạn trò chuyện cùng."),
+        ("Bạn", "Con có nhớ từ 'dễ thương' không?"),
+        (app_paths.APP_NAME, "Có chứ ạ, nghĩa là đáng yêu và dễ mến."),
+        ("Bạn", "Tối nay mình kể chuyện tiếp nha!"),
+    )
+
+    sheet_w = cw * len(themes)
+    sheet_h = (ch + lh) * len(modes)
+    sheet_rows = _stdlib_make_rows(sheet_w, sheet_h, (244, 244, 244))
+
+    with tempfile.TemporaryDirectory() as tmp:
+        conn = db.connect(Path(tmp) / "preview.db")
+        db.init_schema(conn)
+        eng = Engine(conn, debug=False)
+        with mock.patch("sensors.screen_workarea.get_dpi_scale", return_value=1.0):
+            win = PetBodyWindow(eng, is_real_db=False, config_path=Path(tmp) / "cfg.json")
+            try:
+                for c_idx, (theme_name, theme_label) in enumerate(themes):
+                    win.set_frame_theme(theme_name, persist=False)
+                    for r_idx, mode in enumerate(modes):
+                        win._set_hist_sb_hover(False)
+                        win._chat_history.clear()
+                        chosen = long_msgs if mode.startswith("history_long") else sample_msgs
+                        for spk, txt in chosen:
+                            win._chat_history.add(spk, txt)
+                        win._refresh_history_view(force_bottom=True)
+                        win.entry.delete(0, tk.END)
+                        win._sync_entry_placeholder()
+                        if mode == "compact":
+                            win._history_expanded = False
+                            win._hide_teach_box()
+                            win._show_input_popup()
+                        elif mode == "teach":
+                            win._history_expanded = False
+                            win._open_teach_box("Câu đúng:", mode="sai_wrong")
+                            win.teach_entry.delete(0, tk.END)
+                            win.teach_entry.insert(0, "Dạ chào bạn ạ!")
+                        elif mode in ("history", "history_long_idle", "history_long_hover"):
+                            win._hide_teach_box()
+                            win._open_history_view()
+                            win._refresh_history_view(force_bottom=True)
+                            if mode == "history_long_hover":
+                                win._set_hist_sb_hover(True)
+                        else:
+                            win._open_history_view()
+                            win._open_teach_box("Câu đúng:", mode="sai_wrong")
+                            win.teach_entry.delete(0, tk.END)
+                            win.teach_entry.insert(0, "Dạ chào bạn ạ!")
+
+                        win.input_win.geometry(f"{win._input_w}x{win._input_h}+80+80")
+                        try:
+                            win.input_win.wm_attributes("-transparentcolor", "")
+                        except tk.TclError:
+                            pass
+                        win.root.update_idletasks()
+                        win.root.update()
+                        time.sleep(0.08)
+                        win.root.update()
+                        if mode == "history_long_hover":
+                            win._set_hist_sb_hover(True)
+                            win.root.update()
+                        tw, th = win._input_w, win._input_h
+                        raw_rows = capture_hwnd_rgb(win.input_win.winfo_id(), tw, th)
+                        try:
+                            win.input_win.wm_attributes("-transparentcolor", cfg.TRANSPARENT_KEY)
+                        except tk.TclError:
+                            pass
+
+                        comp_split = _stdlib_composite_key(raw_rows, tw, th, light_rgb, dark_rgb)
+                        comp_bg = _stdlib_composite_key(raw_rows, tw, th, light_rgb if theme_name == "light" else dark_rgb)
+                        write_png(detail_dir / f"{theme_name}_{mode}_100.png", tw, th, comp_bg)
+
+                        ry = r_idx * (ch + lh)
+                        ox = c_idx * cw
+                        lbl_txt = f"{labels[mode]} | {theme_label} | {tw}×{th}px"
+                        lbl_rows = _stdlib_render_label(win.root, cw, lh, lbl_txt, bold=True)
+                        _stdlib_blit_rgb(sheet_rows, sheet_w, sheet_h, lbl_rows, cw, lh, ox, ry)
+                        _stdlib_fill_rect(sheet_rows, sheet_w, sheet_h, ox, ry + lh, ox + cw // 2, ry + lh + ch, light_rgb)
+                        _stdlib_fill_rect(sheet_rows, sheet_w, sheet_h, ox + cw // 2, ry + lh, ox + cw, ry + lh + ch, dark_rgb)
+                        _stdlib_blit_rgb(
+                            sheet_rows,
+                            sheet_w,
+                            sheet_h,
+                            comp_split,
+                            tw,
+                            th,
+                            ox + (cw - tw) // 2,
+                            ry + lh + (ch - th) // 2,
+                        )
+            finally:
+                win.close()
+
+        # Also save DPI 125/150/175/200% detail captures for history_teach (both themes)
+        for scale in (1.25, 1.5, 1.75, 2.0):
+            pct = int(round(scale * 100))
+            with mock.patch("sensors.screen_workarea.get_dpi_scale", return_value=scale):
+                win_d = PetBodyWindow(eng, is_real_db=False, config_path=Path(tmp) / "cfg.json")
+                try:
+                    for spk, txt in sample_msgs:
+                        win_d._chat_history.add(spk, txt)
+                    for theme_name in ("light", "night"):
+                        win_d.set_frame_theme(theme_name, persist=False)
+                        win_d._open_history_view()
+                        win_d._open_teach_box("Câu đúng:", mode="sai_wrong")
+                        win_d.teach_entry.delete(0, tk.END)
+                        win_d.teach_entry.insert(0, "Dạ chào bạn ạ!")
+                        win_d.input_win.geometry(f"{win_d._input_w}x{win_d._input_h}+20+20")
+                        try:
+                            win_d.input_win.wm_attributes("-transparentcolor", "")
+                        except tk.TclError:
+                            pass
+                        win_d.root.update_idletasks()
+                        win_d.root.update()
+                        time.sleep(0.06)
+                        win_d.root.update()
+                        tw, th = win_d._input_w, win_d._input_h
+                        raw_rows = capture_hwnd_rgb(win_d.input_win.winfo_id(), tw, th)
+                        try:
+                            win_d.input_win.wm_attributes("-transparentcolor", cfg.TRANSPARENT_KEY)
+                        except tk.TclError:
+                            pass
+                        comp_bg = _stdlib_composite_key(raw_rows, tw, th, light_rgb if theme_name == "light" else dark_rgb)
+                        write_png(detail_dir / f"{theme_name}_history_teach_{pct}.png", tw, th, comp_bg)
+                finally:
+                    win_d.close()
         conn.close()
 
     out_path = slice_dir / "SEND_ME.png"
