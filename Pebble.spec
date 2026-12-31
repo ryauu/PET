@@ -10,6 +10,7 @@ a = Analysis(
     datas=[
         ("storage/schema.sql", "storage"),
         ("storage/migrations/*.sql", "storage/migrations"),
+        ("assets/frames", "assets/frames"),
     ],
     hiddenimports=[
         "PIL",

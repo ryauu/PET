@@ -8,6 +8,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from core import app_paths
 from ui.debug_panel import DebugPreviewController
 from ui.pet_body import PetBodyWindow
 
@@ -67,6 +68,27 @@ class TestSlice5a2(unittest.TestCase):
         self.assertNotIn("mind.db", src)
         self.assertNotIn("design/", src)
         self.assertNotIn("characters/", src)
+
+    def test_3_pebble_spec_bundles_wall_frames_and_frozen_path_resolves(self) -> None:
+        """Pebble.spec bundles assets/frames and frozen get_frames_dir() resolves all 142 frame assets."""
+        spec_src = (PROJECT_DIR / "Pebble.spec").read_text(encoding="utf-8")
+        self.assertIn('("assets/frames", "assets/frames")', spec_src)
+
+        with (
+            mock.patch.object(sys, "frozen", True, create=True),
+            mock.patch.object(sys, "_MEIPASS", str(PROJECT_DIR), create=True),
+        ):
+            frames_dir = app_paths.get_frames_dir()
+        self.assertEqual(frames_dir, PROJECT_DIR / "assets" / "frames" / "wall")
+
+        for theme in ("light", "night"):
+            theme_dir = frames_dir / theme
+            self.assertTrue((theme_dir / "theme.json").is_file(), f"Missing {theme}/theme.json")
+            pngs = list(theme_dir.rglob("*.png"))
+            btn_pngs = [p for p in pngs if p.name.startswith("btn_")]
+            frame_pngs = [p for p in pngs if not p.name.startswith("btn_")]
+            self.assertEqual(len(frame_pngs), 20, f"{theme}: expected 20 frame PNGs")
+            self.assertEqual(len(btn_pngs), 50, f"{theme}: expected 50 button PNGs")
 
 
 if __name__ == "__main__":
