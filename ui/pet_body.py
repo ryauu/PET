@@ -18,7 +18,7 @@ from core import app_paths
 from core.body_state import BodyState
 from core.clock import AdjustableClock
 from core.engine import Engine, Reply
-from sensors import screen_workarea
+from sensors import screen_workarea, startup_reg
 from ui import bubble_view
 from ui import character_painter as cp
 from ui import climb_motion
@@ -3173,6 +3173,16 @@ class PetBodyWindow:
             on_close=_clear_dialog,
         )
 
+    def _sync_autostart_window_state(self, sw: SettingsWindow | None) -> dict[str, object]:
+        status = startup_reg.get_autostart_status()
+        if sw is not None:
+            try:
+                sw.set_value("autostart_windows", bool(status["enabled"]))
+                sw.set_row_note("autostart_windows", str(status.get("note") or ""))
+            except Exception:
+                pass
+        return status
+
     def _settings_values_dict(self) -> dict[str, bool]:
         return {
             "walk_taskbar": bool(getattr(self, "_walk_taskbar", True)),
@@ -3181,6 +3191,7 @@ class PetBodyWindow:
             "drop_fall": bool(getattr(self, "_drop_fall", True)),
             "frame_theme": (getattr(self, "_frame_theme", "light") == "night"),
             "input_borderless": bool(getattr(self, "_input_borderless", True)),
+            "autostart_windows": bool(startup_reg.get_autostart_status()["enabled"]),
         }
 
     def _on_setting_toggle(self, key: str, value: bool) -> None:
@@ -3196,6 +3207,8 @@ class PetBodyWindow:
             self.set_frame_theme("night" if value else "light", persist=True)
         elif key == "input_borderless":
             self.set_input_borderless(value, persist=True)
+        elif key == "autostart_windows":
+            self.set_autostart_windows(value)
 
     def _open_settings_window(self) -> None:
         if self._closed:
@@ -3204,6 +3217,7 @@ class PetBodyWindow:
         if existing is not None:
             try:
                 if existing.win.winfo_exists():
+                    self._sync_autostart_window_state(existing)
                     existing.bring_to_front()
                     return
             except tk.TclError:
@@ -3212,16 +3226,24 @@ class PetBodyWindow:
         def _clear_settings() -> None:
             self.settings_window = None
 
+        status = startup_reg.get_autostart_status()
+        locked = bool(status["locked"])
+        note = str(status.get("note") or "")
+        initial_vals = self._settings_values_dict()
+        initial_vals["autostart_windows"] = bool(status["enabled"])
         self.settings_window = SettingsWindow(
             self.root,
             skin=self._chat_skin,
             dpi_scale=self._dpi_scale,
             borderless=bool(getattr(self, "_input_borderless", True)),
             work_area=self._work_area(),
-            initial_values=self._settings_values_dict(),
+            initial_values=initial_vals,
             on_toggle=self._on_setting_toggle,
             on_close=_clear_settings,
             anchor_rect=(self._pet_x, self._pet_y, self._canvas_size, self._canvas_size),
+            disabled_keys=(frozenset({"autostart_windows"}) if locked else frozenset()),
+            disabled_notes=({"autostart_windows": note} if locked else {}),
+            row_notes=({"autostart_windows": note} if (not locked and note) else {}),
         )
 
     def set_walk_taskbar(self, enabled: bool, *, persist: bool = True) -> None:
@@ -3298,6 +3320,14 @@ class PetBodyWindow:
                 settings_store.save_setting("input_borderless", flag, self._config_path, log_path=self.error_log_path)
             except Exception:
                 pass
+
+    def set_autostart_windows(self, enabled: bool) -> bool:
+        """Toggle Windows HKCU Run entry when running as a frozen executable."""
+        if not startup_reg.is_supported_runtime():
+            return False
+        ok = startup_reg.set_autostart_enabled(bool(enabled))
+        self._sync_autostart_window_state(getattr(self, "settings_window", None))
+        return ok
 
     def _on_toggle_window_climb(self) -> None:
         self.set_allow_window_climb(bool(self._allow_climb_var.get()), persist=True)

@@ -22,11 +22,13 @@ class SettingSpec:
     requires_key: str = ""
     locked_note: str = ""
     apply_on_restart: bool = False
+    default: bool = True
 
 
 SETTINGS_GROUPS: tuple[str, ...] = (
     "DI CHUYỂN & HÀNH VI",
     "GIAO DIỆN",
+    "HỆ THỐNG",
 )
 
 SETTINGS_REGISTRY: tuple[SettingSpec, ...] = (
@@ -58,6 +60,7 @@ SETTINGS_REGISTRY: tuple[SettingSpec, ...] = (
         key="frame_theme",
         group="GIAO DIỆN",
         label="Nền đá đêm",
+        default=False,
     ),
     SettingSpec(
         key="input_borderless",
@@ -65,6 +68,13 @@ SETTINGS_REGISTRY: tuple[SettingSpec, ...] = (
         label="Ô chat không viền",
         description="Tắt nếu lỗi bộ gõ (mở lại app).",
         apply_on_restart=True,
+    ),
+    SettingSpec(
+        key="autostart_windows",
+        group="HỆ THỐNG",
+        label="Khởi động cùng Windows",
+        description="Tự mở Pebble khi đăng nhập máy.",
+        default=False,
     ),
 )
 
@@ -84,6 +94,9 @@ class SettingsWindow:
         on_toggle: Callable[[str, bool], None] | None = None,
         on_close: Callable[[], None] | None = None,
         anchor_rect: tuple[int, int, int, int] | None = None,
+        disabled_keys: set[str] | frozenset[str] | None = None,
+        disabled_notes: dict[str, str] | None = None,
+        row_notes: dict[str, str] | None = None,
     ) -> None:
         self.master = master
         self.skin = skin
@@ -91,9 +104,12 @@ class SettingsWindow:
         self._borderless = bool(borderless)
         self._work_area = work_area
         self._values: dict[str, bool] = {
-            spec.key: bool((initial_values or {}).get(spec.key, True))
+            spec.key: bool((initial_values or {}).get(spec.key, spec.default))
             for spec in SETTINGS_REGISTRY
         }
+        self._disabled_keys: frozenset[str] = frozenset(disabled_keys or ())
+        self._disabled_notes: dict[str, str] = dict(disabled_notes or {})
+        self._row_notes: dict[str, str] = dict(row_notes or {})
         self._on_toggle = on_toggle
         self._on_close = on_close
         self._closed = False
@@ -208,7 +224,19 @@ class SettingsWindow:
             if not self._closed:
                 self._render_rows()
 
+    def set_row_note(self, key: str, note: str | None) -> None:
+        """Set or clear a dynamic subtitle note for an unlocked setting row."""
+        cleaned = str(note or "").strip()
+        if cleaned:
+            self._row_notes[key] = cleaned
+        else:
+            self._row_notes.pop(key, None)
+        if not self._closed:
+            self._render_rows()
+
     def is_row_locked(self, key: str) -> bool:
+        if key in self._disabled_keys:
+            return True
         for spec in SETTINGS_REGISTRY:
             if spec.key == key:
                 return bool(spec.requires_key) and not bool(self._values.get(spec.requires_key, True))
@@ -510,7 +538,16 @@ class SettingsWindow:
                 locked = self.is_row_locked(spec.key)
                 hovered = (self._hovered_key == spec.key) and not locked
                 is_on = bool(self._values.get(spec.key, False))
-                sub_text = f"Đã khóa • {spec.locked_note}" if (locked and spec.locked_note) else spec.description
+                if spec.key in self._disabled_keys:
+                    sub_text = (
+                        self._disabled_notes.get(spec.key)
+                        or spec.locked_note
+                        or spec.description
+                    )
+                elif locked and spec.locked_note:
+                    sub_text = f"Đã khóa • {spec.locked_note}"
+                else:
+                    sub_text = self._row_notes.get(spec.key) or spec.description
                 row_h = round((cfg.SETTINGS_ROW_SUB_HEIGHT_PX if sub_text else cfg.SETTINGS_ROW_HEIGHT_PX) * s)
 
                 if hovered:

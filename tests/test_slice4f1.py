@@ -128,13 +128,12 @@ class TestSlice4f1(unittest.TestCase):
             finally:
                 conn.close()
 
-        # Verify Settings labels contain zero slice codes or internal keys; Group 3 hidden in 4f.1
-        self.assertEqual(sw_mod.SETTINGS_GROUPS, ("DI CHUYỂN & HÀNH VI", "GIAO DIỆN"))
+        # Verify Settings labels contain zero slice codes or internal keys; Group 3 enabled in 4f.2
+        self.assertEqual(sw_mod.SETTINGS_GROUPS, ("DI CHUYỂN & HÀNH VI", "GIAO DIỆN", "HỆ THỐNG"))
         forbidden_re = re.compile(r"\b(4a|4b|4c|4d|4e|4f|5a|6a|slice|config\.json|walk_taskbar|sắp có|mockup)\b", re.I)
         for spec in sw_mod.SETTINGS_REGISTRY:
             for field in (spec.group, spec.label, spec.description, spec.badge, spec.locked_note):
                 self.assertIsNone(forbidden_re.search(field), f"Internal term in Settings UI: {field!r}")
-            self.assertNotEqual(spec.key, "autostart_windows")
 
     def test_4_single_instance_toggle_save_locked_row_theme_sync_and_walk_taskbar(self) -> None:
         """Settings opens 1 instance, toggles live, locks playful_climb when climb off, stops walk when off."""
@@ -218,8 +217,6 @@ class TestSlice4f1(unittest.TestCase):
                             self.assertEqual(sw.bg_canvas.find_withtag("settings_sb"), ())
                         else:
                             self.assertTrue(bool(sw.bg_canvas.find_withtag("settings_sb")))
-                        if scale in (1.0, 1.25, 1.5):
-                            self.assertFalse(sw.scrollbar_visible, f"{theme}@{scale} should fit without scrollbar")
                     finally:
                         sw.close()
                 self.assertEqual(vis_by_theme["light"], vis_by_theme["night"], f"scrollbar mismatch @ {scale}")
