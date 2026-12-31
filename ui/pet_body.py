@@ -27,6 +27,7 @@ from ui import settings_store
 from ui import skin as skin_mod
 from ui import ui_config as cfg
 from ui.character_dialog import CharacterDialog
+from ui.context_menu import PetContextMenu
 from ui.debug_panel import DebugPanel, DebugPreviewController
 from ui.settings_window import SettingsWindow
 
@@ -658,7 +659,13 @@ class PetBodyWindow:
         self._drop_fall_var = tk.BooleanVar(value=self._drop_fall)
         self._night_theme_var = tk.BooleanVar(value=(self._frame_theme == "night"))
 
-        self.menu = tk.Menu(self.root, tearoff=0)
+        self.menu = PetContextMenu(
+            self.root,
+            skin=self._chat_skin,
+            dpi_scale=self._dpi_scale,
+            work_area_provider=self._work_area,
+            on_reopen_request=self._reopen_menu_if_on_pet,
+        )
         self.menu.add_command(label="Nói chuyện", command=self._show_input_popup)
         self.menu.add_command(label="Nhật ký", command=lambda: self._dispatch("/nhatky"))
         self.menu.add_command(label="Nhân vật...", command=self._open_character_dialog)
@@ -2812,6 +2819,12 @@ class PetBodyWindow:
                     sw.apply_theme(resolved)
                 except Exception:
                     pass
+            menu = getattr(self, "menu", None)
+            if menu is not None and hasattr(menu, "apply_theme"):
+                try:
+                    menu.apply_theme(resolved)
+                except Exception:
+                    pass
         return resolved
 
     def _on_toggle_night_theme(self) -> None:
@@ -3039,6 +3052,7 @@ class PetBodyWindow:
             self._show_input_popup()
 
     def _on_left_press(self, event: tk.Event[tk.Misc]) -> None:
+        self._close_context_menu()
         self._drag_origin = (event.x_root, event.y_root, self._pet_x, self._pet_y)
         self._drag_moved = False
 
@@ -3106,17 +3120,45 @@ class PetBodyWindow:
         self._reposition_popups()
         self.render(self._current_state)
 
+    def _is_context_menu_open(self) -> bool:
+        menu = getattr(self, "menu", None)
+        if menu is not None and hasattr(menu, "is_open"):
+            try:
+                return bool(menu.is_open())
+            except Exception:
+                return False
+        return False
+
+    def _close_context_menu(self) -> None:
+        menu = getattr(self, "menu", None)
+        if menu is not None and hasattr(menu, "close"):
+            try:
+                menu.close()
+            except Exception:
+                pass
+
+    def _reopen_menu_if_on_pet(self, x_root: int, y_root: int) -> None:
+        if self._hidden or self._closed:
+            return
+        if (
+            self._pet_x <= int(x_root) <= self._pet_x + self._canvas_size
+            and self._pet_y <= int(y_root) <= self._pet_y + self._canvas_size
+        ):
+            self._is_moving = False
+            self._tilt_offset = 0.0
+            self.menu.tk_popup(int(x_root), int(y_root))
+
     def _on_right_click(self, event: tk.Event[tk.Misc]) -> None:
-        try:
-            self.menu.tk_popup(event.x_root, event.y_root)
-        finally:
-            self.menu.grab_release()
+        self._is_moving = False
+        self._tilt_offset = 0.0
+        self.menu.tk_popup(int(event.x_root), int(event.y_root))
 
     def hide_pet(self) -> None:
         """Hide pet + bubble + input and show floating circular restore button."""
         if self._hidden or self._closed:
             return
         self._hidden = True
+        self._close_context_menu()
         self.climb.cancel_for_drag()
         self._hide_bubble()
         self._hide_input_popup()
@@ -3688,6 +3730,11 @@ class PetBodyWindow:
                 self._apply_confirmed_floor(prev_wa, new_wa)
 
         if not self._hidden and self._drag_origin is None:
+            menu_open = self._is_context_menu_open()
+            if menu_open:
+                self._is_moving = False
+                self._tilt_offset = 0.0
+            input_blocked = bool(self.input_win.winfo_ismapped()) or menu_open
             if self.preview.is_active:
                 shown = self.preview.resolve(self._current_state)
                 blink = (self._phase % cfg.BLINK_EVERY_TICKS) == 0
@@ -3698,30 +3745,31 @@ class PetBodyWindow:
                 )
                 if is_active_override and self.climb.state.mode != "idle":
                     wa = self._work_area()
-                    prev_m = self.climb.state.mode
-                    prev_r = self.climb.state.fall_reason
-                    prev_f = self.climb.state.slip_from_mode
-                    prev_w = self.climb.state.wall_side
-                    nx, ny = self.climb.step(
-                        dt_sec,
-                        pet_x=self._pet_x,
-                        pet_y=self._pet_y,
-                        canvas_size=self._canvas_size,
-                        work_area=wa,
-                        state=shown,
-                        allow_climb=self._allow_window_climb,
-                        playful_climb=self._playful_climb,
-                        is_walking=False,
-                        preview_active=True,
-                        input_open=bool(self.input_win.winfo_ismapped()),
-                        hidden=self._hidden,
-                        dragging=False,
-                    )
-                    self._sync_facing_after_slip_recover(prev_m, prev_r, prev_f, prev_w)
-                    if (nx, ny) != (self._pet_x, self._pet_y):
-                        self._pet_x, self._pet_y = nx, ny
-                        self.root.geometry(f"+{nx}+{ny}")
-                        self._reposition_popups()
+                    if not (menu_open and self.climb.state.mode in ("climb_up", "climb_down")):
+                        prev_m = self.climb.state.mode
+                        prev_r = self.climb.state.fall_reason
+                        prev_f = self.climb.state.slip_from_mode
+                        prev_w = self.climb.state.wall_side
+                        nx, ny = self.climb.step(
+                            dt_sec,
+                            pet_x=self._pet_x,
+                            pet_y=self._pet_y,
+                            canvas_size=self._canvas_size,
+                            work_area=wa,
+                            state=shown,
+                            allow_climb=self._allow_window_climb,
+                            playful_climb=self._playful_climb,
+                            is_walking=False,
+                            preview_active=True,
+                            input_open=input_blocked,
+                            hidden=self._hidden,
+                            dragging=False,
+                        )
+                        self._sync_facing_after_slip_recover(prev_m, prev_r, prev_f, prev_w)
+                        if (nx, ny) != (self._pet_x, self._pet_y):
+                            self._pet_x, self._pet_y = nx, ny
+                            self.root.geometry(f"+{nx}+{ny}")
+                            self._reposition_popups()
                     self.painter.draw(
                         self.canvas,
                         shown,
@@ -3755,26 +3803,29 @@ class PetBodyWindow:
                     self.debug_panel.refresh()
             else:
                 wa = self._work_area()
-                prev_m = self.climb.state.mode
-                prev_r = self.climb.state.fall_reason
-                prev_f = self.climb.state.slip_from_mode
-                prev_w = self.climb.state.wall_side
-                nx, ny = self.climb.step(
-                    dt_sec,
-                    pet_x=self._pet_x,
-                    pet_y=self._pet_y,
-                    canvas_size=self._canvas_size,
-                    work_area=wa,
-                    state=self._current_state,
-                    allow_climb=self._allow_window_climb,
-                    playful_climb=self._playful_climb,
-                    is_walking=self._is_moving,
-                    preview_active=self.preview.is_active,
-                    input_open=bool(self.input_win.winfo_ismapped()),
-                    hidden=self._hidden,
-                    dragging=(self._drag_origin is not None),
-                )
-                self._sync_facing_after_slip_recover(prev_m, prev_r, prev_f, prev_w)
+                if not (menu_open and self.climb.state.mode in ("climb_up", "climb_down")):
+                    prev_m = self.climb.state.mode
+                    prev_r = self.climb.state.fall_reason
+                    prev_f = self.climb.state.slip_from_mode
+                    prev_w = self.climb.state.wall_side
+                    nx, ny = self.climb.step(
+                        dt_sec,
+                        pet_x=self._pet_x,
+                        pet_y=self._pet_y,
+                        canvas_size=self._canvas_size,
+                        work_area=wa,
+                        state=self._current_state,
+                        allow_climb=self._allow_window_climb,
+                        playful_climb=self._playful_climb,
+                        is_walking=self._is_moving,
+                        preview_active=self.preview.is_active,
+                        input_open=input_blocked,
+                        hidden=self._hidden,
+                        dragging=(self._drag_origin is not None),
+                    )
+                    self._sync_facing_after_slip_recover(prev_m, prev_r, prev_f, prev_w)
+                else:
+                    nx, ny = self._pet_x, self._pet_y
                 if self.climb.state.mode != "idle":
                     self._is_moving = False
                     self._tilt_offset = 0.0
@@ -3782,7 +3833,7 @@ class PetBodyWindow:
                         self._pet_x, self._pet_y = nx, ny
                         self.root.geometry(f"+{nx}+{ny}")
                         self._reposition_popups()
-                elif not getattr(self, "_walk_taskbar", True):
+                elif menu_open or not getattr(self, "_walk_taskbar", True):
                     self._is_moving = False
                     self._tilt_offset = 0.0
                 else:
@@ -3892,6 +3943,7 @@ class PetBodyWindow:
         self._cancel_bubble_timer()
         self._cancel_input_focus_timer()
         self._cancel_hist_sb_timers()
+        self._close_context_menu()
         if self.debug_panel is not None:
             self.debug_panel.close()
         if self.character_dialog is not None:

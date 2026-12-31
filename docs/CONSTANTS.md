@@ -247,6 +247,12 @@ Tài liệu liệt kê toàn bộ các hằng số điều chỉnh và tham số
 | `PET_SIZE_ORDER` | `("tiny", "small", "medium", "large")` | Thứ tự nút hiển thị trong Cài đặt (`Tí hon \| Nhỏ \| Vừa \| Lớn`) |
 | `PET_SIZE_LABELS` | `Tí hon`, `Nhỏ`, `Vừa`, `Lớn` | Nhãn tiếng Việt không kèm số cho 4 mức kích thước |
 | `PET_SIZE_DEFAULT` | `"medium"` | Mặc định `Vừa (0.75)` khi khởi tạo hoặc giá trị `config.json` không hợp lệ |
+| `MENU_MIN_WIDTH_PX` | `168` | Bề rộng tối thiểu của menu chuột phải tự vẽ (`slice-4f.7`, `100% DPI`) |
+| `MENU_ROW_HEIGHT_PX` / `SEPARATOR_HEIGHT_PX` | `28` / `11` | Chiều cao mỗi dòng mục lệnh / vạch phân cách trong menu (`100% DPI`) |
+| `MENU_PAD_X_PX` / `MENU_PAD_Y_PX` | `8` / `7` | Lề ngang / dọc bên trong khung bo góc menu (`100% DPI`) |
+| `MENU_CORNER_RADIUS_PX` | `10` | Bán kính bo góc khung menu chuột phải kiểu A (`100% DPI`) |
+| `MENU_FONT_BASE_PX` / `VERSION_FONT_BASE_PX` | `13` / `11` | Cỡ chữ (px âm) của mục lệnh và dòng phiên bản ở `100% DPI` |
+| `MENU_FOCUS_OUT_DELAY_MS` / `FOCUS_POLL_MS` | `20` / `120` | Độ trễ kiểm `FocusOut` và chu kỳ theo dõi mất focus để đóng menu khi bấm ra ngoài app |
 
 ## 3. Đóng gói & vòng đời ứng dụng (`core/app_paths.py`, `slice-5a.1`)
 
