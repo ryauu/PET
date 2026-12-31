@@ -330,7 +330,7 @@ class TestSlice5a1(unittest.TestCase):
     def test_12_app_version_and_main_downgrade_or_second_instance_exit_cleanly(self) -> None:
         """APP_NAME/APP_VERSION match spec; main() shows dialog and exits cleanly on lock or downgrade."""
         self.assertEqual(app_paths.APP_NAME, "Pebble")
-        self.assertEqual(app_paths.APP_VERSION, "0.5.0")
+        self.assertRegex(app_paths.APP_VERSION, r"^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$")
 
         with tempfile.TemporaryDirectory() as tmp:
             db_file = Path(tmp) / "test_main.db"

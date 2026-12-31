@@ -285,8 +285,8 @@ class TestSlice4e1(unittest.TestCase):
         win._reposition_popups.assert_called_once()
 
     def test_7_no_debug_or_preview_leak_in_production_ui(self) -> None:
-        """Condition i: no preview/debug hooks added in ui/bubble_view.py; APP_VERSION stays 0.5.0."""
-        self.assertEqual(app_paths.APP_VERSION, "0.5.0")
+        """Condition i: no preview/debug hooks added in ui/bubble_view.py; APP_VERSION follows semver."""
+        self.assertRegex(app_paths.APP_VERSION, r"^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$")
         bv_src = (PROJECT_DIR / "ui" / "bubble_view.py").read_text(encoding="utf-8")
         self.assertNotIn("focus_force", bv_src)
         self.assertNotIn("capture_preview", bv_src)

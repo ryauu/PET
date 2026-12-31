@@ -11,7 +11,7 @@ from collections.abc import Mapping
 from pathlib import Path
 
 APP_NAME = "Pebble"
-APP_VERSION = "0.5.0"
+APP_VERSION = "1.0.0-beta.1"
 DEV_OVERRIDE_ENV = "PET_DEV"
 LOG_MAX_BYTES = 1_048_576  # 1 MiB
 LOG_BACKUP_COUNT = 3

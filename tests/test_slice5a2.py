@@ -90,6 +90,26 @@ class TestSlice5a2(unittest.TestCase):
             self.assertEqual(len(frame_pngs), 20, f"{theme}: expected 20 frame PNGs")
             self.assertEqual(len(btn_pngs), 50, f"{theme}: expected 50 button PNGs")
 
+    def test_4_pebble_spec_bundles_settings_frames_and_frozen_path_resolves(self) -> None:
+        """Frozen get_settings_frames_dir() resolves all 10 settings.png assets (light/night x 5 DPIs)."""
+        spec_src = (PROJECT_DIR / "Pebble.spec").read_text(encoding="utf-8")
+        self.assertIn('("assets/frames", "assets/frames")', spec_src)
+
+        with (
+            mock.patch.object(sys, "frozen", True, create=True),
+            mock.patch.object(sys, "_MEIPASS", str(PROJECT_DIR), create=True),
+        ):
+            settings_dir = app_paths.get_settings_frames_dir()
+        self.assertEqual(settings_dir, PROJECT_DIR / "assets" / "frames" / "settings")
+
+        total = 0
+        for theme in ("light", "night"):
+            for dpi in (100, 125, 150, 175, 200):
+                png_path = settings_dir / theme / str(dpi) / "settings.png"
+                self.assertTrue(png_path.is_file(), f"Missing {png_path}")
+                total += 1
+        self.assertEqual(total, 10)
+
 
 if __name__ == "__main__":
     unittest.main()

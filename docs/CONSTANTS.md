@@ -1,6 +1,6 @@
 # Bảng hằng số cấu hình ProjectPet (`my_pet`)
 
-Tài liệu liệt kê toàn bộ các hằng số điều chỉnh và tham số mặc định có trong code tại thời điểm `slice-4f.7` (gồm các hằng số lõi `mind/vitality.py`, hằng số `WALK_*` tại `slice-4a.5`, `CHARACTER_*` tại `slice-4d.1`, `CLIMB_*`/`FLOOR_*`/`DROP_*` tại `slice-4c.1`–`slice-4c.1.3`, `SETTINGS_*`/`PET_SIZE_*`/`MENU_*` tại `slice-4f.1`–`slice-4f.7` trong `ui/ui_config.py`, `379/379` test).
+Tài liệu liệt kê toàn bộ các hằng số điều chỉnh và tham số mặc định có trong code tại thời điểm `v1.0.0-beta.1` (sau `slice-4f.7`; gồm các hằng số lõi `mind/vitality.py`, hằng số `WALK_*` tại `slice-4a.5`, `CHARACTER_*` tại `slice-4d.1`, `CLIMB_*`/`FLOOR_*`/`DROP_*` tại `slice-4c.1`–`slice-4c.1.3`, `SETTINGS_*`/`PET_SIZE_*`/`MENU_*` tại `slice-4f.1`–`slice-4f.7` trong `ui/ui_config.py`, `380/380` test).
 
 ## 1. Chỉ số bẩm sinh, năng lượng học, cảm xúc và stress (`mind/vitality.py`)
 
@@ -259,7 +259,7 @@ Tài liệu liệt kê toàn bộ các hằng số điều chỉnh và tham số
 | Hằng số | Giá trị | Ý nghĩa |
 |---|---|---|
 | `APP_NAME` | `"Pebble"` | Tên ứng dụng hiển thị và tên thư mục dữ liệu `%APPDATA%\Pebble\` |
-| `APP_VERSION` | `"0.5.0"` | Số phiên bản hiển thị trong menu chuột phải và tên file nén `Pebble-0.5.0-win.zip` |
+| `APP_VERSION` | `"1.0.0-beta.1"` | Số phiên bản hiển thị trong menu chuột phải và tên file nén `Pebble-1.0.0-beta.1-win.zip` |
 | `DEV_OVERRIDE_ENV` | `"PET_DEV"` | Biến môi trường mở lại `debug` khi chạy bản frozen (`PET_DEV=1`, mặc định tắt) |
 | `LOG_FILENAME` | `"pebble.log"` | Tên file log lỗi xoay vòng trong `%APPDATA%\Pebble\logs\` (hoặc `storage/logs/` khi dev) |
 | `LOG_MAX_BYTES` | `1_048_576` (`1 MiB`) | Kích thước tối đa mỗi file log trước khi xoay vòng |
