@@ -86,6 +86,11 @@ class SkinPalette:
     bubble_pet_fg: str = "#1a1c22"
     bubble_border: str = "#1a1c22"
     bubble_shadow: str = "#8a8d90"
+    # High-contrast typography for slice-4f settings window
+    section_fg: str = "#2c313a"
+    subtext_fg: str = "#3f4550"
+    footer_fg: str = "#363c46"
+    locked_fg: str = "#636973"
 
 
 def _shift_hex_color(hex_color: str, delta: int) -> str:
@@ -134,6 +139,10 @@ def palette_from_theme_colors(colors: dict[str, str], *, is_night: bool = False)
     bubble_pet_bg = "#4e5566" if is_night else "#f4f5f6"
     bubble_border = "#14161c" if is_night else "#1a1c22"
     bubble_shadow = _blend_hex_color(panel, "#000000", 0.50 if is_night else 0.34)
+    section_fg = "#d2d8e4" if is_night else "#2c313a"
+    subtext_fg = "#bfc6d4" if is_night else "#3f4550"
+    footer_fg = "#c8cedb" if is_night else "#363c46"
+    locked_fg = "#838a99" if is_night else "#636973"
     return SkinPalette(
         inner_bg=panel,
         text_fg=text,
@@ -161,6 +170,10 @@ def palette_from_theme_colors(colors: dict[str, str], *, is_night: bool = False)
         bubble_border=bubble_border,
         bubble_shadow=bubble_shadow,
         row_divider=line,
+        section_fg=section_fg,
+        subtext_fg=subtext_fg,
+        footer_fg=footer_fg,
+        locked_fg=locked_fg,
     )
 
 
@@ -343,6 +356,34 @@ def compute_wall_insets(bucket_pct: int, base_inset_px: int = cfg.INPUT_FRAME_BA
     return SkinInsets(top=margin, right=margin, bottom=margin, left=margin)
 
 
+def stitch_vertical_frame_photo(
+    photo: object,
+    target_h: int,
+    inset: int,
+    *,
+    master: tk.Misc | None = None,
+) -> tk.PhotoImage | None:
+    """Shorten a pre-rendered wall frame vertically without stretching stones (native Tk copy -from)."""
+    import tkinter as tk_mod
+
+    if photo is None:
+        return None
+    try:
+        src_w = int(photo.width())  # type: ignore[attr-defined]
+        src_h = int(photo.height())  # type: ignore[attr-defined]
+        safe_inset = max(4, min(int(inset), src_h // 2 - 1))
+        dst_h = max(safe_inset * 2 + 2, min(src_h, int(target_h)))
+        if dst_h >= src_h:
+            return photo  # type: ignore[return-value]
+        top_h = dst_h - safe_inset
+        out = tk_mod.PhotoImage(width=src_w, height=dst_h, master=master)
+        out.tk.call(out.name, "copy", photo.name, "-from", 0, 0, src_w, top_h, "-to", 0, 0)  # type: ignore[attr-defined]
+        out.tk.call(out.name, "copy", photo.name, "-from", 0, src_h - safe_inset, src_w, src_h, "-to", 0, top_h)  # type: ignore[attr-defined]
+        return out
+    except Exception:
+        return None
+
+
 class PngWallSkin:
     """Loads themed pre-rendered wall frame PNGs using stdlib tk.PhotoImage (zero Pillow)."""
 
@@ -505,6 +546,87 @@ class PngWallSkin:
             "eff_scale": eff_scale,
             "capped_over_200": capped,
             "path": path,
+            "theme": self.theme_name,
+        }
+
+    def load_settings_frame(
+        self,
+        dpi_scale: float,
+        *,
+        max_height: int | None = None,
+        settings_dir: Path | str | None = None,
+        master: tk.Misc | None = None,
+    ) -> dict[str, object]:
+        """Load PhotoImage for settings.png (active theme & DPI bucket), optionally shortened without distortion."""
+        import tkinter as tk_mod
+
+        base_dir = Path(settings_dir) if settings_dir is not None else app_paths.get_settings_frames_dir()
+        bucket_pct, eff_scale = select_dpi_bucket(dpi_scale)
+        capped = float(dpi_scale) > (max(cfg.INPUT_FRAME_DPI_BUCKETS) / 100.0)
+        candidates = (
+            (base_dir / self.theme_name / str(bucket_pct) / "settings.png", bucket_pct, eff_scale),
+            (base_dir / cfg.FRAME_THEME_DEFAULT / str(bucket_pct) / "settings.png", bucket_pct, eff_scale),
+            (base_dir / cfg.FRAME_THEME_DEFAULT / "100" / "settings.png", 100, 1.0),
+        )
+        chosen_path, chosen_bucket, chosen_scale = candidates[-1]
+        for path, b_pct, sc in candidates:
+            if path.is_file():
+                chosen_path, chosen_bucket, chosen_scale = path, b_pct, sc
+                break
+
+        cache_key = (self.theme_name, chosen_bucket, "settings")
+        photo = self._photo_cache.get(cache_key)
+        if photo is None and chosen_path.is_file():
+            try:
+                photo = tk_mod.PhotoImage(file=str(chosen_path), master=master)
+                self._photo_cache[cache_key] = photo
+            except tk_mod.TclError:
+                photo = None
+
+        insets = compute_wall_insets(chosen_bucket) if photo is not None else SkinInsets(4, 4, 4, 4)
+        if photo is not None:
+            raw_w = int(photo.width())
+            raw_h = int(photo.height())
+            if max_height is not None and int(max_height) < raw_h:
+                stitched = stitch_vertical_frame_photo(
+                    photo,
+                    max(insets.top + insets.bottom + 20, int(max_height)),
+                    insets.top,
+                    master=master,
+                )
+                if stitched is not None:
+                    photo = stitched
+            win_w = int(photo.width())
+            win_h = int(photo.height())
+            return {
+                "photo": photo,
+                "win_w": win_w,
+                "win_h": win_h,
+                "insets": insets,
+                "inner_w": max(1, win_w - insets.left - insets.right),
+                "inner_h": max(1, win_h - insets.top - insets.bottom),
+                "bucket_pct": chosen_bucket,
+                "eff_scale": chosen_scale,
+                "capped_over_200": capped,
+                "path": chosen_path,
+                "theme": self.theme_name,
+            }
+
+        inner_w = round(318 * chosen_scale)
+        inner_h = round(364 * chosen_scale)
+        if max_height is not None:
+            inner_h = max(120, min(inner_h, int(max_height) - insets.top - insets.bottom))
+        return {
+            "photo": None,
+            "win_w": inner_w + insets.left + insets.right,
+            "win_h": inner_h + insets.top + insets.bottom,
+            "insets": insets,
+            "inner_w": inner_w,
+            "inner_h": inner_h,
+            "bucket_pct": chosen_bucket,
+            "eff_scale": chosen_scale,
+            "capped_over_200": capped,
+            "path": chosen_path,
             "theme": self.theme_name,
         }
 

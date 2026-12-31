@@ -23,10 +23,12 @@ from ui import bubble_view
 from ui import character_painter as cp
 from ui import climb_motion
 from ui import pet_canvas, pet_geometry
+from ui import settings_store
 from ui import skin as skin_mod
 from ui import ui_config as cfg
 from ui.character_dialog import CharacterDialog
 from ui.debug_panel import DebugPanel, DebugPreviewController
+from ui.settings_window import SettingsWindow
 
 DEFAULT_ERROR_LOG = Path(__file__).resolve().parent.parent / "storage" / "error.log"
 
@@ -72,6 +74,10 @@ class PetBodyWindow:
         self._last_floor_poll_mono = self._last_tick_mono
         self._debug_floor_override = False
         self._deferred_floor_change = False
+        self._walk_taskbar = settings_store.load_walk_taskbar(
+            self._config_path,
+            log_path=self.error_log_path,
+        )
         self._allow_window_climb = climb_motion.load_allow_window_climb(self._config_path)
         self._playful_climb = climb_motion.load_playful_climb(self._config_path)
         self._drop_fall = climb_motion.load_drop_fall(self._config_path)
@@ -146,6 +152,7 @@ class PetBodyWindow:
         self.preview = DebugPreviewController()
         self.debug_panel: DebugPanel | None = None
         self.character_dialog: CharacterDialog | None = None
+        self.settings_window: SettingsWindow | None = None
         requested_char = cp.load_character_selection(self._config_path)
         self.painter, self._character_id = cp.build_painter(
             requested_char,
@@ -640,39 +647,17 @@ class PetBodyWindow:
         self.restore_canvas.bind("<Button-1>", lambda _e: self.show_pet())
         self.restore_win.withdraw()
 
-        # Right-click context menu
+        # Right-click context menu (slimmed for slice-4f.1; toggles live inside SettingsWindow)
+        self._allow_climb_var = tk.BooleanVar(value=self._allow_window_climb)
+        self._playful_climb_var = tk.BooleanVar(value=self._playful_climb)
+        self._drop_fall_var = tk.BooleanVar(value=self._drop_fall)
+        self._night_theme_var = tk.BooleanVar(value=(self._frame_theme == "night"))
+
         self.menu = tk.Menu(self.root, tearoff=0)
         self.menu.add_command(label="Nói chuyện", command=self._show_input_popup)
         self.menu.add_command(label="Nhật ký", command=lambda: self._dispatch("/nhatky"))
         self.menu.add_command(label="Nhân vật...", command=self._open_character_dialog)
-        self.menu.add_command(
-            label="Về Pebble mặc định",
-            command=lambda: self.set_character(cfg.CHARACTER_DEFAULT_ID),
-        )
-        self._allow_climb_var = tk.BooleanVar(value=self._allow_window_climb)
-        self.menu.add_checkbutton(
-            label="Cho phép leo/treo cửa sổ",
-            variable=self._allow_climb_var,
-            command=self._on_toggle_window_climb,
-        )
-        self._playful_climb_var = tk.BooleanVar(value=self._playful_climb)
-        self.menu.add_checkbutton(
-            label="Cho phép té/nghịch khi leo",
-            variable=self._playful_climb_var,
-            command=self._on_toggle_playful_climb,
-        )
-        self._drop_fall_var = tk.BooleanVar(value=self._drop_fall)
-        self.menu.add_checkbutton(
-            label="Cho phép té khi thả",
-            variable=self._drop_fall_var,
-            command=self._on_toggle_drop_fall,
-        )
-        self._night_theme_var = tk.BooleanVar(value=(self._frame_theme == "night"))
-        self.menu.add_checkbutton(
-            label="Nền đá đêm",
-            variable=self._night_theme_var,
-            command=self._on_toggle_night_theme,
-        )
+        self.menu.add_command(label="Cài đặt...", command=self._open_settings_window)
         self.menu.add_command(label="Ẩn pet", command=self.hide_pet)
         if self.engine.debug:
             self.menu.add_command(label="Bảng debug", command=self._open_debug_panel)
@@ -2815,6 +2800,13 @@ class PetBodyWindow:
                     self._reposition_popups()
             except Exception:
                 pass
+            sw = getattr(self, "settings_window", None)
+            if sw is not None:
+                try:
+                    sw.set_value("frame_theme", resolved == "night")
+                    sw.apply_theme(resolved)
+                except Exception:
+                    pass
         return resolved
 
     def _on_toggle_night_theme(self) -> None:
@@ -3181,14 +3173,82 @@ class PetBodyWindow:
             on_close=_clear_dialog,
         )
 
-    def _on_toggle_window_climb(self) -> None:
-        allowed = bool(self._allow_climb_var.get())
-        self._allow_window_climb = allowed
-        try:
-            climb_motion.save_allow_window_climb(allowed, self._config_path)
-        except Exception:
-            pass
-        if not allowed:
+    def _settings_values_dict(self) -> dict[str, bool]:
+        return {
+            "walk_taskbar": bool(getattr(self, "_walk_taskbar", True)),
+            "allow_window_climb": bool(getattr(self, "_allow_window_climb", True)),
+            "playful_climb": bool(getattr(self, "_playful_climb", True)),
+            "drop_fall": bool(getattr(self, "_drop_fall", True)),
+            "frame_theme": (getattr(self, "_frame_theme", "light") == "night"),
+            "input_borderless": bool(getattr(self, "_input_borderless", True)),
+        }
+
+    def _on_setting_toggle(self, key: str, value: bool) -> None:
+        if key == "walk_taskbar":
+            self.set_walk_taskbar(value, persist=True)
+        elif key == "allow_window_climb":
+            self.set_allow_window_climb(value, persist=True)
+        elif key == "playful_climb":
+            self.set_playful_climb(value, persist=True)
+        elif key == "drop_fall":
+            self.set_drop_fall(value, persist=True)
+        elif key == "frame_theme":
+            self.set_frame_theme("night" if value else "light", persist=True)
+        elif key == "input_borderless":
+            self.set_input_borderless(value, persist=True)
+
+    def _open_settings_window(self) -> None:
+        if self._closed:
+            return
+        existing = getattr(self, "settings_window", None)
+        if existing is not None:
+            try:
+                if existing.win.winfo_exists():
+                    existing.bring_to_front()
+                    return
+            except tk.TclError:
+                pass
+
+        def _clear_settings() -> None:
+            self.settings_window = None
+
+        self.settings_window = SettingsWindow(
+            self.root,
+            skin=self._chat_skin,
+            dpi_scale=self._dpi_scale,
+            borderless=bool(getattr(self, "_input_borderless", True)),
+            work_area=self._work_area(),
+            initial_values=self._settings_values_dict(),
+            on_toggle=self._on_setting_toggle,
+            on_close=_clear_settings,
+            anchor_rect=(self._pet_x, self._pet_y, self._canvas_size, self._canvas_size),
+        )
+
+    def set_walk_taskbar(self, enabled: bool, *, persist: bool = True) -> None:
+        flag = bool(enabled)
+        self._walk_taskbar = flag
+        if persist:
+            try:
+                settings_store.save_walk_taskbar(flag, self._config_path, log_path=self.error_log_path)
+            except Exception:
+                pass
+        if not flag:
+            self._is_moving = False
+            self._tilt_offset = 0.0
+            self._walk_ticks_left = cfg.WALK_PAUSE_MIN_TICKS
+
+    def set_allow_window_climb(self, allowed: bool, *, persist: bool = True) -> None:
+        flag = bool(allowed)
+        self._allow_window_climb = flag
+        var = getattr(self, "_allow_climb_var", None)
+        if var is not None:
+            var.set(flag)
+        if persist:
+            try:
+                settings_store.save_setting("allow_window_climb", flag, self._config_path, log_path=self.error_log_path)
+            except Exception:
+                pass
+        if not flag:
             self.climb.state.debug_forced = False
             self.climb.state.debug_slip_after_sec = 0.0
             if self.preview.is_active and self.climb.state.mode != "idle":
@@ -3198,29 +3258,55 @@ class PetBodyWindow:
             elif self.climb.state.mode in ("land", "recover"):
                 self.climb.cancel_for_drag()
 
-    def _on_toggle_playful_climb(self) -> None:
-        playful = bool(self._playful_climb_var.get())
-        self._playful_climb = playful
-        try:
-            climb_motion.save_playful_climb(playful, self._config_path)
-        except Exception:
-            pass
-        if not playful and self.climb.state.mode in ("land", "recover"):
+    def set_playful_climb(self, playful: bool, *, persist: bool = True) -> None:
+        flag = bool(playful)
+        self._playful_climb = flag
+        var = getattr(self, "_playful_climb_var", None)
+        if var is not None:
+            var.set(flag)
+        if persist:
+            try:
+                settings_store.save_setting("playful_climb", flag, self._config_path, log_path=self.error_log_path)
+            except Exception:
+                pass
+        if not flag and self.climb.state.mode in ("land", "recover"):
             self.climb.cancel_for_drag()
 
-    def _on_toggle_drop_fall(self) -> None:
-        enabled = bool(self._drop_fall_var.get())
-        self._drop_fall = enabled
-        try:
-            climb_motion.save_drop_fall(enabled, self._config_path)
-        except Exception:
-            pass
-        if not enabled and self.climb.state.fall_reason == "drop" and self.climb.state.mode != "idle":
+    def set_drop_fall(self, enabled: bool, *, persist: bool = True) -> None:
+        flag = bool(enabled)
+        self._drop_fall = flag
+        var = getattr(self, "_drop_fall_var", None)
+        if var is not None:
+            var.set(flag)
+        if persist:
+            try:
+                settings_store.save_setting("drop_fall", flag, self._config_path, log_path=self.error_log_path)
+            except Exception:
+                pass
+        if not flag and self.climb.state.fall_reason == "drop" and self.climb.state.mode != "idle":
             self.climb.state.debug_forced = False
             if self.climb.state.mode == "fall":
                 self.climb.start_gentle_glide(self._pet_x, self._pet_y, self._canvas_size, self._work_area())
             else:
                 self.climb.cancel_for_drag()
+
+    def set_input_borderless(self, enabled: bool, *, persist: bool = True) -> None:
+        """Persist input_borderless setting (applied on next app restart)."""
+        flag = bool(enabled)
+        if persist:
+            try:
+                settings_store.save_setting("input_borderless", flag, self._config_path, log_path=self.error_log_path)
+            except Exception:
+                pass
+
+    def _on_toggle_window_climb(self) -> None:
+        self.set_allow_window_climb(bool(self._allow_climb_var.get()), persist=True)
+
+    def _on_toggle_playful_climb(self) -> None:
+        self.set_playful_climb(bool(self._playful_climb_var.get()), persist=True)
+
+    def _on_toggle_drop_fall(self) -> None:
+        self.set_drop_fall(bool(self._drop_fall_var.get()), persist=True)
 
     def _on_tk_callback_exception(self, exc_type, exc_val, exc_tb) -> None:
         tb_text = "".join(traceback.format_exception(exc_type, exc_val, exc_tb))
@@ -3601,6 +3687,9 @@ class PetBodyWindow:
                         self._pet_x, self._pet_y = nx, ny
                         self.root.geometry(f"+{nx}+{ny}")
                         self._reposition_popups()
+                elif not getattr(self, "_walk_taskbar", True):
+                    self._is_moving = False
+                    self._tilt_offset = 0.0
                 else:
                     self._walk_ticks_left -= 1
                     if self._walk_ticks_left <= 0:
@@ -3712,6 +3801,9 @@ class PetBodyWindow:
             self.debug_panel.close()
         if self.character_dialog is not None:
             self.character_dialog.close()
+        sw = getattr(self, "settings_window", None)
+        if sw is not None:
+            sw.close()
         self.painter.cleanup()
         if self.on_close is not None:
             self.on_close()

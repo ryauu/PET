@@ -208,7 +208,7 @@ class TestSlice4e2(unittest.TestCase):
                                     menu_labels.append(win.menu.entrycget(idx, "label"))
                                 except tk.TclError:
                                     pass
-                        self.assertIn("Nền đá đêm", menu_labels)
+                        self.assertIn("Cài đặt...", menu_labels)
 
                         win._chat_history.add("Bạn", "Tin giữ lại")
                         win._open_history_view()

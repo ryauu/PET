@@ -74,6 +74,11 @@ def get_frames_dir() -> Path:
     return get_bundle_dir() / "assets" / "frames" / "wall"
 
 
+def get_settings_frames_dir() -> Path:
+    """Return path to bundled pre-rendered PNG settings frame assets."""
+    return get_bundle_dir() / "assets" / "frames" / "settings"
+
+
 def get_config_path() -> Path:
     """Return writable user config.json path."""
     return get_data_dir() / "config.json"
@@ -114,9 +119,12 @@ def default_user_config() -> dict[str, object]:
     """Return safe default configuration dictionary for user builds and missing keys."""
     return {
         "debug": False,
+        "walk_taskbar": True,
         "allow_window_climb": True,
         "playful_climb": True,
         "drop_fall": True,
+        "input_borderless": True,
+        "frame_theme": "light",
         "character_pack": "pebble",
     }
 

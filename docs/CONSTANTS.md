@@ -238,6 +238,11 @@ Tài liệu liệt kê toàn bộ các hằng số điều chỉnh và tham số
 | `DROP_LAND_DURATION_SEC` | `0.12` | Thời lượng pha `land` riêng cho `drop`/`floor_drop` (giây, `2` khung `60 ms`); Pebble vừa nén + bụi vừa nghiêng ease-in về hướng `facing` (`slip`/`blocked` giữ `CLIMB_LAND_DURATION_SEC = 0.30`) |
 | `DROP_DOWN_RATIO` / `DROP_GETUP_RATIO` | `0.28` / `0.27` | Tỉ lệ tiểu pha `down` (`28%`), `get_up` (`27%`), phần còn lại `react` (`45%`) |
 | `DROP_RECOVER_DURATIONS` | Tích cực/trung tính `2.0`, `doi` `2.6`, `buon`/`tui` `2.8`, `so_set` `3.0`, `met` `3.2` | Tổng thời lượng `recover` (giây) cho `slip`/`drop`/`floor_drop` (giữ nguyên `CLIMB_RECOVER_*` cũ cho nhánh `blocked`) |
+| `WALK_TASKBAR_DEFAULT` | `True` | Mặc định bật tự đi dạo trên thanh taskbar (`config.json`: `"walk_taskbar"`) |
+| `SETTINGS_WINDOW_TITLE` | `"Cài đặt"` | Tiêu đề cửa sổ Cài đặt (`slice-4f.1`) |
+| `SETTINGS_SWITCH_WIDTH_PX` / `HEIGHT_PX` | `44` / `22` | Kích thước công tắc gạt phẳng `ON`/`OFF` ở `100% DPI` |
+| `SETTINGS_ROW_HEIGHT_PX` / `ROW_SUB_HEIGHT_PX` | `34` / `42` | Chiều cao mỗi dòng Cài đặt (không/có dòng mô tả phụ) ở `100% DPI` |
+| `SETTINGS_MIN_WINDOW_HEIGHT_PX` | `240` | Chiều cao tối thiểu cửa sổ Cài đặt khi thu ngắn theo `work_area` ở `100% DPI` |
 
 ## 3. Đóng gói & vòng đời ứng dụng (`core/app_paths.py`, `slice-5a.1`)
 
