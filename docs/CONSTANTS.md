@@ -1,6 +1,6 @@
 # Bảng hằng số cấu hình ProjectPet (`my_pet`)
 
-Tài liệu liệt kê toàn bộ các hằng số điều chỉnh và tham số mặc định có trong code tại thời điểm `slice-4f.6` (gồm các hằng số lõi `mind/vitality.py`, hằng số `WALK_*` tại `slice-4a.5`, `CHARACTER_*` tại `slice-4d.1`, `CLIMB_*`/`FLOOR_*`/`DROP_*` tại `slice-4c.1`–`slice-4c.1.3`, `SETTINGS_*`/`PET_SIZE_*` tại `slice-4f.1`–`slice-4f.6` trong `ui/ui_config.py`, `373/373` test).
+Tài liệu liệt kê toàn bộ các hằng số điều chỉnh và tham số mặc định có trong code tại thời điểm `slice-4f.7` (gồm các hằng số lõi `mind/vitality.py`, hằng số `WALK_*` tại `slice-4a.5`, `CHARACTER_*` tại `slice-4d.1`, `CLIMB_*`/`FLOOR_*`/`DROP_*` tại `slice-4c.1`–`slice-4c.1.3`, `SETTINGS_*`/`PET_SIZE_*`/`MENU_*` tại `slice-4f.1`–`slice-4f.7` trong `ui/ui_config.py`, `379/379` test).
 
 ## 1. Chỉ số bẩm sinh, năng lượng học, cảm xúc và stress (`mind/vitality.py`)
 
@@ -147,7 +147,7 @@ Tài liệu liệt kê toàn bộ các hằng số điều chỉnh và tham số
 | `ASK_WORD_COOLDOWN_SECONDS` | `600.0` | `core/engine.py` | Thời gian chờ (10 phút) trước khi hỏi lại 1 từ lạ chưa được dạy |
 | `FUZZY_OVERLAP_THRESHOLD` | `0.6` | `mind/language.py` | Ngưỡng Jaccard tối thiểu khớp câu gần đúng (yêu cầu `>= 2` từ) |
 | `BOS`, `EOS` | `"<s>"`, `"</s>"` | `mind/language.py` | Token đầu và cuối câu cho n-gram |
-| `IGNORED_WORDS` | `frozenset` 79 từ chức năng/đại từ/từ đệm | `mind/language.py` | Bỏ qua khi dò từ lạ trong `find_unknown_word` |
+| `IGNORED_WORDS` | `frozenset` 147 từ chức năng/đại từ/từ đệm | `mind/language.py` | Bỏ qua khi dò từ lạ trong `find_unknown_word` |
 | `_NEGATION_ALIASES`, `_NEGATION_KEYS` | `{"ko","k","hong","hông"}` → `"khong"`; `{"khong","chua","chang"}` | `mind/language.py` | Chuẩn hóa khóa input & chặn khớp gần đúng trái phủ định |
 | `generate` limits | `max_tokens=15`, `max_steps=200`, context `1..3` | `mind/language.py` | Giới hạn sinh câu n-gram quay lui (hiện không gọi trong `Engine`) |
 | Cửa sổ phủ định & từ loại | 3 token cùng mệnh đề (không `"đừng"`); `_ANIMAL_NOUNS_ACC`; `_ACCENTLESS_REQUIRED_SUFFIXES = {"the","qua","vay"}` | `mind/emotion.py` | Lọc phủ định, loại từ con vật, chủ ngữ không phải pet và fallback không dấu |
@@ -158,7 +158,7 @@ Tài liệu liệt kê toàn bộ các hằng số điều chỉnh và tham số
 
 | Tham số | Giá trị | File | Ý nghĩa |
 |---|---|---|---|
-| `db_path`, `debug` | `"storage/mind.db"`, `true` | `config.json` | Đường dẫn DB mặc định & cờ hiển thị debug |
+| `db_path`, `debug`, `frame_theme`, `character_pack`, `walk_taskbar`, `allow_window_climb`, `playful_climb`, `drop_fall`, `pet_size`, `input_borderless` | `"storage/mind.db"`, `true`, `"light"`, `"pebble"`, `true`, `true`, `true`, `true`, `"medium"`, `true` | `config.json` | Đường dẫn DB, cờ debug và toàn bộ tùy chọn giao diện/hành vi (thiếu khóa dùng mặc định; giá trị sai fallback + ghi log) |
 | SQLite PRAGMAs | `WAL`, `foreign_keys=ON`, `synchronous=NORMAL`, `cache_size=-4000` | `storage/db.py` | Cấu hình kết nối mỗi lần `db.connect()` |
 | `ALLOWED_RELATIONS`, `max_depth`, `confidence` step | `('is_a','causes','opposite_of','part_of')`, `5`, `+0.1` (trần `1.0`) | `storage/queries.py` | Quan hệ đồ thị khái niệm, độ sâu CTE tối đa, tăng độ tin cậy |
 
@@ -254,7 +254,7 @@ Tài liệu liệt kê toàn bộ các hằng số điều chỉnh và tham số
 | `MENU_FONT_BASE_PX` / `VERSION_FONT_BASE_PX` | `13` / `11` | Cỡ chữ (px âm) của mục lệnh và dòng phiên bản ở `100% DPI` |
 | `MENU_FOCUS_OUT_DELAY_MS` / `FOCUS_POLL_MS` | `20` / `120` | Độ trễ kiểm `FocusOut` và chu kỳ theo dõi mất focus để đóng menu khi bấm ra ngoài app |
 
-## 3. Đóng gói & vòng đời ứng dụng (`core/app_paths.py`, `slice-5a.1`)
+## 6. Đóng gói & vòng đời ứng dụng (`core/app_paths.py`, `slice-5a.1`)
 
 | Hằng số | Giá trị | Ý nghĩa |
 |---|---|---|
