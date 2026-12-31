@@ -27,6 +27,7 @@ _KIND_DEBUG_LABELS: dict[str, str] = {
     "ask_meaning": "ask_meaning",
     "ask_instances": "ask_instances",
     "forget_concept": "forget (/quen)",
+    "forget_link": "forget_link (/quen A là B)",
     "teach_phrase": "teach_phrase",
     "teach_rule": "teach_rule",
     "set_situation": "set_situation (/tinhhuong)",
@@ -58,6 +59,72 @@ def _format_knowledge_chain(
         clauses.append(f"mà {prev_anchor} là {', '.join(by_depth[cur_depth])}")
 
     return f"{', '.join(clauses)} ạ."
+
+
+def _format_knowledge_tree(
+    subject: str,
+    root_id: int,
+    edges: list[tuple[int, str, int, str, int]],
+    prefix: str = "",
+) -> str:
+    """Format ancestor tree preserving exact parent attribution per branch."""
+    children_by_src: dict[int, list[tuple[int, str]]] = {}
+    seen_pairs: set[tuple[int, int]] = set()
+    for src_id, _src_disp, dst_id, dst_disp, _depth in edges:
+        if (src_id, dst_id) in seen_pairs:
+            continue
+        seen_pairs.add((src_id, dst_id))
+        children_by_src.setdefault(src_id, []).append((dst_id, dst_disp))
+
+    direct = children_by_src.get(root_id, [])
+    head = f"{prefix}{subject}" if prefix else (subject[0].upper() + subject[1:])
+    if not direct:
+        return f"{head} ạ."
+
+    def _format_children(node_id: int, visited: frozenset[int]) -> str:
+        parts: list[str] = []
+        for cid, cdisp in children_by_src.get(node_id, []):
+            if cid in visited:
+                continue
+            sub = _format_children(cid, visited | {cid})
+            parts.append(f"{cdisp} (là {sub})" if sub else cdisp)
+        return ", ".join(parts)
+
+    # Preserve exact legacy sentence format for a single unbranched linear chain.
+    if len(direct) == 1:
+        chain: list[tuple[int, str]] = []
+        cur_id, cur_disp = direct[0]
+        visited: set[int] = {root_id}
+        branched_below = False
+        while cur_id not in visited:
+            visited.add(cur_id)
+            chain.append((cur_id, cur_disp))
+            nxt = [item for item in children_by_src.get(cur_id, []) if item[0] not in visited]
+            if not nxt:
+                break
+            if len(nxt) > 1:
+                branched_below = True
+                break
+            cur_id, cur_disp = nxt[0]
+
+        if not branched_below:
+            clauses = [f"{head} là {chain[0][1]}"]
+            for (_pid, pdisp), (_cid, cdisp) in zip(chain, chain[1:]):
+                clauses.append(f"mà {pdisp} là {cdisp}")
+            return f"{', '.join(clauses)} ạ."
+
+        first_id, first_disp = direct[0]
+        sub = _format_children(first_id, frozenset({root_id, first_id}))
+        return f"{head} là {first_disp} (là {sub}) ạ."
+
+    branches: list[str] = []
+    for cid, cdisp in direct:
+        sub = _format_children(cid, frozenset({root_id, cid}))
+        branches.append(f"{cdisp} (là {sub})" if sub else cdisp)
+
+    if len(branches) == 2:
+        return f"{head} có thể là {branches[0]}, hoặc {branches[1]} ạ."
+    return f"{head} có thể là {', '.join(branches[:-1])}, hoặc {branches[-1]} ạ."
 
 
 @dataclass
@@ -390,7 +457,12 @@ class Engine:
             else:
                 a_text, b_text = str(payload), "khen"
             try:
-                result = concepts.teach(self.conn, a_text, b_text)
+                result = concepts.teach(
+                    self.conn,
+                    a_text,
+                    b_text,
+                    override_valence=(kind in ("teach_insult", "teach_praise")),
+                )
             except ValueError as exc:
                 return Reply(f"Không thể nhớ: {exc}")
             self.asked_words.pop(text_norm.normalize_text(str(result["a_display"])), None)
@@ -410,23 +482,31 @@ class Engine:
                 return Reply(f"Dạ, con nhớ '{result['a_display']}' là từ xúc phạm rồi.")
             if kind == "teach_praise":
                 return Reply(f"Dạ, con nhớ '{result['a_display']}' là lời khen rồi.")
+            if result.get("valence_ambiguous"):
+                return Reply(
+                    f"Đã nhớ: {result['a_display']} là {result['b_display']}. "
+                    f"Vì '{result['a_display']}' có cả nghĩa khen và nghĩa xúc phạm nên con coi là trung tính "
+                    f"(dùng /khen, /chui hoặc /quen {result['a_display']} là {result['b_display']} để chốt lại)."
+                )
             return Reply(f"Đã nhớ: {result['a_display']} là {result['b_display']}")
 
         if kind == "ask_know":
             target_a = str(payload)
-            items = concepts.ask_what_is(self.conn, target_a)
-            if not items:
+            tree = concepts.ask_what_is_edges(self.conn, target_a)
+            if tree is None:
                 return Reply(f"Con chưa biết {target_a}, dạy con đi")
+            root_id, _root_disp, edges = tree
             self._maybe_reward_knowledge(target_a)
-            return Reply(_format_knowledge_chain(target_a, items, prefix="Dạ biết, "))
+            return Reply(_format_knowledge_tree(target_a, root_id, edges, prefix="Dạ biết, "))
 
         if kind == "ask_meaning":
             target_a = str(payload)
-            items = concepts.ask_what_is(self.conn, target_a)
-            if not items:
+            tree = concepts.ask_what_is_edges(self.conn, target_a)
+            if tree is None:
                 return Reply(f"Con chưa biết {target_a}, dạy con đi")
+            root_id, _root_disp, edges = tree
             self._maybe_reward_knowledge(target_a)
-            return Reply(_format_knowledge_chain(target_a, items))
+            return Reply(_format_knowledge_tree(target_a, root_id, edges))
 
         if kind == "ask_instances":
             target_b = str(payload)
@@ -436,6 +516,13 @@ class Engine:
             self._maybe_reward_knowledge(target_b)
             formatted = ", ".join(name for name, _ in items)
             return Reply(f"Những thứ là {target_b}: {formatted} ạ.")
+
+        if kind == "forget_link":
+            target_a, target_b = payload
+            res = concepts.forget_link(self.conn, str(target_a), str(target_b))
+            if int(res["removed"]) == 0:
+                return Reply(f"Con chưa có ghi nhớ '{target_a} là {target_b}' để quên.")
+            return Reply(f"Đã quên nghĩa '{res['a_display']} là {res['b_display']}'.")
 
         if kind == "forget_concept":
             target_a = str(payload)
@@ -764,7 +851,12 @@ class Engine:
                         self._safe_record_diary("tired_refuse", now_wall)
                         return Reply(vitality.TIRED_REPLY_TEXT)
                     try:
-                        result = concepts.teach(self.conn, redirect_ab[0], redirect_ab[1])
+                        result = concepts.teach(
+                            self.conn,
+                            redirect_ab[0],
+                            redirect_ab[1],
+                            override_valence=(sub_kind in ("teach_insult", "teach_praise")),
+                        )
                     except ValueError as exc:
                         return Reply(f"Không thể nhớ: {exc}")
                     self.last_turn_context = None
@@ -780,6 +872,12 @@ class Engine:
                             vui=vitality.POSITIVE_VUI_TEACH_GAIN,
                             to_mo=vitality.POSITIVE_TO_MO_NEW_CONCEPT_GAIN,
                             phan_khich=vitality.POSITIVE_PHAN_KHICH_MILESTONE_GAIN,
+                        )
+                    if result.get("valence_ambiguous"):
+                        return Reply(
+                            f"Dạ, con hiểu đây là dạy nghĩa: '{result['a_display']}' là '{result['b_display']}' (không lưu thành câu trả lời). "
+                            f"Vì '{result['a_display']}' có cả nghĩa khen và nghĩa xúc phạm nên con coi là trung tính "
+                            f"(dùng /khen, /chui hoặc /quen {result['a_display']} là {result['b_display']} để chốt lại)."
                         )
                     if result["b_key"] in vitality.NEGATIVE_VALENCE_KEYS:
                         return Reply(

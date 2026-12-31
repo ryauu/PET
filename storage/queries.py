@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sqlite3
+from collections.abc import Iterable
 
 ALLOWED_RELATIONS = ("is_a", "causes", "opposite_of", "part_of")
 
@@ -240,6 +241,78 @@ def find_ancestors(
         ),
     ).fetchall()
     return [(str(row["display"]), int(row["min_depth"])) for row in rows]
+
+
+def find_ancestor_edges(
+    conn: sqlite3.Connection,
+    concept_id: int,
+    relation: str = "is_a",
+    max_depth: int = 5,
+) -> list[tuple[int, str, int, str, int]]:
+    """Find directed ancestor edges (src_id, src_display, dst_id, dst_display, min_depth) with cycle prevention."""
+    if max_depth <= 0:
+        return []
+
+    rows = conn.execute(
+        """
+        WITH RECURSIVE edges(src_id, dst_id, depth, path) AS (
+            SELECT
+                cl.src_id,
+                cl.dst_id,
+                1,
+                ',' || ? || ',' || cl.dst_id || ','
+            FROM concept_links cl
+            WHERE cl.src_id = ?
+              AND cl.relation = ?
+              AND cl.dst_id <> ?
+
+            UNION ALL
+
+            SELECT
+                cl.src_id,
+                cl.dst_id,
+                e.depth + 1,
+                e.path || cl.dst_id || ','
+            FROM edges e
+            JOIN concept_links cl
+              ON cl.src_id = e.dst_id
+             AND cl.relation = ?
+            WHERE e.depth < ?
+              AND cl.dst_id <> ?
+              AND INSTR(e.path, ',' || cl.dst_id || ',') = 0
+        )
+        SELECT
+            e.src_id,
+            cs.display AS src_display,
+            e.dst_id,
+            cd.display AS dst_display,
+            MIN(e.depth) AS min_depth
+        FROM edges e
+        JOIN concepts cs ON cs.id = e.src_id
+        JOIN concepts cd ON cd.id = e.dst_id
+        GROUP BY e.src_id, cs.display, e.dst_id, cd.display
+        ORDER BY min_depth ASC, cd.display ASC, cs.display ASC
+        """,
+        (
+            concept_id,
+            concept_id,
+            relation,
+            concept_id,
+            relation,
+            max_depth,
+            concept_id,
+        ),
+    ).fetchall()
+    return [
+        (
+            int(row["src_id"]),
+            str(row["src_display"]),
+            int(row["dst_id"]),
+            str(row["dst_display"]),
+            int(row["min_depth"]),
+        )
+        for row in rows
+    ]
 
 
 def find_descendants(
@@ -566,6 +639,62 @@ def delete_links_from_concept(
         cursor = conn.execute(
             "DELETE FROM concept_links WHERE src_id = ? AND relation = ?",
             (src_id, relation),
+        )
+    return int(cursor.rowcount)
+
+
+def get_outgoing_link_target_keys(
+    conn: sqlite3.Connection,
+    src_id: int,
+    relation: str = "is_a",
+) -> set[str]:
+    """Return distinct accent-free target keys (concepts.key) for outgoing links from src_id."""
+    rows = conn.execute(
+        """
+        SELECT DISTINCT c.key
+        FROM concept_links cl
+        JOIN concepts c ON c.id = cl.dst_id
+        WHERE cl.src_id = ? AND cl.relation = ?
+        """,
+        (src_id, relation),
+    ).fetchall()
+    return {str(row["key"]) for row in rows}
+
+
+def delete_link(
+    conn: sqlite3.Connection,
+    src_id: int,
+    dst_id: int,
+    relation: str = "is_a",
+) -> int:
+    """Delete a single directed link (src_id, dst_id, relation) and return deleted row count."""
+    with conn:
+        cursor = conn.execute(
+            "DELETE FROM concept_links WHERE src_id = ? AND dst_id = ? AND relation = ?",
+            (src_id, dst_id, relation),
+        )
+    return int(cursor.rowcount)
+
+
+def delete_links_to_target_keys(
+    conn: sqlite3.Connection,
+    src_id: int,
+    target_keys: Iterable[str],
+    relation: str = "is_a",
+) -> int:
+    """Delete outgoing links from src_id whose target concept.key is in target_keys."""
+    keys = [str(k) for k in target_keys if k]
+    if not keys:
+        return 0
+    placeholders = ", ".join("?" for _ in keys)
+    with conn:
+        cursor = conn.execute(
+            f"""
+            DELETE FROM concept_links
+            WHERE src_id = ? AND relation = ?
+              AND dst_id IN (SELECT id FROM concepts WHERE key IN ({placeholders}))
+            """,
+            (src_id, relation, *keys),
         )
     return int(cursor.rowcount)
 

@@ -9,8 +9,39 @@ from mind import vitality
 from storage import queries
 
 
-def teach(conn: sqlite3.Connection, a_text: str, b_text: str) -> dict[str, object]:
-    """Teach an 'A is_a B' relation by upserting both concepts (by norm_key) and their link."""
+def recompute_valence(
+    conn: sqlite3.Connection,
+    concept_id: int,
+) -> tuple[float, bool]:
+    """Recompute concepts.valence from remaining outgoing is_a links; return (valence, is_ambiguous)."""
+    target_keys = queries.get_outgoing_link_target_keys(conn, concept_id, relation="is_a")
+    has_pos = bool(target_keys & vitality.POSITIVE_VALENCE_KEYS)
+    has_neg = bool(target_keys & vitality.NEGATIVE_VALENCE_KEYS)
+    if has_pos and has_neg:
+        new_val, ambiguous = 0.0, True
+    elif has_pos:
+        new_val, ambiguous = vitality.VALENCE_POSITIVE, False
+    elif has_neg:
+        new_val, ambiguous = vitality.VALENCE_NEGATIVE, False
+    else:
+        new_val, ambiguous = 0.0, False
+    queries.set_concept_valence(conn, concept_id, new_val)
+    return new_val, ambiguous
+
+
+def teach(
+    conn: sqlite3.Connection,
+    a_text: str,
+    b_text: str,
+    *,
+    override_valence: bool = False,
+) -> dict[str, object]:
+    """Teach an 'A is_a B' relation by upserting both concepts (by norm_key) and their link.
+
+    When override_valence=True (explicit /khen or /chui intent), conflicting opposite-valence
+    is_a links are removed and valence is overwritten. Otherwise (plain 'A là B'), having both
+    positive and negative valence links makes valence neutral (0.0) and sets valence_ambiguous=True.
+    """
     a_display = text_norm.clean_display(a_text)
     b_display = text_norm.clean_display(b_text)
     a_norm = text_norm.normalize_text(a_display)
@@ -30,12 +61,33 @@ def teach(conn: sqlite3.Connection, a_text: str, b_text: str) -> dict[str, objec
 
     src_id = queries.upsert_concept(conn, a_key, a_display, norm_key=a_norm)
     dst_id = queries.upsert_concept(conn, b_key, b_display, norm_key=b_norm)
+
+    if override_valence:
+        if b_key in vitality.POSITIVE_VALENCE_KEYS:
+            queries.delete_links_to_target_keys(
+                conn,
+                src_id,
+                vitality.NEGATIVE_VALENCE_KEYS,
+                relation="is_a",
+            )
+        elif b_key in vitality.NEGATIVE_VALENCE_KEYS:
+            queries.delete_links_to_target_keys(
+                conn,
+                src_id,
+                vitality.POSITIVE_VALENCE_KEYS,
+                relation="is_a",
+            )
+
     queries.upsert_link(conn, src_id, dst_id, relation="is_a")
 
-    if b_key in vitality.NEGATIVE_VALENCE_KEYS:
-        queries.set_concept_valence(conn, src_id, vitality.VALENCE_NEGATIVE)
-    elif b_key in vitality.POSITIVE_VALENCE_KEYS:
-        queries.set_concept_valence(conn, src_id, vitality.VALENCE_POSITIVE)
+    valence_ambiguous = False
+    if override_valence:
+        if b_key in vitality.NEGATIVE_VALENCE_KEYS:
+            queries.set_concept_valence(conn, src_id, vitality.VALENCE_NEGATIVE)
+        elif b_key in vitality.POSITIVE_VALENCE_KEYS:
+            queries.set_concept_valence(conn, src_id, vitality.VALENCE_POSITIVE)
+    elif b_key in vitality.NEGATIVE_VALENCE_KEYS or b_key in vitality.POSITIVE_VALENCE_KEYS:
+        _new_val, valence_ambiguous = recompute_valence(conn, src_id)
 
     return {
         "src_id": src_id,
@@ -48,6 +100,7 @@ def teach(conn: sqlite3.Connection, a_text: str, b_text: str) -> dict[str, objec
         "b_display": b_display,
         "relation": "is_a",
         "is_new_concept": is_new_concept,
+        "valence_ambiguous": valence_ambiguous,
     }
 
 
@@ -91,6 +144,22 @@ def ask_what_is(
     return queries.find_ancestors(conn, int(row["id"]), relation="is_a", max_depth=max_depth)
 
 
+def ask_what_is_edges(
+    conn: sqlite3.Connection,
+    a_text: str,
+    max_depth: int = 5,
+) -> tuple[int, str, list[tuple[int, str, int, str, int]]] | None:
+    """Return (root_id, root_display, edges) for concept a_text, or None if unknown/empty."""
+    row = resolve_concept(conn, a_text)
+    if row is None:
+        return None
+    root_id = int(row["id"])
+    edges = queries.find_ancestor_edges(conn, root_id, relation="is_a", max_depth=max_depth)
+    if not edges:
+        return None
+    return root_id, str(row["display"]), edges
+
+
 def ask_instances(
     conn: sqlite3.Connection,
     b_text: str,
@@ -118,3 +187,39 @@ def forget(conn: sqlite3.Connection, a_text: str) -> int:
     if removed > 0:
         return removed
     return 1 if had_valence else 0
+
+
+def forget_link(
+    conn: sqlite3.Connection,
+    a_text: str,
+    b_text: str,
+) -> dict[str, object]:
+    """Delete a single is_a link (a_text -> b_text) and recompute valence for a_text."""
+    a_row = resolve_concept(conn, a_text)
+    b_row = resolve_concept(conn, b_text)
+    if a_row is None or b_row is None:
+        return {
+            "removed": 0,
+            "a_display": text_norm.clean_display(a_text),
+            "b_display": text_norm.clean_display(b_text),
+            "valence": None,
+        }
+
+    src_id = int(a_row["id"])
+    dst_id = int(b_row["id"])
+    removed = queries.delete_link(conn, src_id, dst_id, relation="is_a")
+    if removed == 0:
+        return {
+            "removed": 0,
+            "a_display": str(a_row["display"]),
+            "b_display": str(b_row["display"]),
+            "valence": float(a_row["valence"]),
+        }
+
+    new_val, _ambig = recompute_valence(conn, src_id)
+    return {
+        "removed": removed,
+        "a_display": str(a_row["display"]),
+        "b_display": str(b_row["display"]),
+        "valence": new_val,
+    }

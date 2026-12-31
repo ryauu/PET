@@ -76,6 +76,9 @@ def classify(text: str) -> tuple[str, object]:
     if forget_match:
         payload = forget_match.group(1).strip()
         if payload:
+            link_pair = text_norm.parse_teach(payload)
+            if link_pair is not None:
+                return ("forget_link", link_pair)
             return ("forget_concept", payload)
 
     insult_match = _TEACH_INSULT_RE.match(cleaned)
